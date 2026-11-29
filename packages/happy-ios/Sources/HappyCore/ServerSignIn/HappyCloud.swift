@@ -23,18 +23,17 @@ public enum HappyCloud {
     /// and every token after sign-in, refreshed and revoked here.
     public static var api: String { stand(in: "HappyCloudAPI") ?? "https://api.\(base)" }
     /// The web app, where a server's settings the phone has no page for
-    /// are: `acme`'s under `https://acme.<web>/#/settings/`. Change it here only.
+    /// are: `acme`'s under `https://acme.<web>/#/settings/`. Invite links
+    /// point at its `/join` and nowhere else (`CloudInviteLink`), so it is
+    /// the app's associated domain. Change it here and in the entitlements
+    /// only.
     public static var web: String { stand(in: "HappyCloudWeb") ?? "happybases.com" }
-    /// Where invite links point, `https://<invite>/#<token>`; the app's
-    /// associated domain. Change it here and in the entitlements only.
-    public static var invite: String { stand(in: "HappyCloudInvite") ?? "join.happy.engineering" }
 
-    private static let standInKeys = ["HappyCloudAccounts", "HappyCloudAPI", "HappyCloudBase", "HappyCloudWeb", "HappyCloudInvite"]
+    private static let standInKeys = ["HappyCloudAccounts", "HappyCloudAPI", "HappyCloudBase", "HappyCloudWeb"]
 
     /// A debug build's stand-ins for the above, for a scratch deployment:
     /// launched once with `-HappyCloudAccounts <origin>` (and
-    /// `-HappyCloudAPI`, `-HappyCloudBase`, `-HappyCloudWeb`,
-    /// `-HappyCloudInvite`), kept here
+    /// `-HappyCloudAPI`, `-HappyCloudBase`, `-HappyCloudWeb`), kept here
     /// at launch for later launches, such as one from an invite link; an
     /// empty value forgets one. Other builds have none.
     public static func keepStandIns() {
@@ -65,9 +64,11 @@ public enum HappyCloud {
                     refreshUrl: api + "/token", clientId: "happy", scope: "happy", resource: server + "/")
     }
 
-    /// Settings' Happy Cloud switch: whether the app offers Happy Cloud's
-    /// ways in (Start's Use Happy Cloud, the account menu's, its invite
-    /// links). This phone's own, never an account's or a server's. An
+    /// Settings' Happy Cloud switch: whether the app shows Happy Cloud's
+    /// ways in (Start's Use Happy Cloud, the account menu's Connect). It
+    /// only hides them: a Cloud flow reached anyway (a server's Sign In, an
+    /// invite link, a settings link) opens and works, and signing out stays.
+    /// This phone's own, never an account's or a server's. An
     /// override over the build's default (`isOfferedByDefault`), kept only
     /// once the switch is turned, so a phone that never turns it follows
     /// each build's default. Servers already on the phone keep working

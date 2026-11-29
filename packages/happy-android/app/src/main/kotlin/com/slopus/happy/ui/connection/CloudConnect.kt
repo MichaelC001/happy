@@ -7,6 +7,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.browser.auth.AuthTabIntent
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +26,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
+import androidx.navigation.NavDestination
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -35,7 +39,8 @@ import com.slopus.happy.agent.PolicyDocument
 import com.slopus.happy.connection.CloudAccount
 import com.slopus.happy.connection.CloudAccountState
 import com.slopus.happy.connection.CloudException
-import com.slopus.happy.connection.CloudInvite
+import com.slopus.happy.connection.CloudInviteLink
+import com.slopus.happy.connection.CloudInviteService
 import com.slopus.happy.connection.inviteImage
 import com.slopus.happy.connection.CloudName
 import com.slopus.happy.connection.CloudProvider
@@ -84,9 +89,17 @@ import kotlinx.serialization.Serializable
  * Happy Cloud's way in, provided at the app's root: the first screen's Use
  * Happy Cloud and the account menu's "Connect to Happy Cloud"; null while
  * Settings' Happy Cloud switch is off ([com.slopus.happy.config.HappyCloudSetting])
- * or the build has no Happy Cloud, and both are left out, as its invite links are.
+ * or the build has no Happy Cloud, and both are left out. The switch only hides
+ * ways in (Kirill): a Cloud flow reached anyway (an invite link, a settings
+ * link, a server's sign-in) opens and works.
  */
 val LocalCloudConnect: ProvidableCompositionLocal<(() -> Unit)?> = compositionLocalOf { null }
+
+/**
+ * The account menu's "Sign out of Happy Cloud", provided at the app's root
+ * ([rememberCloudSignOut]); null while there is nothing to sign out of.
+ */
+val LocalCloudSignOut: ProvidableCompositionLocal<(() -> Unit)?> = compositionLocalOf { null }
 
 object HappyCloudSwitchTags {
     const val ROW = "settings.happyCloud"
@@ -145,11 +158,43 @@ fun rememberCloudConnect(graph: AppGraph, nav: NavHostController): (() -> Unit)?
     }
 }
 
+/**
+ * `happy://cloud/servers` ([com.slopus.happy.ui.connect.DeepLink.CloudServers]):
+ * Happy Cloud as the account menu's Connect opens it
+ * ([rememberCloudConnect]), whatever Settings' switch says. Signed in, the
+ * account's servers; signed out, or with a session that is over, its
+ * sign-in. Always a screen of its own, new: one already on the stack goes,
+ * with whatever was opened over it, so the list is loaded now and has the
+ * server just joined elsewhere. An invite's screen on the stack goes too,
+ * and its consent with it ([CloudInviteHolder]): the person came for the
+ * servers, and the sign-in step would otherwise hand them back to it.
+ */
+fun NavController.openCloudServers(account: CloudAccount) {
+    account.signedIn()
+    popBackStack<CloudInviteRoute>(inclusive = true)
+    navigate(CloudRoute) { popUpTo<CloudRoute> { inclusive = true } }
+}
+
+/**
+ * Signing out of Happy Cloud from the account menu, while the account is
+ * signed in and its + is left out (Settings' switch off): the switch hides
+ * the way in, never the way out. With the + there, Join a server, where it
+ * opens, signs out (its menu, and Back). Servers already on the phone stay.
+ */
+@Composable
+fun rememberCloudSignOut(graph: AppGraph): (() -> Unit)? {
+    val account = graph.cloudAccount ?: return null
+    val offered by graph.happyCloud.enabled.collectAsStateWithLifecycle()
+    val state by account.state.collectAsStateWithLifecycle()
+    if (offered || state != CloudAccountState.SignedIn) return null
+    return remember(account) { { account.signOut() } }
+}
+
 fun NavGraphBuilder.cloudRoutes(graph: AppGraph, nav: NavHostController) {
     val account = graph.cloudAccount ?: return
     page<CloudRoute> { Cloud(graph, account, nav) }
     page<CloudCreateRoute> { entry -> CloudCreate(graph, account, nav, entry.toRoute<CloudCreateRoute>().first) }
-    page<CloudInviteRoute> { CloudInviteEntry(graph, account, nav) }
+    page<CloudInviteRoute> { entry -> CloudInviteEntry(graph, account, nav, entry) }
     page<CloudEmailRoute> { CloudEmailStart(account, nav) }
     page<CloudEmailCodeRoute> { entry -> CloudEmailCode(account, nav, entry.toRoute<CloudEmailCodeRoute>().email) }
     page<CloudMembersRoute> { entry -> CloudMembers(graph, nav, entry.toRoute<CloudMembersRoute>().connectionId) }
@@ -161,12 +206,15 @@ fun NavGraphBuilder.cloudRoutes(graph: AppGraph, nav: NavHostController) {
     }
     cloudProviderRoutes(graph, nav)
     cloudComputeRoutes(graph, nav)
+    cloudMetadataRoutes(graph, nav)
     cloudPushSettingsRoutes(graph, nav)
 }
 
 /**
- * Opens [server]: this person's connection to it if the phone has one,
- * else signs in to it with a token from the account, no browser.
+ * Opens [server] from the account's list, or one just created: the
+ * connection to it the phone has, else signs in to it with a token from
+ * the account, no browser. An invite's server never comes this way: it is
+ * added as the account that accepted it ([joinCloudServer]).
  */
 fun NavHostController.openCloudServer(graph: AppGraph, server: CloudServer) {
     val origin = server.origin ?: return
@@ -209,7 +257,7 @@ private fun Cloud(graph: AppGraph, account: CloudAccount, nav: NavHostController
     val accounts by graph.agentConnections.accounts.collectAsStateWithLifecycle()
     LaunchedEffect(state) {
         if (state != CloudAccountState.SignedIn) return@LaunchedEffect
-        // Signed in for an invite link: back to its Join screen, which accepts it.
+        // Signed in over an invite link: back to its Join screen, which accepts it if this sign-in was begun for it.
         if (nav.popBackStack<CloudInviteRoute>(inclusive = false)) return@LaunchedEffect
         picker.load()
         // Back from the browser, where an invite link may have added a server.
@@ -403,29 +451,143 @@ private fun CloudCreate(graph: AppGraph, account: CloudAccount, nav: NavHostCont
     )
 }
 
-/** The open invite's flow, kept across the sign-in it may need; a newer link's replaces it. */
-private class CloudInviteHolder(private val account: CloudAccount) : ViewModel() {
+/**
+ * The open invite's flow, kept by the invite screen's back stack entry
+ * across the sign-in step it may open; a newer link's replaces it.
+ *
+ * It is told of the back stack as it changes ([destinationChanged], from
+ * the app's root: [CloudInviteWatch]), since the screen itself is not on
+ * top while its sign-in step is, and acts there and then, before any
+ * animation (contract v2 §2):
+ * - a newer link waiting ([CloudInvites]) takes the screen, and the old
+ *   flow ends with whatever it was doing;
+ * - the entry gone from the stack (Back, joined, anything that pops it)
+ *   ends the flow: nothing of it runs on, and no consent stands;
+ * - the top no longer one of the sign-in step's screens ([signInStep])
+ *   tells the flow the step was left ([CloudInviteFlow.signInStepLeft]).
+ *
+ * It keeps no hold of the navigation itself, which is the activity's and
+ * is made anew with it: only which entry is its own.
+ */
+internal class CloudInviteHolder(private val service: CloudInviteService) : ViewModel() {
     var flow by mutableStateOf<CloudInviteFlow?>(null)
         private set
     private var scope: CoroutineScope? = null
+    /** This screen's back stack entry and its destination, by id: both outlive the activity. */
+    private var entryId: String? = null
+    private var destinationId = 0
 
-    fun open(invite: CloudInvite) {
-        scope?.cancel()
+    /** Whether the flow has ended ([close]) with no newer link's in its place. */
+    val closed: Boolean get() = scope == null
+
+    /** [entry] is this screen's: from here on the back stack's changes are its to hear ([CloudInvites.screen]). */
+    fun attach(entry: NavBackStackEntry) {
+        entryId = entry.id
+        destinationId = entry.destination.id
+        CloudInvites.screen = this
+    }
+
+    /** [nav]'s back stack changed and [destination] is on top: called inside the `navigate` or `popBackStack` that changed it. */
+    fun destinationChanged(nav: NavController, destination: NavDestination) {
+        val id = entryId ?: return
+        // Asked by the destination's id, which reads the stack itself; the lookup by route type reads `currentBackStack`, which a listener sees a step behind.
+        val held = try {
+            nav.getBackStackEntry(destinationId).id == id
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+        if (!held) return close()
+        take()
+        if (!destination.signInStep) flow?.signInStepLeft()
+    }
+
+    /** The link waiting for this screen, if any, becomes the one it shows. */
+    fun take() {
+        CloudInvites.take()?.let(::open)
+    }
+
+    fun open(invite: CloudInviteLink) {
+        close()
         val next = CoroutineScope(viewModelScope.coroutineContext + Job(viewModelScope.coroutineContext[Job]))
         scope = next
-        flow = CloudInviteFlow(invite, account, next)
+        flow = CloudInviteFlow(invite, service, next)
+    }
+
+    /** Ends the flow where it is: its calls are dropped unanswered and its consent with them. What it showed stays, for the screen to leave with. */
+    fun close() {
+        flow?.close()
+        scope?.cancel()
+        scope = null
+    }
+
+    override fun onCleared() {
+        if (CloudInvites.screen === this) CloudInvites.screen = null
+        close()
     }
 }
 
+/**
+ * Tells the invite screen of [nav]'s back stack as it changes
+ * ([CloudInviteHolder.destinationChanged]), from the app's root, where
+ * [nav] is made: a listener there is on the navigation from its first
+ * moment, again each time the activity is made anew, whatever is on top.
+ * An invite's consent ends with the screen that carried it, not when
+ * something is next drawn (contract v2 §2).
+ */
 @Composable
-private fun CloudInviteEntry(graph: AppGraph, account: CloudAccount, nav: NavHostController) {
-    val holder = viewModel { CloudInviteHolder(account) }
+fun CloudInviteWatch(nav: NavController) {
+    DisposableEffect(nav) {
+        val watch = NavController.OnDestinationChangedListener { controller, destination, _ -> CloudInvites.screen?.destinationChanged(controller, destination) }
+        nav.addOnDestinationChangedListener(watch)
+        onDispose { nav.removeOnDestinationChangedListener(watch) }
+    }
+}
+
+/** The screens of the account's sign-in step: its welcome and providers, and Continue with email's two. */
+private val NavDestination.signInStep: Boolean
+    get() = hasRoute<CloudRoute>() || hasRoute<CloudEmailRoute>() || hasRoute<CloudEmailCodeRoute>()
+
+/**
+ * Adds and opens the server an invite was just accepted for, as the
+ * account that accepted it ([signIn]) and nobody else (contract v2 §1):
+ * always with a server token of that account's own, through the sign-in
+ * that tells people apart ([com.slopus.happy.connection.AgentConnections.addServer]).
+ * A connection already on the phone is reused only when it is that
+ * member's on that server; one for the same server that is another
+ * member's, or signed out, is neither opened in its place nor replaced.
+ * A failure there is the server sign-in's to try again, never the accept.
+ */
+internal fun NavHostController.joinCloudServer(graph: AppGraph, server: CloudServer, signIn: Long) {
+    val origin = server.origin ?: return
+    graph.startServerSignIn(origin, cloudId = server.id, cloudSignIn = signIn)
+    navigate(ServerSignInRoute) { popUpTo(CloudRoute); launchSingleTop = true }
+}
+
+/**
+ * The invite screen's holder, [entry]'s own: it takes the link waiting for
+ * the screen ([CloudInvites]), now and whenever a newer one comes, and
+ * hears of the back stack from here on ([CloudInviteHolder.attach]). With
+ * no link to show (restored after the process went, and the token with it)
+ * the screen leaves.
+ */
+@Composable
+internal fun rememberCloudInviteHolder(service: CloudInviteService, nav: NavController, entry: NavBackStackEntry): CloudInviteHolder {
+    val holder = viewModel { CloudInviteHolder(service) }
     val incoming by CloudInvites.pending.collectAsStateWithLifecycle()
+    DisposableEffect(holder, entry.id) {
+        holder.attach(entry)
+        onDispose {}
+    }
     LaunchedEffect(incoming) {
-        CloudInvites.take()?.let(holder::open)
-        // Restored after the process went: the token went with it.
+        holder.take()
         if (holder.flow == null) nav.popBackStack()
     }
+    return holder
+}
+
+@Composable
+private fun CloudInviteEntry(graph: AppGraph, account: CloudAccount, nav: NavHostController, entry: NavBackStackEntry) {
+    val holder = rememberCloudInviteHolder(account, nav, entry)
     // A session that is over signs out here, so Join asks for the sign-in rather than failing.
     LaunchedEffect(Unit) { account.signedIn() }
     val flow = holder.flow ?: return
@@ -434,7 +596,7 @@ private fun CloudInviteEntry(graph: AppGraph, account: CloudAccount, nav: NavHos
     LaunchedEffect(step) {
         val joined = step as? CloudInviteStep.Joined ?: return@LaunchedEffect
         nav.popBackStack<CloudInviteRoute>(inclusive = true)
-        nav.openCloudServer(graph, joined.server)
+        nav.joinCloudServer(graph, joined.server, joined.signIn)
     }
     val signIn = { nav.navigate(CloudRoute) { launchSingleTop = true } }
     CloudInviteScreen(
@@ -448,6 +610,8 @@ private fun CloudInviteEntry(graph: AppGraph, account: CloudAccount, nav: NavHos
             flow.signInAgain(signIn)
         },
         onBack = { nav.popBackStack() },
+        failureClosed = flow.failureClosed,
+        onCloseFailure = flow::closeFailure,
     )
 }
 
@@ -488,14 +652,19 @@ private fun CloudEmailStart(account: CloudAccount, nav: NavHostController) {
             }
         },
         onBack = { nav.popBackStack() },
+        onDismiss = { outcome = null },
     )
 }
 
 /**
  * Continue with email's code step, for [email]: the code is checked as its
- * sixth digit comes, and the account is signed in as with a password, back
- * to Happy Cloud's servers; a wrong code is cleared. Resend waits a minute after each code, and a
- * 429 holds Verify and Resend for its `Retry-After`.
+ * sixth digit comes, typed or arriving whole in the field (the keyboard's
+ * clipboard suggestion, Paste, autofill: [CloudEmail.entered]), and the
+ * account is signed in as with a password, back to Happy Cloud's servers;
+ * a wrong code is cleared. The clipboard is never read here. Resend waits
+ * a minute after each code, and a 429 holds Verify and Resend for its
+ * `Retry-After`. What an answer says is over the top of the screen until
+ * it is closed, or the person types or presses again.
  */
 @Composable
 private fun CloudEmailCode(account: CloudAccount, nav: NavHostController, email: String) {
@@ -539,18 +708,21 @@ private fun CloudEmailCode(account: CloudAccount, nav: NavHostController, email:
         outcome = outcome,
         wait = wait,
         resendWait = resendWait,
-        onCode = onCode@{ typed ->
+        onCode = onCode@{ entered ->
             if (busy) return@onCode
-            val complete = typed.length == CloudEmail.CODE_LENGTH && code.length != CloudEmail.CODE_LENGTH
-            code = typed
-            if (typed.length < CloudEmail.CODE_LENGTH) outcome = null
-            // The sixth digit, typed or filled in, checks it: nothing more to press.
+            // A sixth digit, or another whole code arriving over the one there.
+            val complete = entered.length == CloudEmail.CODE_LENGTH && entered != code
+            code = entered
+            // Typing again puts away what the last try said.
+            outcome = null
+            // The sixth digit, typed or arriving with the rest, checks it: nothing more to press.
             if (complete) verify()
         },
         onVerify = verify,
         onResend = { ask { account.startEmail(email) } },
         onChangeEmail = { nav.popBackStack() },
         onBack = { nav.popBackStack() },
+        onDismiss = { outcome = null },
     )
 }
 

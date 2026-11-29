@@ -31,8 +31,8 @@ public final class AppCoordinator {
     private var pendingLink: String?
     /// An entity or file link from outside, waiting for the stored accounts.
     private var pendingInstanceLink: String?
-    /// A Happy Cloud invite link, waiting for the stored accounts.
-    private var pendingInvite: CloudInvite?
+    /// A Happy Cloud link (an invite, the servers), waiting for the stored accounts.
+    private var pendingCloudLink: CloudLink?
     /// Links a screen hands over to open as links from outside open (`openHappyLink`).
     private var linkRequests: NSObjectProtocol?
     /// What an instance link opens once its connection is home.
@@ -63,10 +63,14 @@ public final class AppCoordinator {
             self?.show(state)
         }
         linkRequests = NotificationCenter.default.addObserver(forName: Self.openLinkRequested, object: window, queue: .main) { [weak self] note in
-            guard let text = note.userInfo?["link"] as? String else { return }
+            let invite = note.userInfo?["invite"] as? CloudInviteLink
+            let text = note.userInfo?["link"] as? String
             MainActor.assumeIsolated {
-                self?.pendingInstanceLink = text
-                self?.openPendingInstanceLink()
+                if let invite { self?.open(.invite(invite)) }
+                else if let text {
+                    self?.pendingInstanceLink = text
+                    self?.openPendingInstanceLink()
+                }
             }
         }
         // language.tsx reloads the app after a new language; here the
@@ -92,7 +96,7 @@ public final class AppCoordinator {
             self?.accountRestored = true
             self?.openPendingLink()
             self?.openPendingInstanceLink()
-            self?.openPendingInvite()
+            self?.openPendingCloudLink()
             self?.openNotificationSession()
         }
     }
@@ -203,10 +207,13 @@ public final class AppCoordinator {
         // Google's redirect (its reversed client ID's scheme) goes to its
         // sign-in, which usually takes it in its own session first.
         if CloudGoogle.handle(url) { return true }
-        if let invite = CloudInvite(url: url) {
-            guard HappyCloud.isOffered(in: context.variant) else { return false }
-            pendingInvite = invite
-            openPendingInvite()
+        // A Happy Cloud link: an invite, in either form
+        // (`https://<web>/join#…`, `happy://cloud/join#…`), opens on its
+        // invite; `happy://cloud/servers` on the account's servers. Both
+        // stay in the app, Settings' Happy Cloud switch on or off; a newer
+        // one takes the place of one still waiting or on screen.
+        if let link = CloudLink(url: url) {
+            open(link)
             return true
         }
         let text = url.absoluteString
@@ -222,14 +229,27 @@ public final class AppCoordinator {
         return true
     }
 
-    /// A Happy Cloud invite: the Cloud flow over whatever is shown, on the
-    /// invite once the account is signed in.
-    private func openPendingInvite() {
-        guard accountRestored, pendingInvite != nil, shell.topViewController != nil else { return }
-        guard clearedForLink(then: { [weak self] in self?.openPendingInvite() }),
-              let invite = pendingInvite, let top = linkHost else { return }
-        pendingInvite = nil
-        AccountAdding.connectToCloud(context: context, from: top, invite: invite)
+    /// A Happy Cloud link, from outside the app or (an invite) met inside
+    /// it (a message, a document, the app's browser: `openCloudInvite`),
+    /// on the one path, held in memory only. A consent given on an invite
+    /// already open ends here, before anything moves.
+    private func open(_ link: CloudLink) {
+        CloudScreens.pendingJoin = nil
+        pendingCloudLink = link
+        openPendingCloudLink()
+    }
+
+    /// The Cloud flow over whatever is shown, as the account menu's
+    /// Connect opens it: on the invite, which is shown before any sign-in;
+    /// or, for `happy://cloud/servers`, on the account's servers, loaded
+    /// then (the one just joined in a browser among them), the welcome
+    /// while the account is signed out.
+    private func openPendingCloudLink() {
+        guard accountRestored, pendingCloudLink != nil, shell.topViewController != nil else { return }
+        guard clearedForLink(then: { [weak self] in self?.openPendingCloudLink() }),
+              let link = pendingCloudLink, let top = linkHost else { return }
+        pendingCloudLink = nil
+        AccountAdding.connectToCloud(context: context, from: top, invite: link.invite)
     }
 
     /// An entity or file link from outside: on the connection whose
@@ -453,7 +473,7 @@ public final class AppCoordinator {
         NotificationCenter.default.post(name: Self.rootDidChange, object: window)
         openPendingLink()
         openPendingInstanceLink()
-        openPendingInvite()
+        openPendingCloudLink()
         openNotificationSession()
         openInstanceTarget()
     }
@@ -465,7 +485,8 @@ public final class AppCoordinator {
 
     /// Posted by a screen, with its window as the object and the link as
     /// `userInfo["link"]`, for a Happy link to open as one from outside
-    /// does (`openHappyLink`).
+    /// does (`openHappyLink`); or a Happy Cloud invite link, already read,
+    /// as `userInfo["invite"]` (`openCloudInvite`).
     static let openLinkRequested = Notification.Name("AppCoordinator.openLinkRequested")
 
     /// How long one home takes to dissolve into the next on a switch. A

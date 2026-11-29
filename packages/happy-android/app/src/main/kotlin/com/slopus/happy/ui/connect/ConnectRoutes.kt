@@ -1,8 +1,8 @@
 package com.slopus.happy.ui.connect
 
 import com.slopus.happy.ui.connection.CloudInviteRoute
+import com.slopus.happy.ui.connection.CloudInviteWatch
 import com.slopus.happy.ui.connection.CloudInvites
-import com.slopus.happy.ui.connection.LocalCloudConnect
 import com.slopus.happy.connection.PairingStart
 import com.slopus.happy.ui.components.LocalOverlays
 import com.slopus.happy.ui.guest.GuestChatEntry
@@ -89,6 +89,15 @@ fun NavGraphBuilder.connectRoutes(graph: AppGraph, nav: NavHostController) {
  * opens the one it goes to ([com.slopus.happy.accounts.AccountRegistry.forTerminal])
  * and that account's stack takes it; with none on the phone, it is
  * confirmed here and a new account made for it.
+ *
+ * A Happy Cloud invite opens on its invite wherever the build has Happy
+ * Cloud ([cloudInvites]), Settings' switch on or off, and takes the place
+ * of one already up, with whatever sign-in that one had started. The
+ * invite screen is told of every change to the back stack from here
+ * ([CloudInviteWatch]), which is how its consent ends with the screen
+ * that carried it. `happy://cloud/servers` opens Happy Cloud the same way
+ * ([onCloudServers], which such a build gives), signed in or out, whatever
+ * the switch says.
  */
 @Composable
 fun DeepLinkEffect(
@@ -98,12 +107,15 @@ fun DeepLinkEffect(
     openConnection: String? = null,
     onHappyLink: ((DeepLink) -> Unit)? = null,
     openHappyAccount: () -> Boolean = { false },
+    cloudInvites: Boolean = false,
+    onCloudServers: (() -> Unit)? = null,
 ) {
     val pending by DeepLinks.pending.collectAsStateWithLifecycle()
     val connectAgent = LocalAgentPairing.current
     val overlays = LocalOverlays.current
-    val cloud = LocalCloudConnect.current != null
-    LaunchedEffect(pending, signedIn, cloud) {
+    // The invite screen hears of the back stack as it changes, from the moment there is one.
+    if (cloudInvites) CloudInviteWatch(nav)
+    LaunchedEffect(pending, signedIn, cloudInvites) {
         val link = pending ?: return@LaunchedEffect
         if (link is DeepLink.OnConnection && link.connectionId != openConnection) return@LaunchedEffect
         // Whatever is over the stack (a menu, a sheet, a dialog) goes first, animated, and the link
@@ -126,12 +138,22 @@ fun DeepLinkEffect(
             nav.navigate(GuestChatRoute(link.url))
             return@LaunchedEffect
         }
-        // A Happy Cloud invite is the Cloud account's, not the open one's: it opens signed in or out,
-        // and only while Happy Cloud is offered (Settings' switch); otherwise it is dropped.
+        // A Happy Cloud invite is the Cloud account's, not the open one's: it opens signed in or out, and
+        // whatever Settings' switch says, which only hides Cloud's ways in. Dropped only by a build
+        // without Happy Cloud. An invite already on the stack is the one screen there is: this link
+        // goes back to it, over any sign-in it had started, and replaces what it shows.
         if (link is DeepLink.CloudServerInvite) {
-            if (!cloud) return@LaunchedEffect
+            if (!cloudInvites) return@LaunchedEffect
             CloudInvites.offer(link.invite)
-            nav.navigate(CloudInviteRoute) { launchSingleTop = true }
+            nav.navigate(CloudInviteRoute) {
+                popUpTo<CloudInviteRoute>()
+                launchSingleTop = true
+            }
+            return@LaunchedEffect
+        }
+        // The Cloud account's servers, as its invites are its own: with or without an account in the app.
+        if (link is DeepLink.CloudServers) {
+            onCloudServers?.invoke()
             return@LaunchedEffect
         }
         if (!signedIn) {
@@ -145,7 +167,7 @@ fun DeepLinkEffect(
             is DeepLink.Session -> onOpenSession?.invoke(link.id)
             is DeepLink.Screen -> nav.navigate(link.route)
             DeepLink.Home -> nav.popBackStack(HomeRoute, inclusive = false)
-            is DeepLink.AgentPairing, is DeepLink.Instance, is DeepLink.OnConnection, is DeepLink.GuestInvite, is DeepLink.CloudServerInvite -> Unit
+            is DeepLink.AgentPairing, is DeepLink.Instance, is DeepLink.OnConnection, is DeepLink.GuestInvite, is DeepLink.CloudServerInvite, DeepLink.CloudServers -> Unit
         }
     }
 }

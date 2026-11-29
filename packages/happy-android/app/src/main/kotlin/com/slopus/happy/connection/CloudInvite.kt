@@ -5,46 +5,83 @@ import java.net.URI
 import java.net.URISyntaxException
 
 /**
- * A private invite to a Happy Cloud server: `https://<invite host>/#<token>`,
- * or the older `https://<web host>/join#<token>`. The token rides in the
- * fragment, which a browser never sends, and it is the whole capability, so
- * it is held in memory only and never prints.
+ * What a link at an invite's address holds: the [CloudInvite], or nothing
+ * usable ([Malformed]), which the invite screen says without asking the
+ * API anything.
  */
-data class CloudInvite(val token: String) {
-    override fun toString() = "CloudInvite(…)"
+sealed interface CloudInviteLink {
+    /** At an invite's address with no fragment, or one that isn't a bare token (misshapen, or doubled). */
+    data object Malformed : CloudInviteLink
 
     companion object {
-        private val TOKEN = Regex("[A-Za-z0-9_-]{43}")
+        /** The app's own scheme and where the web join page's "Open in Happy" points: `happy://cloud/join#<token>`. */
+        private const val SCHEME = "happy"
+        private const val SCHEME_HOST = "cloud"
+        private const val PATH = "/join"
 
         /**
-         * [link] as an invite: https on [inviteHost] at `/`, or on [webHost]
-         * at `/join`, with no user info, port or query, and a 43-character
-         * base64url token as its whole fragment. Null for anything else, and
-         * wherever the build has no Happy Cloud (null hosts).
+         * [link] as an invite link, by the one grammar every Happy client
+         * reads: `https://<webHost>/join#<token>` or
+         * `happy://cloud/join#<token>`, the scheme and host in any case,
+         * the raw path exactly `/join` (no `/join/`, nothing
+         * percent-encoded), and the token the whole fragment. A query is
+         * ignored: links get decorated (`?utm_source=`), and a token is
+         * never read from one.
+         *
+         * Null for anything that isn't that address: another host or path
+         * (the web host's `/` is the server picker and `<name>.<webHost>` a
+         * server's web app), user info, a port, and wherever the build has
+         * no Happy Cloud (a null [webHost]). At that address, a fragment
+         * that is missing, misshapen or doubled (`#a#b`) is [Malformed].
          */
-        fun parse(link: String, inviteHost: String? = HappyCloud.inviteHost, webHost: String? = HappyCloud.webHost): CloudInvite? {
+        fun of(link: String, webHost: String? = HappyCloud.webHost): CloudInviteLink? {
+            if (webHost == null) return null
+            // Split by hand: a second `#` is no URI at all, and at this address it must still say "Invalid invitation".
+            val parts = link.trim().split('#', limit = 2)
+            // The query goes unread, so nothing in it (a space, a brace) can make the address unreadable.
             val uri = try {
-                URI(link.trim())
+                URI(parts[0].substringBefore('?'))
             } catch (_: URISyntaxException) {
                 return null
             }
-            if (uri.scheme?.lowercase() != "https" || uri.rawUserInfo != null || uri.port != -1 || uri.rawQuery != null) return null
-            val host = uri.host?.lowercase() ?: return null
-            val path = uri.rawPath.orEmpty().removeSuffix("/")
-            val at = (host == inviteHost && path.isEmpty()) || (host == webHost && path == "/join")
-            if (!at) return null
-            return uri.rawFragment?.takeIf(TOKEN::matches)?.let(::CloudInvite)
+            val host = uri.host ?: return null
+            val ours = when (uri.scheme?.lowercase()) {
+                "https" -> host.equals(webHost, ignoreCase = true)
+                SCHEME -> host.equals(SCHEME_HOST, ignoreCase = true)
+                else -> false
+            }
+            // The authority is the host and nothing more: no user info, and no port, not even an empty one.
+            if (!ours || uri.rawAuthority != host || uri.rawPath != PATH) return null
+            return parts.getOrNull(1)?.takeIf(CloudInvite.TOKEN::matches)?.let(::CloudInvite) ?: Malformed
         }
+    }
+}
+
+/**
+ * A private invite to a Happy Cloud server, from its link
+ * ([CloudInviteLink.of]). The token rides in the fragment, which a browser
+ * never sends, and it is the whole capability, so it is held in memory
+ * only, never prints, and goes nowhere but the API's preview and accept.
+ */
+data class CloudInvite(val token: String) : CloudInviteLink {
+    override fun toString() = "CloudInvite(…)"
+
+    companion object {
+        internal val TOKEN = Regex("[A-Za-z0-9_-]{43}")
+
+        /** [link]'s invite; null for any link that isn't one, and for one whose token is missing or misshapen. */
+        fun parse(link: String, webHost: String? = HappyCloud.webHost): CloudInvite? = CloudInviteLink.of(link, webHost) as? CloudInvite
     }
 }
 
 /**
  * What the accounts service says of an invite (`POST /v1/invites/preview`):
  * the server it opens (its name, display name and picture only; no id or
- * address until the accept) and the name of the role it gives, the
- * server's own words ("Viewer").
+ * address until the accept), the name of the role it gives, the server's
+ * own words ("Viewer"), and when the invite runs out ([expiresAt], epoch
+ * milliseconds; null when the service didn't say).
  */
-data class CloudInvitePreview(val server: CloudServer, val roleName: String?, val inviter: CloudInviter? = null)
+data class CloudInvitePreview(val server: CloudServer, val roleName: String?, val inviter: CloudInviter? = null, val expiresAt: Long? = null)
 
 /** Who sent the invite: their name, and their picture as a data: URL when they have one. */
 data class CloudInviter(val name: String, val image: String?)
@@ -70,20 +107,37 @@ private const val MAX_IMAGE_BASE64 = 8 * 1024 * 1024
 sealed interface CloudInviteRefusal {
     data object Expired : CloudInviteRefusal
     data object Revoked : CloudInviteRefusal
-    /** A link used as many times as it allows, or an emailed invite already accepted. */
+    /** A link used as many times as it allows (`exhausted`). */
     data object UsedUp : CloudInviteRefusal
-    /** No such invite, or a malformed token. */
+    /** An invite for one address, already taken, perhaps by this account (`accepted`). */
+    data object Accepted : CloudInviteRefusal
+    /** No such invite (`invalid`), or a link with no usable token ([CloudInviteLink.Malformed]). */
     data object Unknown : CloudInviteRefusal
     /** The invite was sent to another address; [emailHint] is the service's masked form of it. */
     data class EmailMismatch(val emailHint: String?) : CloudInviteRefusal
 }
 
-/** A preview or accept the service refused for a reason the person can act on. */
-class CloudInviteException(val refusal: CloudInviteRefusal) : Exception(refusal.toString())
+/**
+ * A preview or accept the service refused for a reason the person can act
+ * on. [sentence] is the service's own words for it (its `error`), shown
+ * under the refusal's title as they came; null when it sent none.
+ */
+class CloudInviteException(val refusal: CloudInviteRefusal, val sentence: String? = null) : Exception(refusal.toString())
 
-/** An invite's calls to the accounts service, and where the account's sign-in stands ([CloudAccount]'s). */
+/** An invite's calls to the accounts service, and who the account is signed in as ([CloudAccount]'s). */
 interface CloudInviteService {
-    val state: StateFlow<CloudAccountState>
+    /**
+     * The sign-in the account's session came from, by its number; null
+     * signed out. A refresh keeps it; signing out, or in again (as anyone),
+     * changes it.
+     */
+    val signIn: StateFlow<Long?>
+
+    /** The number of the latest sign-in begun, by any way in: one begun after this was read has a higher one, whenever it lands. */
+    fun signInMark(): Long
+
     suspend fun previewInvite(invite: CloudInvite): CloudInvitePreview
-    suspend fun acceptInvite(invite: CloudInvite): CloudServer
+
+    /** Accepts for the account [signIn] signed in, and no other: should it no longer be the one signed in, [CloudException.Reason.SignInRequired], nothing sent as anyone else. */
+    suspend fun acceptInvite(invite: CloudInvite, signIn: Long): CloudServer
 }

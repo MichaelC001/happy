@@ -104,7 +104,13 @@ split contract (v1, frozen 2026-11-15).
   in development and preview, off in production), kept in UserDefaults
   `happy-cloud` only once the switch is turned, so a phone that never turns
   it follows each build's default. While off, none of these entries show,
-  no invite link opens, and `connectToCloud` does nothing. The switch is a
+  and that is all it does (Kirill): it hides the ways in, never protects.
+  A Cloud flow reached anyway opens and works: a signed-out cloud server's
+  Sign In, an invite link that reaches the app, a `servers` settings link,
+  and the welcome's test account. "Sign Out of Happy Cloud" stays in the
+  account menu while the account is signed in. Invite links are claimed
+  and opened by every variant, the App Store app included, whatever the
+  switch says (Invite links, below). The switch is a
   card above Privacy in Settings, in developer mode only (ten taps on
   Version), and nowhere else: outside developer mode no card, footer or
   search result (home's search included), never on Start or in onboarding.
@@ -161,17 +167,43 @@ split contract (v1, frozen 2026-11-15).
     Two steps, each on the gradient like the rest:
     1. *Sign in with email*: the address (`.emailAddress`), then Send code,
        `POST /v2/auth/email/start` `{ email }`, answered `202 {}`.
-    2. *Check your email*: "Enter the 6-digit code we sent to …", a field
-       with `.oneTimeCode` and the number pad, so Mail's code fills it. It
-       keeps digits only, six at most, and the sixth checks the code at
-       once: `POST /v2/auth/email/verify` `{ email, code }` answers the
-       same identity token as `/v2/auth/native`, traded for the session the
-       same way, then Join a server in the
-       place of the welcome and both steps, as after every sign-in. Resend code waits 60 s
-       after each code sent, its title counting down ("Resend code in
-       0:42"); Change email goes back to the address, kept.
+    2. *Check your email*: "Enter the 6-digit code we sent to …", and one
+       field: a plain `UITextField` with `.oneTimeCode` and the number
+       pad, so iOS offers a code from Messages or Apple Mail over the
+       keyboard, and the field's own edit menu pastes one read anywhere
+       else (Gmail's app, say). The app has no Paste button of its own
+       and never reads the pasteboard, so iOS asks no "Allow Paste".
+       However text gets in, the field then holds the code in it and
+       nothing else (`EmailCode.entered`): the first run of exactly six
+       digits ("Your code is 493021" pasted is `493021`), else the
+       text's digits when they are six in all (`123 456`); a key at a
+       time, its digits, six at most. Text arriving whole with no code in
+       it ("See you at 9", a phone number) is refused whole, so digits cut
+       out of something else are never checked. The sixth digit checks
+       the code at once: `POST /v2/auth/email/verify` `{ email, code }`
+       answers the same identity token as `/v2/auth/native`, traded for
+       the session the same way, then Join a server in the place of the
+       welcome and both steps, as after every sign-in.
 
-    Refusals are `{ code, error }`, said under the field: `400
+       Under the field, in the order they are likely to be wanted:
+       **Verify**; **Resend code**, which waits 60 s after each code
+       sent, its title counting down ("Resend code in 0:42"), and whose
+       countdown starting again is what says a new code went (VoiceOver
+       is told "We sent a new code."); then **Change email**, the way
+       out, back to the address, kept. The same order as Android's.
+
+    **What went wrong is a toast**, on both steps (`CloudStageViewController.warn`,
+    `WarningToastView`, `WarningToastLayout`): an amber card over the top
+    of the step, under the bar and inside the safe area, in regular text
+    (not red, not bold), with a close button. It lies over the step and
+    moves nothing on it, and no room is kept for it: the step is laid out
+    the same with and without one. A newer one takes the place of the one
+    showing; it goes at its close button, when the person acts again (a
+    key, the primary button) and when the step leaves the screen, never
+    on a timer; VoiceOver is told its words, and at a larger text size it
+    grows by as many lines as they need.
+
+    Refusals are `{ code, error }`, said in that toast: `400
     invalid_email`, `400 invalid_code` and `502 unavailable` in the
     service's words (ours when it gives none); a wrong code is cleared.
     `400 unsupported_provider` (email sign-in not set up) reads "Email
@@ -186,8 +218,9 @@ split contract (v1, frozen 2026-11-15).
     otherwise. `POST /v2/auth/password` with `{ login, password }` answers
     the same identity token; 401 `invalid_credentials` and 429 `locked`
     (`retryAfter` seconds) are said under it. The password is only in its
-    secure field and that request, cleared once signed in. Development and
-    preview builds only, as Happy Cloud is. Operators make these accounts;
+    secure field and that request, cleared once signed in. Wherever the
+    welcome shows, the switch off too, so a test account's server signs in
+    again with it. Operators make these accounts;
     see the cloud's TESTAUTH.md.
   - The session (`CloudAccount`) is an access token for the API, an hour,
     and a refresh token, 30 days, held in memory only and never stored. Its
@@ -211,10 +244,10 @@ split contract (v1, frozen 2026-11-15).
   appears once one is in and opens the last joined. Under the list, a
   quiet link: Bootstrap a new one. An account with no server opens on
   Bootstrap a server instead. There is no join with a code: an invite is a
-  private link (`https://happybases.com/join#<token>`) accepted on the web,
-  so the list loads again whenever the app comes back to the foreground,
-  and the first Bootstrap gives way to the list once the account has a
-  server. Back from Join a server,
+  private link, which opens on a screen of its own (Invite links, below);
+  one may also be accepted elsewhere, so the list loads again whenever the
+  app comes back to the foreground, and the first Bootstrap gives way to
+  the list once the account has a server. Back from Join a server,
   or from that first Bootstrap, signs the account out (revokes the session),
   so Continue can use another. The picture is the ThumbHash at once, then
   the bytes from the listed image `url` under the session's token (only
@@ -227,7 +260,157 @@ split contract (v1, frozen 2026-11-15).
   free, `POST /v1/servers`, then straight into it. Connecting takes the
   step's place (over Join a server when there is one), so Back never
   returns to a step that is done.
-- **Connecting** (after Bootstrap; Join on the list does the
+- **Invite links** (`CloudInviteLink`, `CloudInviteViewController`). An
+  invite is a private link in one of two forms, and both open in the app
+  and finish there, with no browser but a provider's own sign-in sheet:
+  - `https://happybases.com/join#<token>`, the link people are sent: a
+    universal link. Every variant claims `applinks:happybases.com` (the
+    web host, `HappyCloud.web`); the host's
+    `/.well-known/apple-app-site-association` lists the apps for `/join`
+    only, so its other pages (the server picker at `/`) stay the
+    browser's, and until that file is deployed the https form opens
+    Safari. An entitlement can't narrow a domain to a path, so the app
+    takes `/join` alone and ignores anything else that arrives.
+  - `happy://cloud/join#<token>`, what the web page's Open in Happy
+    opens; it needs no association file.
+
+  Beside them, **`happy://cloud/servers`** (`CloudLink.servers`): what
+  the web's join page opens once someone has joined in a phone's
+  browser. It opens the Happy Cloud flow as the account menu's Connect
+  does (`AppCoordinator.open`, `AccountAdding.connectToCloud`): signed
+  in, the account's servers, asked for as it opens, so the one just
+  joined is among them; signed out, the welcome. Like an invite it opens
+  whatever the Happy Cloud switch says, and takes the place of a Cloud
+  flow already up. It is read as an invite link is (scheme and host in
+  any case, nothing else in the authority, the path exactly `/servers`);
+  a query or a fragment is ignored. Only the `happy://` form.
+
+  The token is 43 of `A-Za-z0-9_-` and only ever the fragment: it is
+  never logged or printed (`CloudInvite` describes itself as
+  `CloudInvite(…)`), never put in a query, and sent only in the bodies of
+  the API's two invite calls. One grammar, the same on every Happy
+  client, read off the link as written (`CloudInviteLink.init(_:)`):
+  - the scheme and the host in any case, and nothing else in the
+    authority: userinfo or a port (even an empty one) makes it another
+    link, as does another host (`<name>.happybases.com`, a server's web
+    app);
+  - the path exactly `/join`: `/join/`, `/Join` and a percent-encoded
+    spelling are other pages;
+  - a query is ignored (links pick up `?utm_source=…` on their way); a
+    token in one is never read;
+  - at that address without a token that could be one (no fragment, a
+    misshapen one, two `#`) the link is an invite link that doesn't work:
+    it opens the invite's screen as "Invalid invitation", and nothing is
+    asked of the network.
+
+  The debug stand-in `-HappyCloudWeb` moves the https form with the web
+  host.
+
+  An invite link **met inside the app** opens the same screen by the same
+  in-memory way (`openCloudInvite`, then `AppCoordinator`), never a
+  browser: a link tapped in a message or a document (`openHappyLink`),
+  anything a screen would open in the app's browser (`openBrowser`), and
+  any navigation of a page already in it (a tap, a redirect, a script, a
+  new window: `BrowserViewController`'s policy stops the load before it
+  starts; a frame's load of one just stops). So the token is in no web
+  view's address or history and in no other app.
+
+  The screen, the same order on every client:
+
+  ```
+  link ─ no token that could be one ──────────▶ refused (invalid), no request
+   ▼
+  loading ── 410 ──▶ refused                    one way out, no Join
+   │    └── network, 5xx ──▶ failed ── Try Again ──▶ loading
+   ▼ 200
+  offered ─ signed in:  Join            ─ tap ─▶ joining
+          └ signed out: Sign in to join ─ tap ─▶ the welcome, pushed over the invite
+  the welcome ── signed in ──▶ joining            (the tap was the consent)
+              └─ Back ──▶ offered, signed out
+  joining ── 200 ──▶ Connecting, in the invite's place for good
+          ├─ 403 email_mismatch ──▶ Use your invited email
+          │        └ Sign in with another email ─▶ the account signed out ─▶ the welcome
+          ├─ 410 ──▶ refused
+          ├─ 401 ──▶ offered, signed out, saying the sign-in ended
+          └─ network, 5xx ──▶ failed ── Try Again ──▶ joining
+  ```
+
+  - The invite is shown **before any sign-in**: `POST /v1/invites/preview`
+    `{ token }` needs no session and gets none (`CloudAccount.preview`),
+    and answers the server (its picture, name and `@name`), who invited
+    the person, the role's name and `expiresAt`: "You’ll join as Member.
+    This invite expires Dec 5, 2026 at 3:36 AM." The pictures come inline
+    as `data:` URLs; nothing on the phone caps the answer's size.
+  - **Nothing is taken without a tap** on Join or Sign in to join:
+    opening a link never joins, and what the preview names never stands
+    in for the tap (it is unauthenticated and says nothing about the
+    account). `POST /v1/invites/accept` `{ token }` goes under the
+    account's session.
+  - **Sign in to join** pushes the welcome over the invite, and the
+    consent that tap gives is **that sign-in's alone**
+    (`CloudScreens.PendingJoin`: the invite, what it offered, and the
+    welcome pushed for it). A sign-in finished on that welcome, or on a
+    step pushed over it (email's address and code; cancelling one
+    provider and choosing another), takes the invite at once: a new
+    invite screen, joining, takes the place of the invite and every
+    sign-in step (`CloudScreens.signedIn`), showing what was offered
+    without asking for it again. The consent ends at once when the
+    person goes Back to the invite, closes it, another link arrives, or
+    the account changes. A sign-in begun anywhere else, or before the
+    tap, that finishes meanwhile (a code still being checked in a flow
+    this link replaced) neither takes the invite nor uses the consent
+    up: one whose step has left the screen signs nobody in at all, and
+    its session is let go.
+  - **Whose server.** Once the accept answers, the invite's screen is
+    over: Connecting takes its place, asks for the server's token for
+    the account that accepted (`POST /v1/servers/:id/token`) and adds
+    the server as the member that token names. A connection already on
+    the phone is used again only when it is to that server *as that
+    member* (`AgentConnections.addServer` matches the server and the
+    member's id); another person's saved session for the same server,
+    or a signed-out one, is never opened in its place.
+  - **Try Again repeats only what failed.** On the invite's screen that
+    is the preview or the accept. After the accept, a failure to get the
+    token or reach the server is tried again on Connecting, which never
+    accepts: an invite good for one use is not taken twice.
+  - **A late answer does nothing.** An answer for an invite the person
+    has left (closed, or another link in its place) or from an account
+    that has since changed shows nothing: no server opens, the newer
+    invite isn't dismissed, nobody is signed out, no error is said
+    (`CloudScreens.isCurrent`: still in the stack on screen, in the flow
+    now going; a newer flow makes the older one's screens stale as it
+    begins, `CloudScreens.flow`). Connecting left behind that way still
+    keeps the server it was adding, without opening it.
+  - A **refused** invite keeps the screen. Its title says why, in the
+    words every Happy client uses: "Invalid invitation", "Invitation
+    expired", "Invitation revoked", "Invitation used up", "Invitation
+    already accepted". Under it, in the status line, is the API's own
+    sentence (the 410's `error`, `CloudInviteRefusal.message`), and the
+    app's only when there was none to take (a link without a token asks
+    nothing). That sentence is what the screen now is, not something to
+    try again: it stays in its place, in the colour the role's line has,
+    not red, and is no toast. Its one button is Show My Servers, which puts the list in
+    the invite's place with the flow's Close (`CloudScreens.replace`),
+    or Close while the account is signed out. One for another email
+    reads "Use your invited email" with the hinted address, and Sign in
+    with another email signs the account out and opens the welcome over
+    the invite, as Sign in to join does.
+  - **What can be tried again is a toast** (`warn`, the email steps'
+    toast above): the API out of reach or a 5xx, over Try Again, and
+    "Your Happy Cloud sign-in has ended. Sign in again." over the offer
+    as it was, signed out. The status line under it keeps what is known
+    of the invite (its role and end), or nothing. The toast takes no
+    room and goes at the next tap on the button, at its close button and
+    when the screen is left.
+  - A second link takes the place of the invite on screen
+    (`AppCoordinator.open`, `AccountAdding.connectToCloud`).
+  - Every state is one layout (`CloudInviteLayout`): the title and the
+    button only change their words, and the status line keeps the room of
+    the longest it can say. The title stays on one line: one too long
+    for the column ("Invitation already accepted", on a phone) is drawn a
+    point or more smaller rather than wrapped
+    (`CloudInviteLayout.titleSize`).
+- **Connecting** (after Bootstrap or an invite; Join on the list does the
   same in place) asks the API for the server's own tokens,
   `POST /v1/servers/:id/token` under the session: no browser. The access
   token's `aud` must be `https://<name>.<base>/`, built from the listed
@@ -320,16 +503,18 @@ split contract (v1, frozen 2026-11-15).
   `steps.chiefOfStaff`) and reads it again on `config.updated`,
   `provider.*` and `profile.*` (`Session.watchOnboarding`). A computer's
   Happy bot is as before: not renamed here, and onboarding not read.
-- **Roles.** A cloud session reads `GET /v0/permissions` (`Permissions`)
-  at once, on `role.*`, on a resync and on every reconnect (a role
-  changed in the cluster lands with the next token). Only
-  `granted` decides: `Session.gate` (`RoleGate`) is `.open` on a computer
+- **Teams.** A cloud server's people are in teams (happy-cluster
+  docs/teams.md); roles are gone. A cloud session reads `GET
+  /v0/permissions` (`Permissions`: `owner`, `teams`, `granted`) at once,
+  on `team.*`, `member.*` (and a server before teams' `role.*`), on a
+  resync and on every reconnect. Only `granted` decides, never the owner
+  flag or a team's name: `Session.gate` (`RoleGate`) is `.open` on a computer
   and, on a cloud server, allows nothing until read and keeps what was
   read if a read fails, so no control is shown only to be refused.
   Without `content.write`: no composer (a line says why), compose,
   microphone, call, new work, rename, Todo or document edits, new lists,
   or proposal answers. The Chief of Staff's composer, its rename and the
-  agent's asks also need `bots.manage`. The role table's `403 forbidden`
+  agent's asks also need `bots.manage`. The permission table's `403 forbidden`
   ("This needs the <id> permission.") reads "You don’t have permission to
   do that." (`Strings.refusal`); a computer's own `403` keeps its words.
 - **Vault access.** A cloud session reads the vaults' `access` and
@@ -341,7 +526,20 @@ split contract (v1, frozen 2026-11-15).
   restore, pin or retention. The Policy vault's root `Global` and
   `Security` and their `AGENTS.md` and `SECURITY.md` are never renamed,
   moved or deleted, and its retention isn't offered. The phone never
-  reads or edits `accessPolicy` or roles.
+  reads or edits `accessPolicy` or teams.
+- **Profiles.** Someone's profile says whether they are an owner and
+  lists the custom teams they are in, by name, nested ones included
+  (`TeamStanding`, flattened as `hc_core::team::effective` does), from
+  `GET /v0/members` and `GET /v0/teams`, read as it opens. A server from
+  before teams has its roles as teams (`GET /v0/roles`). Nothing edits
+  teams on the phone.
+- **Zones.** Settings › Zones lists `GET /v0/zones` read-only (Zones v2,
+  happy-cluster docs/zones.md; `CloudZone`): whether a zone is
+  restricted, its description, who may join (all members for an open
+  zone; else its people by name and teams by their `GET /v0/teams` name),
+  and its internet and compute. There is no default zone and no critical
+  flag; a server from before Zones v2 reads `critical` as restricted and
+  bare member IDs as people. Zones are managed on desktop.
 - **Display.** A cloud server's address is never shown: it reads like a
   username, `@acme` (`HappyCloud.handle`), in the picker, the create field
   (an `@` in front, no domain), the availability and join messages, the
@@ -664,22 +862,59 @@ a test account's, and email's two requests with every refusal and the
 `429` wait from the body or the header. `CloudEmailScreensTests`
 (HappyUIKitTests) covers email's steps: the welcome's button, Send code,
 the code field, Resend code's and a `429`'s countdowns, Change email, and
-the servers after the right code.
+the servers after the right code; Verify, Resend code and Change email in
+that order with nothing else on the step; an error as a toast that moves
+nothing, grows for more words, and goes at its close button, the next key
+and on leaving; and text arriving whole in the field (inserted as the
+edit menu's Paste and the keyboard's suggestion insert it, and pasted
+from the pasteboard) read for its code. `EmailCodeTests` holds which text
+has a code and what the field holds after an edit;
+`WarningToastLayoutTests` the toast's frames on a phone, a tablet, a
+phone held sideways and at a larger text size.
+
+Invite links: `CloudInviteTests` (in `ServerSignInTests.swift`) holds the
+grammar (the two forms, a query ignored, the invalid ones, every link
+that isn't an invite), the preview's and the accept's requests, each
+refusal with the API's sentence, and a preview with two large pictures.
+`CloudScreensTests` holds the screen's order: shown before any sign-in,
+Sign in to join then joining with no second tap, Back to the invite, the
+mismatch, the 401 and a failure said in the toast with nothing moved, Try
+Again, an invalid link asking nothing, each refusal's title over the
+API's sentence in the role's colour; and whose server, whose consent
+and which invite: two people on one server (the second never gets the
+first's session), Try Again after the accept never accepting again, only
+the sign-in the tap opened taking the invite, a sign-in that isn't the
+consent's going to the servers, and a late answer for a replaced invite
+(or a Connecting left behind) doing nothing. `CloudInviteInAppLinkTests`
+holds a link a screen opens, and one the app's browser is sent to, going
+to the invite and never loading. `HostedCloudSwitchOffTests` opens both
+forms through the coordinator in the App Store variant with the switch
+off, then one from inside the app, follows Show My Servers from a
+refused invite that is the sheet's first screen to a list that keeps the
+sheet's Close, and opens `happy://cloud/servers` signed out (the welcome)
+and signed in (the servers, asked for each time). `CloudInviteTests` holds
+that link's grammar too (`testTheServersLink`).
 
 `scripts/cloud-email-mock/server.mjs` plays the accounts service's email
 routes (`/v2/auth/email/*`, identity tokens; `/v1/auth/*` answers `410
-update_required`) and the API's session, `/token`, `/revoke` and servers
-list over plain HTTP on 8790 (a fixed code, `123456`; special addresses
-for each refusal; a `429` after three codes a minute or three wrong
-codes). `scripts/cloud-email-mock/run-device-test.sh` (on a Mac) starts it
+update_required`) and the API's session, `/token`, `/revoke`, servers
+list and the two invite calls over plain HTTP on 8790 (a fixed code,
+`123456`; special addresses for each refusal; a `429` after three codes a
+minute or three wrong codes; an invite token's first letters pick a
+refusal). `scripts/cloud-email-mock/run-device-test.sh` (on a Mac) starts it
 and runs `CloudEmailSignInUITests` on a connected phone or a simulator
 (`DEVICE`) in the chat harness, whose `-cloudAccounts <origin>` sends the
 welcome's sign-ins and the API's calls there, then exports the
-screenshots. On a
+screenshots. Its second test opens an invite (`-cloudScreen invite
+-cloudName happy://cloud/join#<token>`), signs in by email with the code
+copied in another app and pasted with the field's own edit menu, and ends
+on Connecting. On a
 phone whose UI automation can't be turned on, the harness's own
 `-cloudScreen email -cloudName <address> -cloudSend -cloudCode <code>`
 fills the address, taps Send code and types the code through the same
-screens and requests, for `devicectl` screenshots.
+screens and requests, for `devicectl` screenshots; `-cloudScreen code
+-cloudCode <code>` types one straight into the code step (a wrong one
+shows the toast).
 
 `Tests/HappyWireTests/ServerLinkTests.swift`: the server code's grammar,
 formatting, and every malformed form. `ScanRouteTests` routes it from any

@@ -37,8 +37,8 @@ extension Strings {
         static let bootstrapNew = "Bootstrap a new one"
 
         static let createTitle = "Bootstrap a server"
-        static let createMessage = "Name your team’s new server. You can change it later."
-        static let createFirstMessage = "Your account has no servers yet. Name your team’s first one."
+        static let createMessage = "Name your new server. You can change it later."
+        static let createFirstMessage = "Your account has no servers yet. Name your first one."
         static let createAction = "Bootstrap"
         static let namePlaceholder = "acme"
         static let checking = "Checking…"
@@ -59,14 +59,35 @@ extension Strings {
         /// An invite link opened in the app.
         static let inviteTitle = "Join a server"
         static let inviteBody = "You’ve been invited to a server on Happy Cloud."
-        /// An invite that can't be taken, and one for another email.
-        static let inviteUnavailable = "Invite unavailable"
+        /// An invite that can't be taken, by why, in the words every
+        /// Happy client and the web's join page use; and one for another
+        /// email.
+        static func inviteRefused(_ reason: CloudInviteError) -> String {
+            switch reason {
+            case .invalid: "Invalid invitation"
+            case .expired: "Invitation expired"
+            case .revoked: "Invitation revoked"
+            case .exhausted: "Invitation used up"
+            case .accepted: "Invitation already accepted"
+            case .emailMismatch: inviteOtherEmail
+            }
+        }
         static let inviteOtherEmail = "Use your invited email"
         static func inviteRole(_ role: String) -> String { "You’ll join as \(role)." }
         static func invitedBy(_ name: String) -> String { "\(name) invited you" }
+        /// With the invite's role, when it says when it ends.
+        static func inviteExpires(_ date: Date) -> String {
+            "This invite expires \(date.formatted(date: .abbreviated, time: .shortened))."
+        }
         static let inviteJoin = "Join"
+        /// Join's words while the account is signed out: the tap signs in
+        /// and then joins, without a second one.
+        static let inviteSignIn = "Sign in to join"
         static let inviteShowServers = "Show My Servers"
-        static let inviteOtherAccount = "Use Another Account"
+        /// A refused invite's one way out while the account is signed out.
+        static let inviteClose = "Close"
+        /// As the web's join page says it.
+        static let inviteOtherAccount = "Sign in with another email"
         static let inviteInvalid = "This invite link doesn’t work. Ask for a new one."
         static let inviteExpired = "This invite has expired. Ask for a new link."
         static let inviteRevoked = "This invite was withdrawn. Ask for a new link."
@@ -79,21 +100,25 @@ extension Strings {
         static var inviteRefusals: [String] {
             [inviteInvalid, inviteExpired, inviteRevoked, inviteExhausted, inviteAccepted, inviteEmailMismatch("m…@…")]
         }
-        static func invite(_ error: CloudInviteError) -> String {
-            switch error {
-            case .invalid: inviteInvalid
-            case .expired: inviteExpired
-            case .revoked: inviteRevoked
-            case .exhausted: inviteExhausted
-            case .accepted: inviteAccepted
+        /// Under a refusal's title: the API's own sentence about it. The
+        /// app's only where there was none to take (a link without a
+        /// token asks nothing), and for another email's, which names the
+        /// address the API hinted at.
+        static func invite(_ refusal: CloudInviteRefusal) -> String {
+            switch refusal.reason {
             case .emailMismatch(let hint): inviteEmailMismatch(hint)
+            case .invalid: refusal.message ?? inviteInvalid
+            case .expired: refusal.message ?? inviteExpired
+            case .revoked: refusal.message ?? inviteRevoked
+            case .exhausted: refusal.message ?? inviteExhausted
+            case .accepted: refusal.message ?? inviteAccepted
             }
         }
 
         /// Create your profile, as agreed with desktop: a member's name and
         /// picture before their first server opens.
         static let profileTitle = "Create your profile"
-        static func profileMessage(_ handle: String) -> String { "This is how your team and agents see you on \(handle)." }
+        static func profileMessage(_ handle: String) -> String { "This is how people and agents on \(handle) see you." }
         static let addPhoto = "Add photo"
         static let changePhoto = "Change photo"
         static let profileNamePlaceholder = "Your name"
