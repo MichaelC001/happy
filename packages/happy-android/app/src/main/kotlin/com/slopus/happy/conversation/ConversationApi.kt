@@ -116,6 +116,17 @@ open class ConversationApi(
             .firstOrNull { it["systemKey"].str == "chief_of_staff" && it["status"].str == "active" }
             ?.get("agent").obj?.get("id").str
 
+    /**
+     * The agent of the person's own Joy, which Happy Cloud shows as "Your
+     * Joy": the active bot whose `systemKey` is `joy`, where onboarding
+     * ends for someone who joined a server. Null when there is none yet.
+     */
+    open suspend fun joyAgentId(): String? =
+        call("GET", "/v0/bots")["bots"].arr.orEmpty()
+            .mapNotNull { it.obj }
+            .firstOrNull { it["systemKey"].str == "joy" && (it["status"].str ?: "active") == "active" }
+            ?.get("agent").obj?.get("id").str
+
     open suspend fun bootstrap(agentId: String): Bootstrap =
         Bootstrap.parse(call("GET", "/v0/agents/${escape(agentId)}/bootstrap")) ?: throw invalid()
 
@@ -373,29 +384,6 @@ open class ConversationApi(
         }
         return call("POST", "/v0/secrets", body)["secret"].obj?.get("id").str ?: throw invalid()
     }
-
-    /** A todo list's active todos, then its completed ones (API.md "Surfaces"). */
-    open suspend fun todos(surfaceId: String): List<Todo> {
-        val path = "/v0/surfaces/todo/${escape(surfaceId)}"
-        fun parse(answer: JsonObject) = answer["todos"].arr.orEmpty().mapNotNull { item ->
-            val o = item.obj ?: return@mapNotNull null
-            Todo(o["id"].str ?: return@mapNotNull null, o["text"].str.orEmpty(), o["status"].str == "completed")
-        }
-        return parse(call("GET", path)) + parse(call("GET", "$path?scope=completed"))
-    }
-
-    /** A new todo at the top of the list; [id] is its retry key. */
-    open suspend fun addTodo(surfaceId: String, id: String, text: String) {
-        call("POST", "/v0/surfaces/todo/${escape(surfaceId)}", buildJsonObject {
-            put("id", id)
-            put("text", text)
-            put("mutationId", clientId())
-        })
-    }
-
-    /** A document as Markdown, its read-only projection. */
-    open suspend fun document(surfaceId: String): String =
-        call("GET", "/v0/surfaces/document/${escape(surfaceId)}")["document"].obj?.get("text").str.orEmpty()
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true }

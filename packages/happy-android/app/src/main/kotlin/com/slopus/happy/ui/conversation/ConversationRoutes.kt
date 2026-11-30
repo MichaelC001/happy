@@ -307,6 +307,7 @@ internal fun AgentSession.makeConversation(
     onStarted = ::recordStart,
     address = { ChatAddress.of(catalog.value, agentId) },
     grouped = toolCallsGrouped,
+    partials = { client.messagePartials },
 )
 
 /** Which settings pages this connection has ([com.slopus.happy.ui.connection.SettingsLinks]): a link to any other reads as its words. */
@@ -564,7 +565,8 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
                         onMessage = { words -> conversation.send(words) },
                         onOpenWeb = { url -> nav.openBrowser(route.connectionId, url, conversation.agentId) },
                         plugins = session.pluginsAvailable,
-                        onOpenPlugin = { id -> nav.openPlugin(route.connectionId, id) },
+                        onOpenPlugin = { id, submit -> nav.openPlugin(route.connectionId, id, submit) },
+                        conversations = session.conversations,
                     ),
                     onRetryLoad = conversation::retryLoad,
                     loadMedia = conversation::media,

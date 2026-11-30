@@ -399,6 +399,18 @@ class AgentSession internal constructor(
     private val providerSignInAvailability = keptCapability(PROVIDER_SIGN_IN_AVAILABLE)
     val providerSignInAvailable: StateFlow<Boolean> get() = providerSignInAvailability.available
 
+    /** Whether an artifact's page sets and removes its picture: bootstrap health's `capabilities.artifactImages`. */
+    private val artifactImagesAvailability = keptCapability(ARTIFACT_IMAGES_AVAILABLE)
+    val artifactImagesAvailable: StateFlow<Boolean> get() = artifactImagesAvailability.available
+
+    /** Whether Settings lists System monitor: bootstrap health's `capabilities.systemMonitorSurfaces` or `hostSystemMonitor`. */
+    private val systemMonitorAvailability = keptCapability(SYSTEM_MONITOR_AVAILABLE)
+    val systemMonitorAvailable: StateFlow<Boolean> get() = systemMonitorAvailability.available
+
+    /** Whether the machine's monitor is read with no Surface (`GET /v0/system-monitor`): bootstrap health's `capabilities.hostSystemMonitor`. */
+    private val hostSystemMonitorAvailability = keptCapability(HOST_SYSTEM_MONITOR_AVAILABLE)
+    val hostSystemMonitorAvailable: StateFlow<Boolean> get() = hostSystemMonitorAvailability.available
+
     /** The provider accounts' sign-ins (Settings › Inference), made when a page first asks. */
     val providerAccounts: ProviderAccounts by lazy { ProviderAccounts(AgentProviderSignIns(client), events, scope) }
 
@@ -767,23 +779,6 @@ class AgentSession internal constructor(
     }
 
     /**
-     * Makes a Surface of [type] named [name] (`POST /v0/surfaces`), under an
-     * id chosen here so a retry makes the same one; it is in the catalog,
-     * and the person's list, once the computer answers.
-     */
-    suspend fun createSurface(type: String, name: String, id: String = AgentClient.newId()): Surface {
-        val body = client.decode<JsonObject>("POST", "/v0/surfaces", buildJsonObject {
-            put("id", id)
-            put("type", type)
-            put("name", name)
-            put("mutationId", AgentClient.newId())
-        })
-        val surface = body["surface"] as? JsonObject ?: throw AgentConnectionException(AgentConnectionException.Reason.InvalidResponse)
-        catalogLock.withLock { catalogState.update { it.withSurface(surface) } }
-        return Surface.parse(surface) ?: throw AgentConnectionException(AgentConnectionException.Reason.InvalidResponse)
-    }
-
-    /**
      * A Surface's one shared chat (desktop b3204bde, `ensureSurfaceChat`):
      * the agent it already has, or the one the computer makes the first time
      * anyone asks. A request that never arrived, or a computer still
@@ -1115,6 +1110,9 @@ class AgentSession internal constructor(
         pipelinesAvailability.noteHealth(info.pipelines)
         featuresAvailability.noteHealth(info.features)
         providerSignInAvailability.noteHealth(info.providerSignIn)
+        artifactImagesAvailability.noteHealth(info.artifactImages)
+        systemMonitorAvailability.noteHealth(info.systemMonitorSurfaces || info.hostSystemMonitor)
+        hostSystemMonitorAvailability.noteHealth(info.hostSystemMonitor)
         avatarHash = info.thumbhash?.takeIf { it != known?.thumbhash || known.avatarFile == null }
         if (known != null) {
             val hasNode = bootstrap.config?.get("node") is JsonObject
@@ -1122,10 +1120,15 @@ class AgentSession internal constructor(
         }
     }
 
+    /** For each snapshot read under way, the events applied since it was asked for. Under [catalogLock]. */
+    private val snapshotWindows = ArrayList<MutableList<AgentEvent>>()
+
     private suspend fun readSnapshot() {
         reads.update { it + 1 }
         val span = Timing.begin("link.snapshot")
         val response = com.slopus.happy.connection.ResponseTiming()
+        val window = ArrayList<AgentEvent>()
+        catalogLock.withLock { snapshotWindows += window }
         try {
             val bootstrap = withContext(response) { client.decode<WireDesktopBootstrap>("GET", "/v0/bootstrap/desktop") }
             val decoded = Timing.now()
@@ -1135,10 +1138,14 @@ class AgentSession internal constructor(
             }
             bootstrapIdentity(bootstrap)
             team.bootstrap(bootstrap.teammates, bootstrap.profile)
-            catalogLock.withLock { catalogState.update { it.withBootstrap(bootstrap) } }
+            catalogLock.withLock {
+                snapshotWindows.removeAll { it === window }
+                catalogState.update { it.withBootstrap(bootstrap, window) }
+            }
             feedLibrary.bootstrap(bootstrap.feedUnread, bootstrap.cursor, bootstrap.health?.let(com.slopus.happy.feed.FeedCapabilities::of))
             span.end("send=${response.sent - span.startedAt} ${response.describe()} decode=${decoded - response.lastByte} apply=${Timing.now() - decoded}")
         } finally {
+            withContext(kotlinx.coroutines.NonCancellable) { catalogLock.withLock { snapshotWindows.removeAll { it === window } } }
             reads.update { it - 1 }
         }
     }
@@ -1167,9 +1174,11 @@ class AgentSession internal constructor(
                     if (event.type == AgentEvent.HELLO) {
                         Timing.mark("link.hello")
                         documents.streams.opened(event.data)
-                        feedLibrary.hello()
-                        val wasVerified = phaseState.value == SyncPhase.Verified
                         val hello = AgentHello.of(event)
+                        feedLibrary.hello(continues = hello.resumed && !hello.gap)
+                        val wasVerified = phaseState.value == SyncPhase.Verified
+                        // A fresh stream or a gap lives from the hello's cursor, lower or not.
+                        catalogLock.withLock { catalogState.update { it.withHello(hello) } }
                         helloDaemon = hello.daemonId
                         drainingState.value = hello.draining
                         statusState.value = AgentLinkStatus.Connected
@@ -1312,6 +1321,7 @@ class AgentSession internal constructor(
 
     private suspend fun apply(event: AgentEvent) {
         val stale = catalogLock.withLock {
+            snapshotWindows.forEach { it += event }
             val applied = catalogState.value.apply(event)
             catalogState.value = applied.catalog
             applied.stale
@@ -1475,6 +1485,9 @@ class AgentSession internal constructor(
         const val FEATURES_AVAILABLE = "features-available"
         /** Where the connection keeps whether its accounts sign in here. */
         const val PROVIDER_SIGN_IN_AVAILABLE = "provider-sign-in-available"
+        const val ARTIFACT_IMAGES_AVAILABLE = "artifact-images-available"
+        const val SYSTEM_MONITOR_AVAILABLE = "system-monitor-available"
+        const val HOST_SYSTEM_MONITOR_AVAILABLE = "host-system-monitor-available"
 
         /** Surface events that come together read the snapshot once. */
         const val SNAPSHOT_COALESCE = 300L

@@ -69,9 +69,9 @@ class CloudInviteScreenTest {
     @Test
     fun theServerItsRoleAndWhoInvited() {
         screen(CloudInviteStep.Ready(preview))
-        rule.onNodeWithText("You’re invited").assertExists()
-        rule.onNodeWithText("Join Acme on Happy Cloud.").assertExists()
-        rule.onNodeWithText("@acme · Viewer").assertExists()
+        // Desktop's words.
+        rule.onNodeWithText("Join Acme").assertExists()
+        rule.onNodeWithText("@acme · You’ll join as Viewer.").assertExists()
         rule.onNodeWithText("Ada Lovelace invited you").assertExists()
         // No picture: the inviter's initials.
         rule.onNodeWithText("AL").assertExists()
@@ -95,7 +95,7 @@ class CloudInviteScreenTest {
      */
     @Test
     fun theOfferSaysWhenItRunsOut() {
-        val expires = "This invite expires ${inviteExpiry(expiresAt, java.util.Locale.US)}."
+        val expires = "Expires ${inviteExpiry(expiresAt, java.util.Locale.US)}."
         screen(CloudInviteStep.Ready(preview), signedIn = false)
         rule.onNodeWithText(expires).assertExists()
         rule.node(CloudTags.INVITE_EXPIRY).assertExists()
@@ -118,7 +118,7 @@ class CloudInviteScreenTest {
         // The service didn't say: the offer says nothing of it.
         step = CloudInviteStep.Ready(preview.copy(expiresAt = null))
         rule.waitForIdle()
-        rule.onNodeWithText("This invite expires", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Expires", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Join").assertExists()
     }
 
@@ -160,7 +160,7 @@ class CloudInviteScreenTest {
 
         step = CloudInviteStep.Refused(CloudInviteRefusal.EmailMismatch("s…@…"), preview, sentence = "Wrong email.")
         rule.waitForIdle()
-        rule.onNodeWithText("This invite was sent to ${CloudEmail.unbroken("s…@…")} Sign in with that email to join.").assertExists()
+        rule.onNodeWithText("This invite was sent to ${CloudEmail.unbroken("s…@…")}. Sign in with that email to join.").assertExists()
         rule.onNodeWithText("Wrong email.").assertDoesNotExist()
     }
 
@@ -202,7 +202,7 @@ class CloudInviteScreenTest {
         rule.node(ToastTags.TOAST).assertDoesNotExist()
         step = CloudInviteStep.Ready(preview, failure = CloudException.Reason.Unreachable)
         rule.waitForIdle()
-        rule.onNodeWithText("You’re invited").assertExists()
+        rule.onNodeWithText("Join Acme").assertExists()
         rule.node(ToastTags.TEXT).assertTextEquals("Happy Cloud couldn't be reached. Check your connection and try again.")
         assertEquals("the failure moved something", offer, layout())
         val toast = rule.node(ToastTags.TOAST).bounds
@@ -271,7 +271,7 @@ class CloudInviteScreenTest {
     fun anotherAddressesInviteOffersAnotherAccount() {
         screen(CloudInviteStep.Refused(CloudInviteRefusal.EmailMismatch("s…@…"), preview))
         rule.onNodeWithText("Use your invited email").assertExists()
-        rule.onNodeWithText("This invite was sent to ${CloudEmail.unbroken("s…@…")} Sign in with that email to join.").assertExists()
+        rule.onNodeWithText("This invite was sent to ${CloudEmail.unbroken("s…@…")}. Sign in with that email to join.").assertExists()
         rule.onNodeWithText("Sign in with another email").performClick()
         assertEquals(listOf("other"), taps)
     }
@@ -282,7 +282,6 @@ class CloudInviteScreenTest {
         fun DpRect.rows() = DpRect(0.dp, top, 0.dp, bottom)
         return listOf(
             rule.node(CloudTags.TITLE).bounds,
-            rule.node(CloudTags.INVITE_SERVER).bounds.rows(),
             rule.node(CloudTags.INVITER).bounds.rows(),
             rule.node(CloudTags.PRIMARY).bounds,
         )

@@ -995,8 +995,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         let agentId = media.agentId
         let spaceId = spaceId
         let matches = { (row: Row) in spaceId.map { row.spaceId == $0 } ?? (row.agentId == agentId && row.depth == 0) }
-        // A document's or todo list's chat is named as its row would be.
-        guard let row = home.allRows.first(where: matches) ?? home.sectionedRows.first(where: matches),
+        guard let row = home.allRows.first(where: matches),
               rowName.map({ $0.label != row.label || $0.titled != row.titled }) ?? true else { return }
         rowName = (row.label, row.titled)
         applyTitle()
@@ -2416,6 +2415,8 @@ extension ChatViewController: PageHosting {
 extension ChatViewController: GenUIMessageActing {
     func genUIMessage(run action: GenUIAction, agentId: String) {
         guard agentId == media.agentId, !previewing, GenUIMessage.enables(action) else { return }
+        // Direct Gen UI opens a plugin's page where the server serves plugins; it reports nothing.
+        if case .plugin = action, !session.snapshot.references.genUIServed.plugins { return }
         if GenUIActionRunner.run(action, session: session, from: self, agentId: agentId) { return }
         guard case .message(let text) = action else { return }
         Haptics.play(.send)
@@ -2430,9 +2431,14 @@ extension ChatViewController: GenUIActing {
     /// A `message` goes as the person's next message here, the origin
     /// agent's own conversation (the only place it is enabled).
     func genUI(run action: GenUIAction, key: String, artifactId: String, version: Int, in block: GenUIBlockView) {
+        if case .plugin(let pluginId) = action {
+            return GenUIActionRunner.openPlugin(pluginId, key: key, artifactId: artifactId, version: version, in: block, session: session,
+                                                origin: session.snapshot.references.genUI[artifactId]?.origin, from: self)
+        }
         if GenUIActionRunner.run(action, session: session, from: self, agentId: media.agentId) { return }
         if action.opensSecretForm {
-            return GenUIActionRunner.openForm(action, key: key, artifactId: artifactId, version: version, in: block, client: session.client, from: self)
+            let tracker = GenUIActionTracker.make(session: session, block: block, key: key, origin: session.snapshot.references.genUI[artifactId]?.origin)
+            return GenUIActionRunner.openForm(action, key: key, artifactId: artifactId, version: version, in: block, client: session.client, tracker: tracker, from: self)
         }
         guard case .message(let text) = action, !previewing else { return }
         Haptics.play(.send)

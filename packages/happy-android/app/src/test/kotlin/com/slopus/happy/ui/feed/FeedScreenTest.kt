@@ -1,5 +1,12 @@
 package com.slopus.happy.ui.feed
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import com.slopus.happy.feed.FeedView
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -93,15 +100,15 @@ class FeedScreenTest {
 
     private val items = listOf(
         item("9", FeedSubject("artifact", "a1"), now - hour, updates = 2, actors = listOf(FeedActor(agentId = "ab1"))),
-        item("8", FeedSubject("surface", "s1"), now - 2 * hour, updates = 3, actors = listOf(FeedActor(userId = "u1"), FeedActor(agentId = "ab1"), FeedActor(userId = "u7"), FeedActor(userId = "u8")), actorCount = 6, latest = FeedLatest("todo.created", todoId = "td1")),
+        item("8", FeedSubject("artifact", "l1"), now - 2 * hour, updates = 3, actors = listOf(FeedActor(userId = "u1"), FeedActor(agentId = "ab1"), FeedActor(userId = "u7"), FeedActor(userId = "u8")), actorCount = 6, latest = FeedLatest("todo.created", todoId = "td1")),
         item("7", FeedSubject("task", "t1"), now - 3 * hour, seen = true, created = true, updates = 5, actors = listOf(FeedActor(agentId = "at1"))),
-        item("6", FeedSubject("surface", "s2"), now - 26 * hour, seen = true, updates = 1, actors = listOf(FeedActor(userId = "u1"))),
+        item("6", FeedSubject("artifact", "d2"), now - 26 * hour, seen = true, updates = 1, actors = listOf(FeedActor(userId = "u1"))),
         item("5", FeedSubject("bot", "b1"), now - 5 * 24 * hour, seen = true, created = true),
     )
 
     private val found = FeedLookups.Found(
-        artifacts = mapOf("a1" to FeedLookups.Artifact("Release plan", "markdown", 4, deleted = false)),
-        todos = mapOf(FeedLookups.todoKey("s1", "td1") to "Oat milk"),
+        artifacts = mapOf("a1" to FeedLookups.Artifact("Release plan", "markdown", 4, deleted = false), "l1" to FeedLookups.Artifact("Shopping", "todo", 1, deleted = false), "d2" to FeedLookups.Artifact("Launch notes", "rich_document", 1, deleted = false)),
+        todos = mapOf(FeedLookups.todoKey("l1", "td1") to "Oat milk"),
     )
 
     private val state = FeedLibrary.State(available = true, items = items, unread = 2, loaded = true)
@@ -199,6 +206,38 @@ class FeedScreenTest {
         assertEquals(1, opened)
     }
 
+    /** Where the computer keeps other people's tasks apart, Team sits between Activity and Following with its own count (desktop 1c41f9af4). */
+    @Test
+    fun teamIsOfferedWhereTheComputerKeepsItWithItsOwnCount() {
+        val views = mutableListOf<FeedView>()
+        var shown by mutableStateOf(state.copy(teamUnread = 3))
+        rule.setHappyContent { ProvideWindowLayout { FeedScreen(shown, rows(shown), catalog, FeedFollowingState(), FeedActions(onBack = {}, onView = { views += it }), clock = { now }) } }
+        rule.onNodeWithTag(FeedTags.tab(FeedTab.Team)).assertExists()
+        rule.onNodeWithTag(FeedTags.TAB_BADGE, useUnmergedTree = true).assertExists()
+        rule.onNode(hasTestTag(FeedTags.TAB_BADGE) and hasAnyDescendant(hasText("3")), useUnmergedTree = true).assertExists()
+        shot("feed-team-tab")
+        rule.onNodeWithTag(FeedTags.tab(FeedTab.Team)).performClick()
+        assertEquals(listOf(FeedView.Team), views)
+
+        // Team: no All | Highlights, Mark All Read, and its own empty words.
+        shown = FeedLibrary.State(available = true, loaded = true, unread = 2, teamUnread = 0, view = FeedView.Team)
+        rule.waitForIdle()
+        rule.onNodeWithTag(FeedTags.tab(FeedTab.Team)).assertIsSelected()
+        rule.onAllNodesWithTag(FeedTags.FILTER).assertCountEquals(0)
+        rule.onAllNodesWithTag(FeedTags.TAB_BADGE, useUnmergedTree = true).assertCountEquals(0)
+        rule.onNodeWithTag(FeedTags.READ_ALL).assertExists()
+        rule.onNodeWithText("Nothing from the team yet").assertExists()
+        shot("feed-team-empty")
+        rule.onNodeWithTag(FeedTags.tab(FeedTab.Activity)).performClick()
+        assertEquals(listOf(FeedView.Team, FeedView.Main), views)
+
+        // A computer that keeps one feed offers no Team.
+        shown = state
+        rule.waitForIdle()
+        rule.onAllNodesWithTag(FeedTags.tab(FeedTab.Team)).assertCountEquals(0)
+        rule.onNodeWithTag(FeedTags.FILTER).assertExists()
+    }
+
     @Test
     fun followingListsEverywhereThenEachPlaceWithItsSwitch() {
         val follows = mutableListOf<Pair<String, Boolean>>()
@@ -218,7 +257,7 @@ class FeedScreenTest {
             loaded = true,
         )
         show(following = following, actions = FeedActions(onBack = {}, onReadFollowing = { read++ }, onFollow = { cluster, on -> follows += cluster to on }, onPeek = { peeked += it.cluster }))
-        rule.onNodeWithTag(FeedTags.tab(following = true)).performClick()
+        rule.onNodeWithTag(FeedTags.tab(FeedTab.Following)).performClick()
         rule.waitForIdle()
         assertEquals(1, read)
         rule.onNodeWithText("EVERYWHERE").assertExists()
@@ -445,7 +484,8 @@ class FeedScreenTest {
         rule.node(FeedTags.filter(FeedFilter.Highlights)).assertIsSelected()
         rule.onNodeWithText("Q3 revenue").assertExists()
         rule.onNodeWithText("Fix the login redirect on Safari").assertExists()
-        rule.onNodeWithText("Groceries").assertDoesNotExist()
+        // The bot's entry, which is neither.
+        rule.onNodeWithText("Created").assertDoesNotExist()
         // The filter spans the cards' width, 8 under the bar: its segments 2 inside it.
         val slot = rule.node(FeedTags.FILTER).bounds
         val all = rule.node(FeedTags.filter(FeedFilter.All)).bounds
@@ -495,7 +535,7 @@ class FeedScreenTest {
     fun followingInTheDarkAndARefusalSaysWhy() {
         val following = FeedFollowingState(clusters = listOf(FeedCluster("*", "everything"), FeedCluster("bot:b1", "bot", "muted")), loaded = true, refused = "Not allowed.")
         show(dark = true, following = following)
-        rule.onNodeWithTag(FeedTags.tab(following = true)).performClick()
+        rule.onNodeWithTag(FeedTags.tab(FeedTab.Following)).performClick()
         rule.onNodeWithText("Couldn’t change what you follow. Not allowed.").assertExists()
     }
 }

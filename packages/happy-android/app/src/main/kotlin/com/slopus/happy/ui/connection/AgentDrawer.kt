@@ -38,22 +38,20 @@ import androidx.navigation.NavGraph
 import androidx.navigation.NavHostController
 import com.slopus.happy.AppGraph
 import com.slopus.happy.R
-import com.slopus.happy.ui.connect.LocalAddFlow
 import com.slopus.happy.ui.backStackEntries
 import com.slopus.happy.ui.rememberHomeAccountSwitch
 import com.slopus.happy.ui.home.rememberAccountMenu
-import com.slopus.happy.ui.surfaces.openSurface
 import com.slopus.happy.ui.tablet.MainPanel
 import com.slopus.happy.agent.AgentFeed
 import com.slopus.happy.agent.AgentFeedRow
 import com.slopus.happy.agent.AgentFeedSection
-import com.slopus.happy.agent.SurfaceType
 import com.slopus.happy.agent.homePage
 import com.slopus.happy.ui.components.Avatar
 import com.slopus.happy.ui.components.Icon
 import com.slopus.happy.ui.components.Ionicon
 import com.slopus.happy.ui.home.AccountMenu
 import com.slopus.happy.ui.home.AccountMenuDropdown
+import com.slopus.happy.ui.home.rememberConnectAction
 import com.slopus.happy.ui.tablet.MainPanelKey
 import com.slopus.happy.ui.theme.HappyTheme
 
@@ -66,42 +64,32 @@ object AgentDrawerTags {
 
 /**
  * What an agent connection's drawer lists (Steve, every phone): Home, then
- * home's places in a fixed order (Activity, Artifacts, Documents, TODOs,
- * Plugins, Pipelines, each where the connection has it), then the other
- * Surfaces the person joined, in their own order, under a divider. Each
- * is keyed as the stack names its root ([MainPanelKey]); Home is [HOME].
+ * home's places in a fixed order (Activity, Artifacts, Plugins,
+ * Pipelines, each where the connection has it). Each is keyed as the
+ * stack names its root ([MainPanelKey]); Home is [HOME].
  */
 @Immutable
-data class AgentDrawerItems(val places: List<AgentFeedRow>, val surfaces: List<AgentFeedRow.Surface>) {
+data class AgentDrawerItems(val places: List<AgentFeedRow>) {
     companion object {
         const val HOME = "home"
 
-        private val order = listOf(MainPanelKey.FEED, MainPanelKey.ARTIFACTS, MainPanelKey.DOCUMENTS, MainPanelKey.TODOS, MainPanelKey.PLUGINS, MainPanelKey.PIPELINES)
+        private val order = listOf(MainPanelKey.FEED, MainPanelKey.ARTIFACTS, MainPanelKey.PLUGINS, MainPanelKey.PIPELINES)
 
         fun of(feed: AgentFeed): AgentDrawerItems {
             val places = feed.places()
-            return AgentDrawerItems(
-                places.filter { it.homePage }.sortedBy { order.indexOf(it.panelKey()) },
-                places.filterIsInstance<AgentFeedRow.Surface>(),
-            )
+            return AgentDrawerItems(places.filter { it.homePage }.sortedBy { order.indexOf(it.panelKey()) })
         }
 
         /**
          * The item for the stack's root [root] ([MainPanelKey.of], null with
-         * home alone): its own, a document's or todo list's section, or Home
-         * for anything opened from home (a conversation, a new chat).
+         * home alone): its own, or Home for anything opened from home (a
+         * conversation, a new chat, an artifact).
          */
         fun selected(root: String?, feed: AgentFeed): String {
             if (root == null) return HOME
             val items = of(feed)
-            if (items.places.any { it.panelKey() == root } || items.surfaces.any { it.panelKey() == root }) return root
-            if (root == MainPanelKey.SETTINGS) return root
-            val list = feed.lists.firstOrNull { MainPanelKey.surface(it.id) == root }
-            return when (list?.type) {
-                SurfaceType.DOCUMENT -> MainPanelKey.DOCUMENTS
-                SurfaceType.TODO -> MainPanelKey.TODOS
-                else -> HOME
-            }
+            if (items.places.any { it.panelKey() == root }) return root
+            return if (root == MainPanelKey.SETTINGS) root else HOME
         }
     }
 }
@@ -147,8 +135,7 @@ fun AgentDrawer(
     items: AgentDrawerItems,
     selected: String,
     onSwitchAccount: (String) -> Unit,
-    onAdd: () -> Unit,
-    onCloud: (() -> Unit)?,
+    onConnect: () -> Unit,
     onHome: () -> Unit,
     onPlace: (AgentFeedRow) -> Unit,
     onSettings: () -> Unit,
@@ -160,19 +147,12 @@ fun AgentDrawer(
         drawerContentColor = colors.text,
     ) {
         Column(Modifier.fillMaxHeight()) {
-            AgentDrawerHeader(name, accounts, onSwitchAccount, onAdd, onCloud)
+            AgentDrawerHeader(name, accounts, onSwitchAccount, onConnect)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = AgentDrawerSpec.inset)) {
                 DrawerItem(stringResource(R.string.common_home), { TileMark(Ionicon.HomeOutline, RowTile.Gray) }, selected == AgentDrawerItems.HOME, AgentDrawerItems.HOME, onHome)
                 for (row in items.places) {
                     val key = row.panelKey() ?: continue
                     DrawerItem(placeName(row), { PlaceMark(row) }, selected == key, key, { onPlace(row) }, count = (row as? AgentFeedRow.Feed)?.unread?.takeIf { it > 0 })
-                }
-                if (items.surfaces.isNotEmpty()) {
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 12.dp), color = colors.divider)
-                    for (row in items.surfaces) {
-                        val key = row.panelKey() ?: continue
-                        DrawerItem(row.name, { PlaceMark(row) }, selected == key, key, { onPlace(row) })
-                    }
                 }
             }
             HorizontalDivider(color = colors.divider)
@@ -191,7 +171,7 @@ object AgentDrawerSpec {
 }
 
 @Composable
-private fun AgentDrawerHeader(name: String, accounts: AccountMenu, onSwitch: (String) -> Unit, onAdd: () -> Unit, onCloud: (() -> Unit)?) {
+private fun AgentDrawerHeader(name: String, accounts: AccountMenu, onSwitch: (String) -> Unit, onConnect: () -> Unit) {
     val colors = HappyTheme.colors
     var open by remember { mutableStateOf(false) }
     val active = accounts.active
@@ -222,7 +202,7 @@ private fun AgentDrawerHeader(name: String, accounts: AccountMenu, onSwitch: (St
             )
             Icon(Ionicon.ChevronDown, 18.dp, colors.textSecondary)
         }
-        AccountMenuDropdown(accounts, open, { open = false }, onSwitch, onAdd, onCloud)
+        AccountMenuDropdown(accounts, open, { open = false }, onSwitch, onConnect)
     }
 }
 
@@ -256,17 +236,14 @@ private fun placeName(row: AgentFeedRow): String = when (row) {
     AgentFeedRow.Plugins -> stringResource(R.string.plugins_title)
     AgentFeedRow.Pipelines -> stringResource(R.string.pipelines_title)
     is AgentFeedRow.Feed -> stringResource(R.string.feed_title)
-    AgentFeedRow.Documents -> stringResource(R.string.surface_lists_documents)
-    AgentFeedRow.Todos -> stringResource(R.string.surface_lists_todos)
-    is AgentFeedRow.Surface -> row.name
     else -> ""
 }
 
 /**
  * [AgentDrawer] for the open agent connection [id] over [nav]: its feed's
  * places, the item for the stack's root lit, and each pick the stack's new
- * root through [panel]'s drawer opener ([route] says where a place goes;
- * a Surface opens as home opens one), the drawer closing as it opens.
+ * root through [panel]'s drawer opener ([route] says where a place
+ * goes), the drawer closing as it opens.
  */
 @Composable
 fun AgentDrawerHost(
@@ -284,7 +261,7 @@ fun AgentDrawerHost(
     val stack by nav.backStackEntries.collectAsState()
     val root = MainPanel.root(stack.filter { it.destination !is NavGraph })?.let(MainPanelKey::of)
     val items = remember(feed) { AgentDrawerItems.of(feed) }
-    val add = LocalAddFlow.current
+    val connect = rememberConnectAction()
     val switchAccount = rememberHomeAccountSwitch(graph)
     AgentDrawer(
         name = agents.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.account_kind_agent),
@@ -292,14 +269,11 @@ fun AgentDrawerHost(
         items = items,
         selected = remember(root, feed) { AgentDrawerItems.selected(root, feed) },
         onSwitchAccount = { close(); switchAccount(it) },
-        onAdd = { close(); add?.scan() },
-        onCloud = LocalCloudConnect.current?.let { cloud -> { close(); cloud() } },
+        onConnect = { close(); connect() },
         onHome = { close(); panel.showHome() },
         onPlace = { row ->
             close()
-            panel.drawerOpener.open(row.panelKey()) {
-                if (row is AgentFeedRow.Surface) nav.openSurface(graph, id, row.id) else route(row)?.let { nav.navigate(it) }
-            }
+            panel.drawerOpener.open(row.panelKey()) { route(row)?.let { nav.navigate(it) } }
         },
         onSettings = { close(); panel.drawerOpener.open(MainPanelKey.SETTINGS, onSettings) },
     )

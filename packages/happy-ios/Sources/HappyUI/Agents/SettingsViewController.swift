@@ -367,9 +367,10 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
         UIView.transition(with: scroll, duration: AppCoordinator.rootCrossfade, options: [.transitionCrossDissolve, .allowUserInteraction], animations: apply)
     }
 
-    /// Telegram's "Add Account": the one Add flow (`AccountAdding`).
+    /// Telegram's "Add Account": the one Add flow, Happy Cloud or Local
+    /// Happy as the account menu's Connect asks (`AccountAdding.connect`).
     private func connectAgent() {
-        AccountAdding.begin(context: context, from: self)
+        AccountAdding.connect(context: context, from: self)
     }
 
     /// Another Happy account, beside the profiles there are.
@@ -543,6 +544,14 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
                     self?.navigationController?.pushViewController(UsageViewController(session: session), animated: true)
                 })]
             } ?? []
+            // The System Monitor, after Usage: the computer's own, else a
+            // System Monitor Surface it keeps (`MonitorScreens`).
+            let monitorRows: [SettingsRow] = session.map { session in
+                [Row(Index.systemMonitor, action: { [weak self] in
+                    guard let self else { return }
+                    MonitorScreens.open(session: session, from: self)
+                })]
+            } ?? []
             // Plugins ends the group, as desktop's Settings has it, where the
             // server serves them.
             let pluginRows: [SettingsRow] = pluginsServed ? Session.session(for: id, context: context).map { session in
@@ -564,11 +573,20 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
                     Row(Index.dataStorage, action: { [weak self] in self?.open(.dataStorage) }),
                 ],
                 [supportRow()],
-                ([Row(Index.agents, action: { [weak self] in self?.open(.agents) })] + providersRows(id) + providerAccountRows(id) + computeRows + metadataRows + usageRows + pluginRows).withHeader(Strings.SettingsGroups.agents),
+                ([Row(Index.agents, action: { [weak self] in self?.open(.agents) })] + providersRows(id) + providerAccountRows(id) + computeRows + metadataRows + usageRows + monitorRows + pluginRows).withHeader(Strings.SettingsGroups.agents),
             ]
+            // Members and Teams, desktop's Server group, on Happy Cloud.
+            let serverGroup: [SettingsRow] = session.flatMap { session in
+                guard session.isCloud else { return nil }
+                return [
+                    Row(Index.members, action: { [weak self] in self?.navigationController?.pushViewController(MembersViewController(session: session), animated: true) }),
+                    Row(Index.teams, action: { [weak self] in self?.navigationController?.pushViewController(TeamsViewController(session: session), animated: true) }),
+                ].withHeader(Strings.SettingsGroups.team)
+            } ?? []
             return ([
                 accountRows(),
             ] + serverRows + groups + [
+                serverGroup,
                 happyCloudRow(),
                 [Row(Index.privacySettings, action: { [weak self] in self?.open(.privacy) })],
                 aboutRows(),

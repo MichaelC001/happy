@@ -37,6 +37,8 @@ public final class AgentClient: Sendable {
     public let chatReads = ChatReads()
     /// Routes of a feature the person turned off for their account.
     public let featureRefusals = FeatureRefusals()
+    /// Gen UI `plugin` elements' submissions: one each, under the same IDs.
+    public let pluginSubmissions = GenUIPluginSubmissions()
 
     init(transport: any AgentTransport, token: String, signsIn: Bool = false) {
         self.transport = transport
@@ -338,11 +340,6 @@ public final class AgentClient: Sendable {
         struct Response: Decodable { let surfaces: [Lossy<AgentWire.Surface>] }
         do { return try await decode(Response.self, "GET", "/v0/surfaces").surfaces.compactMap(\.value) }
         catch AgentClientError.status(404, _, _), AgentClientError.status(501, _, _) { return nil }
-    }
-
-    /// A document as Markdown, its read-only projection.
-    public func document(_ surfaceId: String) async throws -> String {
-        try await decode(JSONValue.self, "GET", "/v0/surfaces/document/\(Self.escape(surfaceId))")["document"]?["text"]?.stringValue ?? ""
     }
 
     // MARK: Conversations

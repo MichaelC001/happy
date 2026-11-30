@@ -166,6 +166,12 @@ final class ArtifactViewController: UIViewController, ChatMediaProviding {
     private func load() async {
         let client = session.client
         let artifact = artifact
+        // A link that didn't say its type: a todo list or a document opens
+        // in its editor in this screen's place.
+        if opened == nil, vault == nil, artifact.type.isEmpty {
+            let type = await type()
+            if ArtifactSummary.collaborativeTypes.contains(type) { return becomeEditor(type) }
+        }
         do {
             let version: AgentWire.ArtifactVersion
             if let opened {
@@ -213,6 +219,16 @@ final class ArtifactViewController: UIViewController, ChatMediaProviding {
             Analytics.shared.artifactLoadFailed(error, isFile: vault != nil)
             show(message: Strings.artifactUnavailable)
         }
+    }
+
+    private func becomeEditor(_ type: String) {
+        guard let navigationController, let index = navigationController.viewControllers.firstIndex(of: self) else { return }
+        var opened = artifact
+        opened.type = type
+        if opened.title.isEmpty { opened.title = title ?? "" }
+        var stack = navigationController.viewControllers
+        stack[index] = ArtifactScreens.make(session: session, artifact: opened)
+        navigationController.setViewControllers(stack, animated: false)
     }
 
     /// The artifact's type, read from its object when what opened it didn't
@@ -498,9 +514,14 @@ final class ArtifactViewController: UIViewController, ChatMediaProviding {
         let fromVault = vault != nil
         block.interaction.onAction = { [weak self, weak block] key, action in
             guard let self, let block else { return }
+            if case .plugin(let pluginId) = action, !fromVault {
+                return GenUIActionRunner.openPlugin(pluginId, key: key, artifactId: artifactId, version: version.number, in: block, session: self.session,
+                                                    origin: version.origin, from: self)
+            }
             if GenUIActionRunner.run(action, session: self.session, from: self) { return }
             guard !fromVault else { return }
-            GenUIActionRunner.openForm(action, key: key, artifactId: artifactId, version: version.number, in: block, client: self.session.client, from: self)
+            let tracker = GenUIActionTracker.make(session: self.session, block: block, key: key, origin: version.origin)
+            GenUIActionRunner.openForm(action, key: key, artifactId: artifactId, version: version.number, in: block, client: self.session.client, tracker: tracker, from: self)
         }
         scrollView.addSubview(block)
         // No conversation to send a `message` into here; a vault's version

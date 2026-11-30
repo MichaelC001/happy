@@ -103,6 +103,11 @@ public final class ShellViewController: UIViewController {
     public override var preferredStatusBarStyle: UIStatusBarStyle { callBarShown ? .lightContent : .default }
     public override var childForStatusBarHidden: UIViewController? { isExpanded ? main : phone }
     public override var childForHomeIndicatorAutoHidden: UIViewController? { isExpanded ? main : phone }
+    /// A phone's stack decides, so a screen held upright there
+    /// (`portraitOnPhone`) holds the window upright; a tablet turns freely.
+    public override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        split == nil ? phone.supportedInterfaceOrientations : super.supportedInterfaceOrientations
+    }
 
     public override func viewDidLoad() {
         super.viewDidLoad()
@@ -666,7 +671,6 @@ enum MainPanelKey {
         if let chat = controller as? ChatViewController, !chat.shownAgentId.isEmpty { return "agent:\(chat.shownAgentId)" }
         if controller is SettingsViewController { return "settings" }
         if controller is ArtifactsViewController { return "artifacts" }
-        if let list = controller as? SurfaceListViewController { return list.section.targetKind }
         if controller is FeedViewController { return "feed" }
         return nil
     }

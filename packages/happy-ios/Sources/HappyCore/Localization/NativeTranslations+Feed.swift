@@ -9,6 +9,8 @@ extension TranslationCatalog {
         "en": [
             "native.feed.activity": "Activity",
             "native.feed.following": "Following",
+            "native.feed.teamView": "Team",
+            "native.feed.teamViewEmpty": "Nothing from your teammates yet. Their tasks show up here.",
             "native.feed.markAllRead": "Mark All Read",
             "native.feed.open": "Open",
             "native.feed.peek": "Peek",
@@ -68,6 +70,8 @@ extension TranslationCatalog {
         "ru": [
             "native.feed.activity": "Активность",
             "native.feed.following": "Подписки",
+            "native.feed.teamView": "Команда",
+            "native.feed.teamViewEmpty": "От коллег пока ничего. Здесь появятся их задачи.",
             "native.feed.markAllRead": "Прочитать всё",
             "native.feed.open": "Открыть",
             "native.feed.peek": "Заглянуть",
@@ -127,6 +131,8 @@ extension TranslationCatalog {
         "pl": [
             "native.feed.activity": "Aktywność",
             "native.feed.following": "Obserwowane",
+            "native.feed.teamView": "Zespół",
+            "native.feed.teamViewEmpty": "Na razie nic od zespołu. Tu pojawią się jego zadania.",
             "native.feed.markAllRead": "Oznacz wszystko jako przeczytane",
             "native.feed.open": "Otwórz",
             "native.feed.peek": "Podejrzyj",
@@ -186,6 +192,8 @@ extension TranslationCatalog {
         "es": [
             "native.feed.activity": "Actividad",
             "native.feed.following": "Siguiendo",
+            "native.feed.teamView": "Equipo",
+            "native.feed.teamViewEmpty": "Aún no hay nada de tu equipo. Aquí aparecerán sus tareas.",
             "native.feed.markAllRead": "Marcar todo como leído",
             "native.feed.open": "Abrir",
             "native.feed.peek": "Echar un vistazo",
@@ -245,6 +253,8 @@ extension TranslationCatalog {
         "it": [
             "native.feed.activity": "Attività",
             "native.feed.following": "Seguiti",
+            "native.feed.teamView": "Team",
+            "native.feed.teamViewEmpty": "Ancora niente dal tuo team. Qui compariranno le sue attività.",
             "native.feed.markAllRead": "Segna tutto come letto",
             "native.feed.open": "Apri",
             "native.feed.peek": "Dai un’occhiata",
@@ -304,6 +314,8 @@ extension TranslationCatalog {
         "pt": [
             "native.feed.activity": "Atividade",
             "native.feed.following": "Seguindo",
+            "native.feed.teamView": "Equipe",
+            "native.feed.teamViewEmpty": "Ainda nada da sua equipe. As tarefas dela aparecem aqui.",
             "native.feed.markAllRead": "Marcar tudo como lido",
             "native.feed.open": "Abrir",
             "native.feed.peek": "Espiar",
@@ -363,6 +375,8 @@ extension TranslationCatalog {
         "ca": [
             "native.feed.activity": "Activitat",
             "native.feed.following": "Seguint",
+            "native.feed.teamView": "Equip",
+            "native.feed.teamViewEmpty": "Encara no hi ha res del teu equip. Aquí hi apareixeran les seves tasques.",
             "native.feed.markAllRead": "Marca-ho tot com a llegit",
             "native.feed.open": "Obre",
             "native.feed.peek": "Fes-hi una ullada",
@@ -422,6 +436,8 @@ extension TranslationCatalog {
         "zh-Hans": [
             "native.feed.activity": "动态",
             "native.feed.following": "关注",
+            "native.feed.teamView": "团队",
+            "native.feed.teamViewEmpty": "团队成员还没有动态。他们的任务会显示在这里。",
             "native.feed.markAllRead": "全部标为已读",
             "native.feed.open": "打开",
             "native.feed.peek": "看看",
@@ -481,6 +497,8 @@ extension TranslationCatalog {
         "zh-Hant": [
             "native.feed.activity": "動態",
             "native.feed.following": "追蹤",
+            "native.feed.teamView": "團隊",
+            "native.feed.teamViewEmpty": "團隊成員還沒有動態。他們的任務會顯示在這裡。",
             "native.feed.markAllRead": "全部標為已讀",
             "native.feed.open": "開啟",
             "native.feed.peek": "看看",
@@ -540,6 +558,8 @@ extension TranslationCatalog {
         "ja": [
             "native.feed.activity": "アクティビティ",
             "native.feed.following": "フォロー中",
+            "native.feed.teamView": "チーム",
+            "native.feed.teamViewEmpty": "チームメンバーからはまだ何もありません。メンバーのタスクがここに表示されます。",
             "native.feed.markAllRead": "すべて既読にする",
             "native.feed.open": "開く",
             "native.feed.peek": "のぞく",

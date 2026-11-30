@@ -9,11 +9,13 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.slopus.happy.R
 import com.slopus.happy.connection.CloudAccountState
 import com.slopus.happy.connection.CloudException
+import com.slopus.happy.connection.CloudLastSignIn
 import com.slopus.happy.connection.CloudServer
 import com.slopus.happy.connection.PasswordSignIn
 import com.slopus.happy.connection.ServerAuthException
@@ -39,7 +41,8 @@ import org.robolectric.annotation.Config
 
 /**
  * Happy Cloud's steps, desktop's (CloudConnectScreen.tsx): the welcome's
- * slides and Continue, its hidden test-account sign-in, and Join a server.
+ * slides and Continue, its hidden test-account sign-in, the last sign-in's
+ * label, and Your servers.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = PHONE)
@@ -55,6 +58,8 @@ class CloudWelcomeTest {
         servers: List<CloudServer>? = null,
         here: Set<String> = emptySet(),
         joins: Map<String, CloudJoin> = emptyMap(),
+        email: String? = null,
+        remembered: CloudLastSignIn.Label? = null,
     ) = rule.setHappyContent {
         CloudScreen(
             state = state,
@@ -70,9 +75,14 @@ class CloudWelcomeTest {
             onReload = {},
             onJoinServer = { taps += "join ${it.name}" },
             onContinue = { taps += "continue" },
-            onCreate = { taps += "create" },
             onSignOut = { taps += "signOut" },
             onBack = { taps += "back" },
+            email = email,
+            onOpenServer = { taps += "open ${it.name}" },
+            remembered = remembered,
+            onForget = { taps += "forget" },
+            onScanInvite = { taps += "scan invite" },
+            onPasteInvite = { taps += "paste invite" },
         )
     }
 
@@ -90,11 +100,12 @@ class CloudWelcomeTest {
 
     /**
      * Desktop's five slides in its order, with its words (the first in Liquid
-     * Metal), then Sign in with Apple and with GitHub in the first screen's
-     * two places, and the quiet Continue with email right under them.
+     * Metal), then the accounts service's sign-in page's four buttons, in
+     * Android's order, Google first: Continue with Google, Sign in with
+     * Apple, Sign in with GitHub, Continue with email.
      */
     @Test
-    fun theWelcomeIsDesktopsSlidesThenAppleGitHubAndEmail() {
+    fun theWelcomeIsDesktopsSlidesThenTheFourWaysIn() {
         assertEquals(StartSlide.Art.Cloud, CloudSlides[0].art)
         assertEquals(
             listOf(R.raw.state_robot, R.raw.state_closed_lock, R.raw.state_sparkles, R.raw.state_open_hands),
@@ -106,55 +117,35 @@ class CloudWelcomeTest {
         for (title in listOf("Built for lots of agents", "Programmable permissions", "No lock-in", "Private open source")) {
             rule.onNodeWithContentDescription(title).assertExists()
         }
-        // Apple where Start is, GitHub where Use Happy Cloud is, as iOS.
-        val apple = rule.node(CloudTags.PRIMARY).bounds
-        val github = rule.node(CloudTags.SECONDARY).bounds
-        rule.node(CloudTags.PRIMARY).assert(hasAnyDescendant(hasText("Sign in with Apple")))
-        rule.node(CloudTags.SECONDARY).assert(hasAnyDescendant(hasText("Sign in with GitHub")))
-        assertDp("github 12 under apple", apple.bottom + 12.dp, github.top)
-        val email = rule.node(CloudTags.EMAIL_SIGN_IN).bounds
-        rule.node(CloudTags.EMAIL_SIGN_IN).assert(hasAnyDescendant(hasText("Continue with email")))
-        assertDp("email right under github", github.bottom, email.top)
-        assertDp("email 24 above the bottom", (891 - 24).dp, email.bottom)
-        assertDp("as wide as each other", apple.width, github.width)
-        assertDp("email as wide too", apple.width, email.width)
-        assertDp("centred", (PHONE_WIDTH / 2f).dp, (apple.left + apple.right) / 2)
+        val order = buttons.map { (tag, label) -> rule.node(tag).assert(hasAnyDescendant(hasText(label))).bounds }
+        for (i in 1 until order.size) assertDp("${buttons[i].second} 12 under the one before", order[i - 1].bottom + 12.dp, order[i].top)
+        assertDp("email 24 above the bottom", (891 - 24).dp, order.last().bottom)
         rule.onNodeWithText("Continue").assertDoesNotExist()
         rule.onNodeWithText("Other ways", substring = true).assertDoesNotExist()
-        rule.onNodeWithText("Sign in with Apple").performClick()
-        rule.onNodeWithText("Sign in with GitHub").performClick()
-        rule.onNodeWithText("Continue with email").performClick()
+        for ((_, label) in buttons) rule.onNodeWithText(label).performClick()
         rule.node(HeaderTags.LEFT).performClick()
-        assertEquals(listOf("browser apple", "browser github", "email", "back"), taps)
+        assertEquals(listOf("google", "browser apple", "browser github", "email", "back"), taps)
     }
 
-    /**
-     * Continue with Google, Google's button (its G, 20, 10 before the words),
-     * 12 over Apple and as wide, a pill as tall as the others; Apple and
-     * GitHub stay where they were.
-     */
-    @Test
-    fun continueWithGoogleStandsOverApple() {
-        screen()
-        val google = rule.node(CloudTags.GOOGLE).bounds
-        val apple = rule.node(CloudTags.PRIMARY).bounds
-        val github = rule.node(CloudTags.SECONDARY).bounds
-        rule.node(CloudTags.GOOGLE).assert(hasAnyDescendant(hasText("Continue with Google")))
-        assertDp("apple 12 under google", google.bottom + 12.dp, apple.top)
-        assertDp("as tall as apple", apple.height, google.height)
-        assertDp("50 tall", 50.dp, google.height)
-        assertDp("as wide as apple", apple.width, google.width)
-        assertDp("github still right over email", rule.node(CloudTags.EMAIL_SIGN_IN).bounds.top, github.bottom)
-        rule.onNodeWithText("Continue with Google").performClick()
-        assertEquals(listOf("google"), taps)
-    }
+    private val buttons = listOf(
+        CloudTags.GOOGLE to "Continue with Google",
+        CloudTags.PRIMARY to "Sign in with Apple",
+        CloudTags.SECONDARY to "Sign in with GitHub",
+        CloudTags.EMAIL_SIGN_IN to "Continue with email",
+    )
 
     /** While Google's sheet is up or the code is exchanged none can be pressed again. */
     @Test
-    fun whileFinishingAllWait() {
-        screen(CloudAccountState.Finishing)
-        rule.node(CloudTags.GOOGLE).assertIsNotEnabled()
+    fun whileFinishingAllWait() = checkAllWait(CloudAccountState.Finishing)
+
+    /** Nor while the browser's sign-in is up. */
+    @Test
+    fun whileInTheBrowserAllWait() = checkAllWait(CloudAccountState.InBrowser)
+
+    private fun checkAllWait(state: CloudAccountState) {
+        screen(state)
         rule.node(CloudTags.PRIMARY).assertIsNotEnabled()
+        rule.node(CloudTags.GOOGLE).assertIsNotEnabled()
         rule.node(CloudTags.SECONDARY).assertIsNotEnabled()
         rule.node(CloudTags.EMAIL_SIGN_IN).assertIsNotEnabled()
     }
@@ -243,50 +234,59 @@ class CloudWelcomeTest {
     private val acme = CloudServer(id = "s1", name = "acme", url = "https://acme.happy-clusters.com", displayName = "Acme")
     private val beta = CloudServer(id = "s2", name = "beta", url = "https://beta.happy-clusters.com")
 
-    /** Join a server: each server with Join; Continue only once one is on the phone; Bootstrap a new one under them, and no invite code. */
+    /**
+     * Your servers: who is signed in, with Use another account; the servers
+     * already in the app with Open, then those to join with Join; Create
+     * your own off, saying why; no invite code, invites being links.
+     */
     @Test
-    fun joinAServer() {
-        screen(CloudAccountState.SignedIn, servers = listOf(acme, beta))
-        rule.onNodeWithText("Join a server").assertExists()
-        rule.onNodeWithText("Your account is already on these servers. Join as many as you like.").assertExists()
+    fun yourServers() {
+        screen(CloudAccountState.SignedIn, servers = listOf(acme, beta), here = setOf("https://beta.happy-clusters.com"), email = "olga@acme.com")
+        rule.onNodeWithText("Your servers").assertExists()
+        rule.onNodeWithText("Signed in as olga@acme.com").assertExists()
+        rule.onNodeWithText("In this app").assertExists()
+        rule.onNodeWithText("You can join").assertExists()
         rule.onNodeWithText("@acme").assertExists()
         rule.node(CloudTags.PRIMARY).assertDoesNotExist()
         rule.onNodeWithContentDescription("Join Acme").performClick()
-        rule.onNodeWithText("Bootstrap a new one").performClick()
+        rule.onNodeWithContentDescription("Open beta").performClick()
+        rule.node(CloudTags.CREATE).performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("New server setup currently only works on desktop.").assertExists()
         // Invites are links, accepted on the web.
         rule.onNodeWithText("Join with an invite").assertDoesNotExist()
-        // Back leaves the account, so the welcome's Continue can use another.
+        rule.onNodeWithText("Use another account").performScrollTo().performClick()
+        // Back leaves the account, so the welcome can use another.
         rule.node(HeaderTags.LEFT).performClick()
-        assertEquals(listOf("join acme", "create", "signOut"), taps)
+        assertEquals(listOf("join acme", "open beta", "signOut", "signOut"), taps)
     }
 
     @Test
     fun aJoinedServerReadsJoinedAndContinueTakesYouIn() {
-        screen(CloudAccountState.SignedIn, servers = listOf(acme, beta), here = setOf("https://beta.happy-clusters.com"))
+        screen(CloudAccountState.SignedIn, servers = listOf(acme, beta), joins = mapOf("s2" to CloudJoin.Joined))
         rule.onNodeWithText("Joined").assertExists()
         rule.onNodeWithContentDescription("Join beta").assertDoesNotExist()
         rule.node(CloudTags.PRIMARY).performClick()
         assertEquals(listOf("continue"), taps)
     }
 
-    /** While one joins, the others wait, Continue waits, and Back stays. */
+    /** While one joins, the others wait, Open waits, and Back stays. */
     @Test
     fun whileOneJoinsNothingElseGoes() {
         screen(CloudAccountState.SignedIn, servers = listOf(acme, beta), here = setOf("https://beta.happy-clusters.com"), joins = mapOf("s1" to CloudJoin.Joining))
-        rule.node(CloudTags.PRIMARY).assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Open beta").assertIsNotEnabled()
         rule.node(CloudTags.CREATE).assertIsNotEnabled()
         rule.node(HeaderTags.LEFT).performClick()
         assertEquals(emptyList<String>(), taps)
     }
 
-    /** The account's first server: Bootstrap a server says it has none, with no invite to type in. */
+    /** The account's first server: Create your server says it is the first, with no invite to type in. */
     @Test
-    fun theFirstBootstrapHasNoInvite() {
+    fun theFirstServerHasNoInvite() {
         rule.setHappyContent {
             CloudCreateScreen(name = "", availability = null, busy = false, failure = null, onName = {}, onCreate = {}, onBack = {}, first = true)
         }
-        rule.onNodeWithText("Bootstrap a server").assertExists()
-        rule.onNodeWithText("Your account has no servers yet. Name your team’s first one.").assertExists()
+        rule.onNodeWithText("Create your server").assertExists()
+        rule.onNodeWithText("Name your team’s first server. You can always ask your assistant Joy to change this later.").assertExists()
         rule.onNodeWithText("Have an invite? Join a server").assertDoesNotExist()
     }
 }
