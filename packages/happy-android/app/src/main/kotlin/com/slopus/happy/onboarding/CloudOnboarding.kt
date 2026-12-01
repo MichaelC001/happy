@@ -24,8 +24,13 @@ data class CloudOnboarding(
     val owners: List<String> = emptyList(),
     /** Read from a server without gates ([parse]): no flow at all. */
     val legacy: Boolean = false,
+    /** The server's Chief of Staff (`steps.chiefOfStaff`); null where it has none or doesn't say. */
+    val chiefOfStaff: ChiefOfStaff? = null,
 ) {
     fun gate(id: String): OnboardingGate? = gates.firstOrNull { it.id == id }
+
+    /** Its conversation, and whether the reader may send to it: the server's creator lands in it once onboarding is done, where they may. */
+    data class ChiefOfStaff(val agentId: String?, val canTalk: Boolean)
 
     companion object {
         /**
@@ -50,6 +55,7 @@ data class CloudOnboarding(
                 blocking = json["blocking"].strings.orEmpty(),
                 gates = gates.mapNotNull { it.obj?.let(OnboardingGate::parse) }.filter { it.id !in OnboardingGate.RETIRED },
                 owners = json["owners"].arr.orEmpty().mapNotNull { it.obj?.get("name").str?.trim()?.takeIf(String::isNotEmpty) },
+                chiefOfStaff = json["steps"].obj?.get("chiefOfStaff").obj?.let { ChiefOfStaff(it["agentId"].str, it["canTalk"].bool ?: false) },
             )
         }
     }
@@ -215,7 +221,7 @@ data class OnboardingPlan(
             // screen still stays until the person leaves it. A gate that blocks
             // shows whether or not it was passed: the server decides.
             val current = gates.firstOrNull { it.id == pinned }
-                ?: if (onboarding.finished) null else gates.firstOrNull { walked(it) && it.id !in passed } ?: gates.firstOrNull { it.blocking }
+                ?: if (onboarding.finished) null else gates.firstOrNull { shown(it) && it.id !in passed } ?: gates.firstOrNull { it.blocking }
             val sequence = gates.filter { stop(it) || it.id == current?.id }.map { it.id }
             val index = current?.let { sequence.indexOf(it.id) } ?: -1
             return OnboardingPlan(
@@ -249,9 +255,6 @@ data class OnboardingPlan(
 
         /** Whether the flow puts it in front of the person on its own: it holds them back, or it is still open. */
         private fun shown(gate: OnboardingGate): Boolean = stop(gate) && (gate.blocking || gate.status == OnboardingGate.Status.Open)
-
-        /** Their profile leads every walk of the flow, prefilled, though it may be done (another device saved it); every other gate as [shown]. */
-        private fun walked(gate: OnboardingGate): Boolean = if (gate.kind == OnboardingGate.Kind.Profile) stop(gate) else shown(gate)
 
         private fun stance(gate: OnboardingGate): Stance = when {
             gate.kind == OnboardingGate.Kind.Unknown -> Stance.Update

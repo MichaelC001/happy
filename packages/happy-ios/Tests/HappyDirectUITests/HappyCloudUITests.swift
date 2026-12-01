@@ -41,31 +41,32 @@ final class HappyCloudUITests: XCTestCase {
         XCTFail(message)
     }
 
-    /// Happy Cloud's first screen: Start's choice, or home's switcher, its
-    /// Connect and the choice's; Happy Cloud on it either way.
+    /// Happy Cloud's first screen: the first screen's Sign in to Happy
+    /// Cloud, or home's switcher, its Connect and the same screen's.
     private func openCloud(capturing name: String) {
         let switcher = element("account-switcher")
         let start = app.buttons["start-button"]
         guard let entry = first([switcher, start], timeout: 30) else { return require(false, "neither home nor Start") }
         capture(name)
-        guard entry === switcher else {
-            entry.tap()
-            let cloud = element("connect-cloud")
-            require(cloud.waitForExistence(timeout: 5), "no Happy Cloud on Start's choice")
-            return cloud.tap()
-        }
+        guard entry === switcher else { return signInFromStart() }
         entry.tap()
         chooseCloudFromConnect()
     }
 
-    /// The switcher's Connect, then Happy Cloud on the choice it opens.
+    /// The switcher's Connect, then Happy Cloud on the first screen it opens.
     private func chooseCloudFromConnect() {
         let connect = first([app.buttons["account-connect"]], timeout: 5)
         require(connect != nil, "no Connect in the switcher")
         connect?.tap()
-        let cloud = element("connect-cloud")
-        require(cloud.waitForExistence(timeout: 5), "no Happy Cloud on the Connect choice")
+        signInFromStart()
+    }
+
+    /// The first screen's toggle on Happy Cloud, then Sign in to Happy Cloud.
+    private func signInFromStart() {
+        let cloud = element("start-toggle-cloud")
+        require(cloud.waitForExistence(timeout: 5), "no Happy Cloud on the first screen's toggle")
         cloud.tap()
+        app.buttons["start-button"].tap()
     }
 
     /// A phone no longer creates servers: Create your own is off, and
@@ -74,15 +75,15 @@ final class HappyCloudUITests: XCTestCase {
         throw XCTSkip("creating a server is desktop's alone; phones show Create your own off")
     }
 
-    /// Joins `server` from Join a server's list, then Continue opens it.
+    /// Joins `server` from Join a server's list, then its row's Open opens it.
     private func open(server: String, login: String) {
         let join = element("cloud-server-\(server)")
-        let next = element("cloud-servers-continue")
-        require(join.waitForExistence(timeout: 30) || next.exists, "@\(server) isn't among \(login)'s servers")
+        let open = element("cloud-open-\(server)")
+        require(join.waitForExistence(timeout: 30) || open.exists, "@\(server) isn't among \(login)'s servers")
         capture("05-servers")
         if join.exists { join.tap() }
-        require(next.waitForExistence(timeout: 90), "@\(server) never joined")
-        next.tap()
+        require(open.waitForExistence(timeout: 90), "@\(server) never joined")
+        open.tap()
     }
 
     /// From home or Start, through Connect to Happy Cloud (Start's own Use

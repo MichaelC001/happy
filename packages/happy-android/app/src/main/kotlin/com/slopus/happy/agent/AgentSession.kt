@@ -111,6 +111,8 @@ class AgentSession internal constructor(
     initiallyActive: Boolean = false,
     /** Appearance's Group tool calls, which this connection's chats follow ([com.slopus.happy.conversation.ToolSections]). */
     val toolCallsGrouped: StateFlow<Boolean> = MutableStateFlow(false),
+    /** Each Happy Cloud server's last onboarding: [onboarding] starts from it, and keeps what it reads. */
+    private val onboardingCache: com.slopus.happy.onboarding.CloudOnboardingMarks? = null,
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]) + Dispatchers.IO)
     private val linkLock = Mutex()
@@ -422,9 +424,25 @@ class AgentSession internal constructor(
         scope = scope,
     )
 
-    /** A Happy Cloud server's onboarding gates for this person, which its flow over home follows; null on any other server. */
+    /**
+     * A Happy Cloud server's onboarding gates for this person, which its flow
+     * over home follows, from what it last answered on this phone until read;
+     * null on any other server.
+     */
     val onboarding: com.slopus.happy.onboarding.OnboardingSource? =
-        if (client.cloud) com.slopus.happy.onboarding.OnboardingSource({ com.slopus.happy.onboarding.OnboardingApi.read(client) }, events, active, scope) else null
+        if (client.cloud) {
+            com.slopus.happy.onboarding.OnboardingSource(
+                {
+                    val answer = client.decode<JsonObject>("GET", "/v0/onboarding")
+                    server?.let { onboardingCache?.keepOnboarding(it, answer) }
+                    com.slopus.happy.onboarding.CloudOnboarding.parse(answer)
+                },
+                events, active, scope,
+                initial = server?.let { onboardingCache?.onboarding(it) },
+            )
+        } else {
+            null
+        }
 
     /** What Feed entries name that the catalog doesn't hold: artifacts, and the todos they made. */
     val feedLookups: FeedLookups by lazy {
@@ -828,10 +846,11 @@ class AgentSession internal constructor(
     }
 
     /**
-     * Whether people make bots here: not on Happy Cloud, where bots come
-     * from its admin bot, nor anywhere a bot carries a kind ([BotKind]).
+     * Whether people make bots here: nowhere for now (Kirill), so new work
+     * is always a task. Happy Cloud refuses a person's `POST /v0/bots`
+     * anyway: its bots come from its admin bot.
      */
-    val makesBots: Boolean get() = !client.cloud && catalog.value.bots.values.none(BotKind::carried)
+    val makesBots: Boolean get() = false
 
     /** A bot as `POST /v0/bots` or a change to it answered: home lists it before `bot.created` or `bot.updated` comes. */
     fun upsertBot(bot: JsonObject) {

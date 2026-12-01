@@ -110,12 +110,16 @@ final class CloudScreensTests: XCTestCase {
         XCTAssertEqual(created?.url.absoluteString, HappyCloud.api + "/v1/servers")
         XCTAssertEqual(created?.headers["Authorization"], "Bearer account")
         XCTAssertEqual(try created.flatMap { try JSONSerialization.jsonObject(with: $0.body ?? Data()) as? [String: String] }, ["name": "happy"])
+        // Made: marked as created here, then signed in to as a join is.
+        await settle { await http.requests.contains { $0.url.path == "/v1/servers/s1/token" } }
+        XCTAssertTrue(OnboardingFlow.created.contains("https://happy.happy-clusters.com"))
+        OnboardingFlow.created = []
+        OnboardingFlow.serverPictures = [:]
         await settle { !screen.primary.isLoading }
-        XCTAssertEqual(screen.status.string, "", "a created server shows no problem")
 
         await http.answer("POST /v1/servers", 409, #"{"code":"taken","error":"That name is taken."}"#)
         screen.primary.tapped()
-        await settle { screen.status.string != "" }
+        await settle { screen.status.string == "That name is taken." }
         XCTAssertEqual(screen.status.string, "That name is taken.")
         await settle { !screen.primary.isLoading }
 
@@ -156,10 +160,10 @@ final class CloudScreensTests: XCTestCase {
         // The server's suggestion, then Back: nothing saved, and why.
         var (screen, profile, navigation) = try await connect(apple: nil)
         XCTAssertEqual(profile.titleLabel.string, "Create your profile")
-        XCTAssertEqual(profile.bodyLabel.string, "This is how your team and agents see you on acme. You can always ask your assistant Joy to change this later.")
+        XCTAssertEqual(profile.bodyLabel.string, "How your team sees you on acme. You can always ask your assistant Joy to change this later.")
         XCTAssertEqual(profile.nameField.text.text, "Steve K")
-        XCTAssertEqual(profile.photoButton.title(for: .normal), "Add photo")
-        XCTAssertEqual(profile.seed, "acme", "the server's identity picks the placeholder, never a name")
+        XCTAssertEqual(profile.picture.button.title(for: .normal), "Add photo")
+        XCTAssertEqual(profile.picture.seed, "acme", "the server's identity picks the placeholder, never a name")
         XCTAssertTrue(profile.primary.isEnabled)
         navigation.popViewController(animated: false)
         await settle { screen.bodyLabel.string == Strings.ServerSignIn.nameNeeded }
@@ -172,15 +176,15 @@ final class CloudScreensTests: XCTestCase {
         // a refused one says so in the same words whatever the server said.
         (screen, profile, navigation) = try await connect(apple: "Steve Korshakov")
         XCTAssertEqual(profile.nameField.text.text, "Steve Korshakov")
-        XCTAssertEqual(profile.seed, "acme")
+        XCTAssertEqual(profile.picture.seed, "acme")
         profile.nameField.text.text = "  "
         profile.edited()
         XCTAssertFalse(profile.primary.isEnabled, "no name, no Continue")
         profile.nameField.text.text = "Steve"
         profile.edited()
-        XCTAssertEqual(profile.seed, "acme", "the placeholder doesn't follow the typing")
+        XCTAssertEqual(profile.picture.seed, "acme", "the placeholder doesn't follow the typing")
         profile.choose(CloudProfileViewController.previewPhoto())
-        XCTAssertEqual(profile.photoButton.title(for: .normal), "Change photo")
+        XCTAssertEqual(profile.picture.button.title(for: .normal), "Change photo")
         await daemon.refuse("PATCH /v0/profile", 500)
         profile.primary.tapped()
         await settle { !profile.status.string.isEmpty }
@@ -231,7 +235,7 @@ final class CloudScreensTests: XCTestCase {
         await settle { navigation.topViewController is CloudProfileViewController && navigation.transitionCoordinator == nil }
         let profile = try XCTUnwrap(navigation.topViewController as? CloudProfileViewController)
         XCTAssertEqual(profile.nameField.text.text ?? "", "", "no suggestion, an empty field")
-        XCTAssertEqual(profile.seed, "acme")
+        XCTAssertEqual(profile.picture.seed, "acme")
         XCTAssertFalse(profile.primary.isEnabled)
         profile.nameField.text.text = "Steve"
         profile.edited()
@@ -614,27 +618,37 @@ final class CloudScreensTests: XCTestCase {
 
     // MARK: Your servers
 
-    /// More servers than the phone has room for: the step scrolls whole,
-    /// title and all, while Continue stays inside the safe area; scrolled
-    /// to its end, the list stops over Continue.
+    /// More servers than the phone has room for: only the list scrolls,
+    /// under the scene and the title, which sit where a short list has
+    /// them, while Continue stays inside the safe area; scrolled to its
+    /// end, the list stops over Continue.
     func testALongListScrollsUnderContinue() async throws {
         let account = CloudAccount.preview(token: "account", http: CloudHTTP())
-        let servers = (1...7).map { CloudServer(id: "s\($0)", name: "server-\($0)", url: "", role: .member) }
-        let screen = CloudServersViewController(context: context(), account: account, load: { servers })
-        let navigation = UINavigationController(rootViewController: CloudWelcomeViewController(context: context()))
-        navigation.pushViewController(screen, animated: false)
-        show(navigation)
-        await settle { Self.find("cloud-server-server-7", in: screen.view) != nil }
-        screen.view.layoutIfNeeded()
+        func shown(_ count: Int) async -> CloudServersViewController {
+            let servers = (1...count).map { CloudServer(id: "s\($0)", name: "server-\($0)", url: "", role: .member) }
+            let screen = CloudServersViewController(context: context(), account: account, load: { servers })
+            let navigation = UINavigationController(rootViewController: CloudWelcomeViewController(context: context()))
+            navigation.pushViewController(screen, animated: false)
+            show(navigation)
+            await settle { Self.find("cloud-server-server-\(count)", in: screen.view) != nil }
+            screen.view.layoutIfNeeded()
+            return screen
+        }
+        let short = await shown(1)
+        let title = short.titleLabel.frame
+        let art = try XCTUnwrap(short.art?.frame)
+        let screen = await shown(7)
         let view = try XCTUnwrap(screen.view)
-        XCTAssertTrue(screen.primary.superview === view, "Continue stays put while the rest scrolls")
-        XCTAssertTrue(screen.titleLabel.superview === screen.scroll, "the title scrolls with the list")
-        XCTAssertEqual(screen.titleLabel.frame.minY, view.safeAreaInsets.top + CloudStageLayout.Metrics.top)
+        XCTAssertTrue(screen.primary.superview === view, "Continue stays put while the list scrolls")
+        XCTAssertTrue(screen.titleLabel.superview === view, "so do the scene and the title")
+        XCTAssertEqual(screen.art?.frame, art)
+        XCTAssertEqual(screen.titleLabel.frame, title)
         XCTAssertEqual(screen.primary.frame.maxY, view.bounds.height - max(view.safeAreaInsets.bottom, 16) - 16, "where every step's rests")
         XCTAssertGreaterThan(screen.scroll.contentSize.height, view.bounds.height, "it scrolls")
         screen.scroll.contentOffset.y = screen.scroll.contentSize.height - view.bounds.height
-        let note = screen.createNote.convert(screen.createNote.bounds, to: view)
+        let note = screen.create.convert(screen.create.bounds, to: view)
         XCTAssertLessThanOrEqual(note.maxY, screen.primary.frame.minY - CloudStageLayout.Metrics.actionsGap, "scrolled to its end, the list is clear of Continue")
+        XCTAssertEqual(screen.titleLabel.frame, title)
     }
 
     /// Back in the app after accepting an invite link in the browser: the
@@ -671,25 +685,6 @@ final class CloudScreensTests: XCTestCase {
         NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         await settle { Self.find("cloud-server-globex", in: screen.view) != nil }
         XCTAssertNotNil(Self.find("cloud-server-globex", in: screen.view))
-    }
-
-    /// The first Bootstrap, when the account's first server was joined in
-    /// the browser meanwhile: Join a server takes its place.
-    func testTheFirstBootstrapGivesWayToAServerJoinedInTheBrowser() async throws {
-        let http = CloudHTTP()
-        await http.answer("GET /v1/servers", 200, #"{"servers":[{"id":"s1","name":"acme","url":"","role":"member"}]}"#)
-        let account = CloudAccount.preview(token: "account", http: http)
-        CloudScreens.account = account
-        defer { CloudScreens.account = nil }
-        let create = CloudCreateViewController(context: context(), account: account, first: true)
-        let navigation = UINavigationController(rootViewController: CloudWelcomeViewController(context: context()))
-        navigation.pushViewController(create, animated: false)
-        show(navigation)
-        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
-        await settle { navigation.topViewController is CloudServersViewController && navigation.transitionCoordinator == nil }
-        XCTAssertTrue(navigation.topViewController is CloudServersViewController)
-        XCTAssertEqual(navigation.viewControllers.count, 2, "\(navigation.viewControllers)")
-        XCTAssertNotNil(CloudScreens.account, "the account stays signed in")
     }
 
     // MARK: Invite links

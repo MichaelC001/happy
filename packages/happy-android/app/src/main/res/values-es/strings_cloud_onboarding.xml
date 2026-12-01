@@ -22,7 +22,6 @@
     <string name="cloud_onboarding_step_unknown">Más</string>
     <string name="cloud_onboarding_inference_title">Conecta tu IA</string>
     <string name="cloud_onboarding_inference_body">Usa un plan que ya pagas o una clave de API.</string>
-    <string name="cloud_onboarding_connect_provider">Conectar un proveedor</string>
     <string name="cloud_onboarding_inference_not_allowed">No puedes conectar proveedores aquí. Pídeselo a quien gestiona este servidor.</string>
     <string name="cloud_onboarding_plugins_title">Conecta tus herramientas</string>
     <string name="cloud_onboarding_plugins_body">Los plugins permiten a los agentes trabajar en las herramientas que tu equipo ya usa.</string>
@@ -52,6 +51,7 @@
     <string name="cloud_onboarding_notifications_unsupported">Esta versión de Happy no puede recibir las notificaciones de este servidor. Descarga Happy de Google Play.</string>
     <string name="cloud_onboarding_notifications_failed">No se pudieron activar las notificaciones. Inténtalo de nuevo.</string>
     <string name="cloud_onboarding_save_exit">Guardar y salir</string>
+    <string name="cloud_onboarding_leave">Salir</string>
     <string name="cloud_onboarding_waiting_body_owner">Un propietario de este servidor tiene que terminar «%1$s» antes de que puedas empezar. Avisa a un propietario de que estás aquí. Esta página avanzará sola cuando esté listo.</string>
     <string name="cloud_onboarding_waiting_body_one">%1$s tiene que terminar «%2$s» antes de que puedas empezar. Avísale de que estás aquí. Esta página avanzará sola cuando esté listo.</string>
     <string name="cloud_onboarding_waiting_body_owners">%1$s tiene que terminar «%2$s» antes de que puedas empezar. Avisa a un propietario de que estás aquí. Esta página avanzará sola cuando esté listo.</string>
