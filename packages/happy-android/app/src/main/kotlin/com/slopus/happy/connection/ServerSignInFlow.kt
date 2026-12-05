@@ -1,7 +1,12 @@
 package com.slopus.happy.connection
 
 import com.slopus.happy.analytics.Analytics
+import com.slopus.happy.analytics.AnalyticsAccount
+import com.slopus.happy.analytics.AnalyticsAccounts
 import com.slopus.happy.analytics.AnalyticsEvent
+import com.slopus.happy.analytics.CloudJoinVia
+import com.slopus.happy.analytics.OnboardingSurface
+import com.slopus.happy.analytics.SignedInWith
 import com.slopus.happy.analytics.AnalyticsReasons
 import com.slopus.happy.analytics.SignInError
 import com.slopus.happy.analytics.SignInMethod
@@ -47,6 +52,13 @@ sealed interface ServerSignInState {
     data class Done(val account: AgentConnection, val photoFailed: Boolean = false) : ServerSignInState
 
     data class Failed(val server: String?, val reason: ServerAuthException.Reason) : ServerSignInState
+
+    /**
+     * A Happy Cloud server that doesn't let its member in ([ServerAccess]):
+     * on its waitlist, asked again ([ServerSignInFlow.recheck]) until it
+     * does, or banned. The grant is held meanwhile.
+     */
+    data class Restricted(val server: String, val access: ServerAccess) : ServerSignInState
 }
 
 /** The server this sign-in is for; null once done, or when it failed before it had one. */
@@ -58,6 +70,7 @@ val ServerSignInState.server: String? get() = when (this) {
     is ServerSignInState.NeedsName -> server
     is ServerSignInState.Done -> null
     is ServerSignInState.Failed -> server
+    is ServerSignInState.Restricted -> server
 }
 
 /**
@@ -70,9 +83,11 @@ val ServerSignInState.server: String? get() = when (this) {
  * `instanceId` checked against [expectedInstance], and the server kept as
  * an agent connection. [replacing] signs an existing one in again. The
  * verifier and state live only in this object: a sign-in the app was
- * killed during starts over. Closing records how it ended
- * (`team_server_signed_in` or `sign_in_failed`; nothing when it was left),
- * whatever retries came before.
+ * killed during starts over. Closing records how it ended, whatever
+ * retries came before, as the server's ([AnalyticsAccounts]): a team
+ * server's `sign_in_completed` (and, for one release, `team_server_signed_in`),
+ * a Happy Cloud server new to the phone its `cloud_server_joined`
+ * ([joinedVia]), either one's `sign_in_failed`; nothing when it was left.
  */
 class ServerSignInFlow(
     private val scope: CoroutineScope,
@@ -85,7 +100,11 @@ class ServerSignInFlow(
     private val onReplaced: (String) -> Unit = {},
     /** A Happy Cloud server's onboarding, read before it is kept, so it opens on its first step ([com.slopus.happy.onboarding.CloudOnboardingMarks.keepOnboarding]). */
     private val keepOnboarding: (String, JsonObject) -> Unit = { _, _ -> },
-    private val record: (AnalyticsEvent) -> Unit = Analytics::record,
+    /** Where the sign-in began, for a team server's `sign_in_completed`. */
+    private val surface: OnboardingSurface = OnboardingSurface.AddAccount,
+    /** How a Happy Cloud server came to be signed in to; null for one just created, which `cloud_server_created` told. */
+    private val joinedVia: CloudJoinVia? = CloudJoinVia.SignIn,
+    private val record: (AnalyticsEvent, AnalyticsAccount) -> Unit = Analytics::record,
 ) {
     private val mutableState = MutableStateFlow<ServerSignInState>(ServerSignInState.Checking(""))
     val state: StateFlow<ServerSignInState> = mutableState.asStateFlow()
@@ -105,6 +124,10 @@ class ServerSignInFlow(
     private var suggestion: ProfileSuggestion? = null
     private var job: Job? = null
     private var reported = false
+    /** The server had no profile for the person: they were asked for a name. */
+    private var newMember = false
+    /** The sign-in added a connection this phone didn't have: a Happy Cloud server's is its join. */
+    private var added = false
 
     /** Where [startWith] gets its token, kept for [retry]. */
     private var tokenSource: (suspend (AgentOrigin) -> Pair<OAuthGrant, OAuthCredential>)? = null
@@ -132,6 +155,7 @@ class ServerSignInFlow(
             } catch (_: Exception) {
                 null
             }
+            newMember = true
             mutableState.value = ServerSignInState.NeedsName(address, suggested = suggestion?.name)
         }
     }
@@ -202,18 +226,69 @@ class ServerSignInFlow(
         run(parsed.value, limit = CONNECT_MILLIS) { signedIn(parsed, token(parsed)) }
     }
 
-    /** A grant for [origin] in hand: checked with the server, then kept, or a new member asked for a name first. */
+    /**
+     * A grant for [origin] in hand: on Happy Cloud, let in first (a server
+     * may hold its members on a waitlist); then checked with the server,
+     * kept, or a new member asked for a name first.
+     */
     private suspend fun signedIn(origin: AgentOrigin, signedIn: Pair<OAuthGrant, OAuthCredential>) {
         grant = signedIn
         verified = false
-        val (authenticated, userId) = auth.check(origin, signedIn.first.access.value)
+        if ((tokenSource != null || HappyCloud.isServer(origin.value)) && !admitted(origin)) return
+        enter(origin)
+    }
+
+    /** The grant held, let in: checked with the server, then kept, or a new member asked for a name first. */
+    private suspend fun enter(origin: AgentOrigin) {
+        val token = grant?.first?.access?.value ?: return
+        val (authenticated, userId) = auth.check(origin, token)
         if (!authenticated) throw ServerAuthException(ServerAuthException.Reason.Rejected)
         member = userId
         if (userId != null) return finish()
         // A new member: checked before the name, so none is saved on another server, unless health is behind the profile gate too.
-        verify(origin, signedIn.first.access.value, beforeProfile = true)
-        suggestion = auth.suggestedProfile(origin, signedIn.first.access.value)
+        verify(origin, token, beforeProfile = true)
+        suggestion = auth.suggestedProfile(origin, token)
+        newMember = true
         mutableState.value = ServerSignInState.NeedsName(origin.value, suggested = suggestion?.name)
+    }
+
+    /** Whether the Happy Cloud server at [origin] lets the grant held in; when it doesn't, that is the screen. */
+    private suspend fun admitted(origin: AgentOrigin): Boolean {
+        var token = grant?.first?.access?.value ?: return false
+        val access = try {
+            auth.access(origin, token)
+        } catch (e: ServerAuthException) {
+            if (e.reason != ServerAuthException.Reason.SignInRequired) throw e
+            token = renewed(token) ?: throw e
+            auth.access(origin, token)
+        }
+        if (access == ServerAccess.Active) return true
+        mutableState.value = ServerSignInState.Restricted(origin.value, access)
+        return false
+    }
+
+    /**
+     * A waitlisted server asked again with the grant held (its screen asks
+     * every so often while shown, and on coming back): in, as if at once,
+     * when it lets the member in. One not reached stays as it was.
+     */
+    fun recheck() {
+        val origin = origin ?: return
+        val restricted = mutableState.value as? ServerSignInState.Restricted ?: return
+        if (grant == null) return
+        run(origin.value) {
+            val admitted = try {
+                admitted(origin)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                mutableState.value = restricted
+                return@run
+            }
+            if (!admitted) return@run
+            mutableState.value = ServerSignInState.Finishing(origin.value)
+            enter(origin)
+        }
     }
 
     /** [jpeg], a prepared picture, as the new member's: sent once their name is. */
@@ -305,14 +380,24 @@ class ServerSignInFlow(
         grant = null
         if (reported) return
         reported = true
-        // Left without signing in sends nothing.
-        val event = when (val state = mutableState.value) {
-            is ServerSignInState.Done -> AnalyticsEvent.TeamServerSignedIn
-            is ServerSignInState.Failed -> AnalyticsEvent.SignInFailed(SignInMethod.TeamServer, AnalyticsReasons.signIn(state.reason))
-            is ServerSignInState.NeedsName -> if (state.failed) AnalyticsEvent.SignInFailed(SignInMethod.TeamServer, SignInError.ProfileRequired) else null
-            else -> null
+        val cloud = HappyCloud.isServer(origin?.value)
+        val method = if (cloud) SignInMethod.HappyCloud else SignInMethod.TeamServer
+        // Left without signing in sends nothing; only a connection new to this phone is a join.
+        val state = mutableState.value
+        val events = when (state) {
+            is ServerSignInState.Done -> when {
+                cloud -> listOfNotNull(joinedVia?.takeIf { added }?.let(AnalyticsEvent::CloudServerJoined))
+                else -> listOf(
+                    AnalyticsEvent.SignInCompleted(SignedInWith.TeamServer, isNewAccount = newMember, if (replacing != null) OnboardingSurface.SignInAgain else surface),
+                    AnalyticsEvent.TeamServerSignedIn,
+                )
+            }
+            is ServerSignInState.Failed -> listOf(AnalyticsEvent.SignInFailed(method, AnalyticsReasons.signIn(state.reason)))
+            is ServerSignInState.NeedsName -> listOfNotNull(AnalyticsEvent.SignInFailed(method, SignInError.ProfileRequired).takeIf { state.failed })
+            else -> emptyList()
         }
-        event?.let(record)
+        val account = (state as? ServerSignInState.Done)?.account?.let { AnalyticsAccounts.of(it) } ?: AnalyticsAccounts.server(origin?.value)
+        events.forEach { record(it, account) }
     }
 
     private suspend fun finish(photoFailed: Boolean = false) {
@@ -331,7 +416,9 @@ class ServerSignInFlow(
             ?: throw ServerAuthException(ServerAuthException.Reason.Rejected)
         // Its onboarding first, given up after a few seconds: home then reads it itself.
         if (HappyCloud.isServer(origin.value)) withTimeoutOrNull(ONBOARDING_READ_MILLIS) { auth.onboarding(origin, granted.access.value) }?.let { keepOnboarding(origin.value, it) }
-        val account = connections.addServer(origin, credential.copy(userId = userId), granted.access, fallbackName = HappyCloud.handle(origin.value) ?: origin.host, replacing = replacing)
+        val kept = connections.keepServer(origin, credential.copy(userId = userId), granted.access, fallbackName = HappyCloud.handle(origin.value) ?: origin.host, replacing = replacing)
+        val account = kept.account
+        added = kept.added
         grant = null
         mutableState.value = ServerSignInState.Done(account, photoFailed)
         if (replacing != null && account.id != replacing) onReplaced(account.id)

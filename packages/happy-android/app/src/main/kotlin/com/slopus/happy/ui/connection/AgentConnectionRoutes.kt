@@ -145,7 +145,7 @@ private fun ServerSignIn(graph: AppGraph, nav: NavHostController) {
         val done = state as? ServerSignInState.Done ?: return@LaunchedEffect
         val server = done.account.server
         if (holder.named) server?.let(com.slopus.happy.ui.gates.CloudOnboardingProfiled::add)
-        // A Happy Cloud server new to the phone is a join: it ends in Your Joy.
+        // A Happy Cloud server new to the phone is a join: it ends where the server lands it.
         if (server != null && flow?.replacing == null && HappyCloud.isServer(server)) com.slopus.happy.ui.gates.CloudOnboardingJoins.add(server)
         // The name is in and the server kept: a picture that didn't go up is said, and can be added later.
         if (done.photoFailed) android.widget.Toast.makeText(context, R.string.cloud_profile_photo_failed, android.widget.Toast.LENGTH_LONG).show()
@@ -182,6 +182,10 @@ private fun ServerSignIn(graph: AppGraph, nav: NavHostController) {
             onSubmit = { flow?.submitName(it) },
             onBack = { nav.popBackStack() },
         )
+        return
+    }
+    if (state is ServerSignInState.Restricted) {
+        CloudAccessScreen(state.access, onCheck = { flow?.recheck() }, onBack = { nav.popBackStack() })
         return
     }
     if (cloud != null) {

@@ -93,56 +93,20 @@ All three are compiled into the app (`HappyCloud.accounts`,
 The contract shared with Android, desktop and the backend is the accounts
 split contract (v1, frozen 2026-11-15).
 
-- **Where.** The first screen's toggle over Start, Happy Cloud or My
-  computer (`StartViewController`, `ConnectToggle`), and "Connect to Happy
-  Cloud" in the account switcher's menu (the list of accounts and
-  servers, under Add) and in Settings (`AccountAdding.connectToCloud`).
-  Not in any ⋯: the first screen has none, and the next screens' and the
-  scanner's ⋯ hold the self-hosted ways in only. Only while Happy Cloud is
-  offered (`HappyCloud.isOffered`, Kirill): this phone's own, never
-  synced. It is offered when any of three says so:
-  - the build's default (`isOfferedByDefault`: on in development and
-    preview, off in production);
-  - PostHog's `happy-cloud-onboarding` flag for this install (project
-    202516), asked by HappyAnalytics in the same `/flags` request as the
-    migration card's (`FeatureFlagAsk`), when consent allows it and each
-    time the app comes back, and held in memory for the launch
-    (`FeatureFlag.cloudOnboarding`). It follows analytics' rules
-    (docs/product-analytics.md): a release build with a key, every
-    account allowing analytics; with analytics off, or in a debug build,
-    it reads as off;
-  - this phone's override in UserDefaults `happy-cloud`, kept only once
-    something turns it: ten taps on the first screen while Happy Cloud
-    isn't offered (`HappyCloud.turnOnFromStart`), each within two seconds
-    of the last, as Settings › Version's (`MultiClickCounter`); or
-    Settings' switch. A tap on a control (Start, ?, the dots) doesn't
-    count. The tenth gives a success haptic, VoiceOver says "Happy Cloud
-    is on", and the toggle fades in, on My computer, in the place the
-    first screen keeps for it (`StartLayout` is always given the toggle
-    and both ways' words), so nothing else moves. Once the toggle shows
-    the taps do nothing more. The first screen also follows the flag as
-    it arrives. The Cloud welcome's own ten taps on its mark (its test
-    account) are on the next screen and unchanged.
-
-  A phone that never turns the override follows each build's default and
-  the flag. While Happy Cloud isn't offered, none of these entries show,
-  and that is all it does (Kirill): it hides the ways in, never protects.
-  A Cloud flow reached anyway opens and works: a signed-out cloud server's
-  Sign In, an invite link that reaches the app, a `servers` settings link,
-  and the welcome's test account. "Sign Out of Happy Cloud" stays in the
-  account menu while the account is signed in. Invite links are claimed
-  and opened by every variant, the App Store app included, whatever the
-  switch says (Invite links, below). The switch is a
-  card above Privacy in Settings, in developer mode only (ten taps on
-  Version), and nowhere else: outside developer mode no card, footer or
-  search result (home's search included), never on Start or in onboarding.
-  It shows whether Happy Cloud is offered, and turning it writes the
-  override either way: its off wins over the build and the flag, and
-  clears what the first screen's taps turned on.
-  Entering or leaving developer mode changes nothing but whether it shows.
-  While developer mode is on, About's footer opens with a line saying so
-  and that ten more taps on Version turn it off
-  (`Strings.developerModeFooter`).
+- **Where.** The first screen's toggle over Start, Self Hosted (chosen
+  first) or Happy Cloud with its Beta tag (`StartViewController`,
+  `ConnectToggle`), and "Connect to Happy Cloud" in the account switcher's
+  menu (the list of accounts and servers, under Add) and in Settings
+  (`AccountAdding.connectToCloud`). Always offered, in every build: there
+  is no switch, flag or override (removed 2026-12-03, Steve and Kirill;
+  the PostHog flag `happy-cloud-onboarding` and the UserDefaults key
+  `happy-cloud` are no longer read). Under Start, after a faint "or", Scan
+  QR code opens the scanner on either side of the toggle; it reads a
+  Happy Cloud invite as well as a computer's or a team server's code. The
+  first screen's ⋯ is the next screen's (the self-hosted ways in, then
+  Get help); the welcome's ⋯ has Get help alone. Invite links are claimed
+  and opened by every variant, the App Store app included (Invite links,
+  below).
 - **Screens.** Desktop's steps and words (happy-desktop
   `CloudConnectScreen.tsx`), every one a full-screen page on the first
   screen's grain gradient, under the standard bar with Back: Welcome, Sign
@@ -157,6 +121,14 @@ split contract (v1, frozen 2026-11-15).
   its place, moving on every 12 s, and Continue where Start is. Continue
   signs in, or, while the account's session lasts, goes straight to Join a
   server. Opened again after the session ended, a top toast says so.
+  The sign-in buttons are the first screen's button group, measured off
+  it (`StartViewController.Reference`): the same 280-wide column, 50 tall,
+  12 apart, the last (Continue with email) exactly where Scan QR code is,
+  and the slides where the first screen's are, so turning from one to the
+  other only the words change. The last sign-in is a "Last used" badge on
+  its way's button and the address filled in on the email step; there is
+  no Forget, the next sign-in replaces it. On an iPad, both columns stay
+  280 and centred, portrait and landscape.
 - **Sign in** (`CloudSignInViewController`, `CloudAccount`): "Sign in or
   create your Happy Cloud account.", with four buttons, all native to the
   app (Apple, Google, GitHub, then email); there is no other way and no
@@ -168,7 +140,9 @@ split contract (v1, frozen 2026-11-15).
   (`invalid_token`: expired, already used) is a failed sign-in, said as the
   API words it.
   - *Sign in with Apple* (`CloudApple`): the Apple logo and "Sign in
-    with Apple" on the same pill as the other three (`CloudProviderButton`).
+    with Apple" filled black (white in dark mode) like Start, Apple's
+    own logo files; the other three are Scan QR code's regular glass, all
+    in Start's label face (`CloudProviderButton`).
     `ASAuthorizationAppleIDProvider` asking for the name and email, its
     `nonce` the SHA-256 of a fresh random one. `POST /v2/auth/native` gets
     `provider` `apple`, the identity token, the raw nonce, the
@@ -193,7 +167,7 @@ split contract (v1, frozen 2026-11-15).
   - *Continue with email* (`CloudEmailViewController`,
     `CloudEmailCodeViewController`, `Screens/CloudEmailSignInScreen.swift`):
     a one-time code by email (WorkOS Magic Auth behind the accounts
-    service), with no browser, a filled button 12 under GitHub's, as wide.
+    service), with no browser, a glass button 12 under GitHub's, as wide.
     Two steps, each on the gradient like the rest:
     1. *Sign in with email*: the address (`.emailAddress`), then Send code,
        `POST /v2/auth/email/start` `{ email }`, answered `202 {}`.
@@ -264,22 +238,34 @@ split contract (v1, frozen 2026-11-15).
     keeps the session: the screen says "Happy Cloud couldn't be reached.
     Check your connection and try again." and stays. Earlier builds'
     Keychain item (`happy-ios:cloud-account`) is deleted.
-- **Join a server** (`CloudServersViewController`): "Your account is
-  already on these servers. Join as many as you like." Each of the
-  account's servers (`GET /v1/servers`) is a row with its picture, its
-  `displayName` (its node name) over `@name`, and Join, which signs this
-  phone in to it as Connecting does but stays on the list; once in, the row
-  says Joined with a check (as it does for a server already on the phone).
-  Joins run one after another, Back is held while one runs, and Continue
-  appears once one is in and opens the last joined. Under the list, a
-  quiet link: Bootstrap a new one. An account with no server opens on
-  Bootstrap a server instead. There is no join with a code: an invite is a
+- **Your servers** (`CloudServersViewController`, Steve, 2026-12-03):
+  "Your servers" and "Open any server your account is on.", then one list
+  with no section names, the servers already on this phone first. Each of
+  the account's servers (`GET /v1/servers`) is a row with its picture, its
+  `displayName` (its node name) over `@name`, and a chevron; the whole row
+  is the button. A single tap joins it if it must, signs this phone in to
+  it as Connecting does, asks its access (The waitlist, below) and goes
+  into it, asking a profile first where the server wants one. While it
+  runs the row spins where its chevron was, the other rows are dimmed and
+  off, and Back, +, ⋯ and Scan QR code are held. Scan QR code (the app's
+  scanner, any code to its own flow, an invite over the list; its ⋯ takes
+  a pasted link) is pinned at the bottom, full width, in the first
+  screen's regular glass, and the list scrolls between the header and it.
+  The bar's + (VoiceOver: Create server) opens Create your server; its ⋯
+  is titled with who is signed in and holds Use another account and Get
+  help. There is no empty list (Steve, 2026-12-03): signing in reads the
+  servers while the sign-in still spins, and an account with none goes
+  straight to Bootstrap a server for its first, in the sign-in's place, so
+  Back returns to where Happy Cloud was opened (the first screen, the
+  account menu's Add) and signs out. A list that loads empty later (opened
+  again, back from the browser) gives way to that Bootstrap too
+  (`CloudScreens.servers`). An account with servers opens on the list sign-in
+  read, without reading it twice. There is no join with a code: an invite is a
   private link, which opens on a screen of its own (Invite links, below);
   one may also be accepted elsewhere, so the list loads again whenever the
-  app comes back to the foreground, and the first Bootstrap gives way to
-  the list once the account has a server. Back from Join a server,
-  or from that first Bootstrap, signs the account out (revokes the session),
-  so Continue can use another. The picture is the ThumbHash at once, then
+  app comes back to the foreground. Back from Your servers, or from that
+  first Bootstrap, signs the account out (revokes the session), so the next
+  sign-in can use another. The picture is the ThumbHash at once, then
   the bytes from the listed image `url` under the session's token (only
   ever on the API's origin), or the generated placeholder seeded by the
   server's name, as desktop's rail and the connection's own avatar are.
@@ -306,8 +292,8 @@ split contract (v1, frozen 2026-11-15).
 
   Beside them, **`happy://cloud/servers`** (`CloudLink.servers`): what
   the web's join page opens once someone has joined in a phone's
-  browser. It opens the Happy Cloud flow as the account menu's Connect
-  does (`AppCoordinator.open`, `AccountAdding.connectToCloud`): signed
+  browser. It opens the Happy Cloud flow as the first screen's Happy
+  Cloud does (`AppCoordinator.open`, `AccountAdding.connectToCloud`): signed
   in, the account's servers, asked for as it opens, so the one just
   joined is among them; signed out, the welcome. Like an invite it opens
   whatever the Happy Cloud switch says, and takes the place of a Cloud
@@ -452,6 +438,30 @@ split contract (v1, frozen 2026-11-15).
   as after any sign-in, the server is asked who signed in, its
   installation is recorded, and the connection is added. The session's
   token goes only to the API.
+- **The waitlist.** With that token, before anything is signed in, the
+  server is asked whether the account may use it:
+  `GET https://<name>.<base>/v0/server/access` answers `{ access:
+  "active" | "waitlisted" | "banned" }` (`CloudAccount.admission`,
+  `CloudServer.Access.ask`). A `401` gets a new token from the API and
+  asks once more; a `404` is a server from before the waitlist, active;
+  `403 forbidden` (not a member) is an error; a word the app doesn't know
+  is waitlisted. Active connects as above. Waitlisted shows "You're on
+  the waitlist" in the step's place (`CloudServerAccessViewController`),
+  asked again every 15 seconds while it is on screen with the app in
+  front and at once when the app comes back (no button asks), and Connecting
+  takes its place once it says active; banned shows "This server is
+  unavailable". Both have only Back to servers, and ⋯ with Get help. Once
+  signed in, any route of the server (the event stream too) may answer
+  `403 { code: "server_waitlisted" | "server_banned" }`:
+  `SignedInTransport` tells `AgentConnections.refusals` and passes the
+  refusal on as an ordinary error, nothing refreshed or signed out, and
+  the app shows the same screen over that server's home
+  (`AppCoordinator.showServerAccess`), asked with the server's own bearer
+  (`AgentConnections.access`) until it says active, which puts it away
+  and connects at once. `CloudServerAccessTests`,
+  `SignedInTransportTests.testHappyCloudsWaitlistIsToldNotSignedOut`,
+  `AgentConnectionsTests.testAWaitlistedServerIsHeldUntilItSaysActive`,
+  `CloudScreensTests.testAWaitlistedServerShowsItsScreenUntilItIsLetIn`.
 - **Your name.** A member the server has no profile for yet
   (`GET /v0/authentication` with `userId: null`) is asked "What's your
   name?" before the connection is added. The field is prefilled with the
@@ -477,8 +487,6 @@ split contract (v1, frozen 2026-11-15).
     Dismissing it does not unlock a required step or remove Retry.
   - Neutral helper text may be inline. The Your servers title and account
     are near the top without a hero; rows use the remaining scroll space.
-    Join changes that row's button to Open without moving its row or
-    section, resetting scroll, or opening the server.
   - A step that types (email, code, test account, Bootstrap, Join with an
     invite, Your name) is pushed with its keyboard (`KeyboardPush`): the
     push and the keyboard start together, and the step follows the
@@ -500,11 +508,12 @@ split contract (v1, frozen 2026-11-15).
     these from the presentation layers, the keyboard's top included.
 - **Sign-in methods.** Apple and Google natively, GitHub in the app's own
   sheet, straight to GitHub, and a code by email typed in the app.
-- **Sign Out of Happy Cloud**, in the account switcher's menu while the
-  session is held, ends it: nothing more goes under it, and its refresh
+- **Signing out of Happy Cloud**: Your servers' ⋯ › Use another account,
+  backing out of the flow, or another sign-in ends the session
+  (`CloudScreens.account`): nothing more goes under it, and its refresh
   token is revoked at the API, `POST /revoke` (RFC 7009), best effort.
-  Back out of the flow, or another sign-in, does the same
-  (`CloudScreens.account`). The servers stay connected.
+  The servers stay connected. The account switcher's menu has nothing of
+  Happy Cloud's own: the accounts and one Add.
 - **Removing a cloud server** drops it on the phone and revokes its
   session at the API: `POST https://api.<base>/revoke` (RFC 7009) with its
   refresh token and `client_id`, best effort
@@ -926,9 +935,9 @@ the sign-in the tap opened taking the invite, a sign-in that isn't the
 consent's going to the servers, and a late answer for a replaced invite
 (or a Connecting left behind) doing nothing. `CloudInviteInAppLinkTests`
 holds a link a screen opens, and one the app's browser is sent to, going
-to the invite and never loading. `HostedCloudSwitchOffTests` opens both
-forms through the coordinator in the App Store variant with the switch
-off, then one from inside the app, follows Show My Servers from a
+to the invite and never loading. `HostedCloudEntryTests` opens both
+forms through the coordinator in the App Store variant, then one from
+inside the app, follows Show My Servers from a
 refused invite that is the sheet's first screen to a list that keeps the
 sheet's Close, and opens `happy://cloud/servers` signed out (the welcome)
 and signed in (the servers, asked for each time). `CloudInviteTests` holds

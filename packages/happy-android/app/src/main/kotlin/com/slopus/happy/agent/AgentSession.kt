@@ -135,7 +135,13 @@ class AgentSession internal constructor(
         val renew: (suspend (String) -> String)? = if (credentials.oauth != null) { stale -> connections.renew(connectionId, stale) } else null
         // The sign-in this request is made under: only its refusal signs out, never a newer one's.
         val grant = connections.grant(connectionId)
-        AgentClient.Link(transport, connections.bearer(connectionId, credentials), renew, credentials.oauth?.let { { profile -> connections.signedOut(connectionId, profile, grant) } })
+        AgentClient.Link(
+            transport,
+            connections.bearer(connectionId, credentials),
+            renew,
+            credentials.oauth?.let { { profile -> connections.signedOut(connectionId, profile, grant) } },
+            credentials.oauth?.let { { access -> connections.update(connectionId) { it.copy(access = access) } } },
+        )
     }
 
     // Empty until the kept catalog is read off the main thread (init), then live.
@@ -580,6 +586,9 @@ class AgentSession internal constructor(
 
     /** Whether [instanceId] is this connection's installation, as its health last said: its share links read as its own. */
     fun isHere(instanceId: String): Boolean = connections.accounts.value.firstOrNull { it.id == connectionId }?.instanceId == instanceId
+
+    /** The connection as it is kept now; null once it is gone from the phone. */
+    val connection: com.slopus.happy.connection.AgentConnection? get() = connections.accounts.value.firstOrNull { it.id == connectionId }
 
     /** What the Happy references in this connection's messages read as, and the titles and names they need read. */
     val references: com.slopus.happy.references.ReferenceReader by lazy {

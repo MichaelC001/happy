@@ -209,6 +209,7 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        Analytics.shared.screenViewed(.settings)
         appeared = true
         guard reveal != nil else { return }
         showRevealed()
@@ -339,7 +340,9 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
             guard self?.wanted ?? profile.id == profile.id,
                   account.accounts.first(where: { $0.id == profile.id })?.isActive == false else { return }
             do {
+                let switched = Analytics.shared.accountSwitch()
                 try await account.switchAccount(to: profile.id)
+                switched()
             } catch {
                 guard let self, view.window != nil, shownID == profile.id else { return }
                 shownID = account.accounts.first(where: \.isActive)?.id
@@ -368,7 +371,7 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
     }
 
     /// Telegram's "Add Account": the one Add flow, Happy Cloud or Local
-    /// Happy as the account menu's Connect asks (`AccountAdding.connect`).
+    /// Happy as the account menu's Add asks (`AccountAdding.connect`).
     private func connectAgent() {
         AccountAdding.connect(context: context, from: self)
     }
@@ -587,7 +590,6 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
                 accountRows(),
             ] + serverRows + groups + [
                 serverGroup,
-                happyCloudRow(),
                 [Row(Index.privacySettings, action: { [weak self] in self?.open(.privacy) })],
                 aboutRows(),
             ] + removal).filter { !$0.isEmpty }
@@ -610,7 +612,6 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
                 Row(Index.enterTerminal, accessory: .none, action: { [weak self] in self?.connectTerminal(scanning: false) }),
             ],
             [Row(Index.supportUs, action: { [weak self] in self?.open(.supportUs) })],
-            happyCloudRow(),
             [Row(Index.privacySettings, action: { [weak self] in self?.open(.privacy) })],
             aboutRows(),
             [Row(id: "sign-out", title: Strings.signOut, accessory: .none, destructive: true, action: { [weak self] in self?.remove(id, direct: false) })],
@@ -666,7 +667,7 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
         switch page {
         case .appearance: SettingsPageViewController(title: SettingsIndex.appearance.title) { [weak self] in self?.appearanceRows() ?? [] }
         case .agents: SettingsPageViewController(title: SettingsIndex.agents.title) { [weak self] in self?.agentRows() ?? [] }
-        case .privacy: SettingsPageViewController(title: SettingsIndex.privacySettings.title) { [weak self] in self.map { [[$0.analyticsRow()]] } ?? [] }
+        case .privacy: SettingsPageViewController(title: SettingsIndex.privacySettings.title) { [weak self] in self.map { [[$0.analyticsRow()], [$0.privacyPolicyRow()]] } ?? [] }
         case .supportUs: SupportUsViewController()
         case .account: activeSession.map { AccountSettingsViewController(context: context, session: $0) }
         case .backup: activeSession.map { BackupSettingsViewController(context: context, session: $0) }
@@ -821,21 +822,6 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
         Task { try? await engine.updateModelPreferences(change) }
     }
 
-    /// This phone's Happy Cloud switch, whatever is signed in, a card of
-    /// its own above Privacy: whether the app offers Happy Cloud's ways in.
-    /// In developer mode only (Kirill); none otherwise, so neither the
-    /// page nor its search shows it. Developer mode only shows it: the
-    /// value is the switch's either way.
-    private func happyCloudRow() -> [SettingsRow] {
-        guard context.account.localSettings.devModeEnabled else { return [] }
-        let entry = SettingsIndex.happyCloud
-        return [SettingsRow(id: entry.id, title: entry.title, icon: (entry.glyph, entry.tile), accessory: .toggle,
-                           isOn: HappyCloud.isOffered(in: context.variant), toggled: { [weak self] on in
-            HappyCloud.setOffered(on)
-            self?.rebuild()
-        }, footer: Strings.HappyCloud.switchFooter)]
-    }
-
     /// This phone's own analytics switch, whatever is signed in, on the
     /// Privacy page: a phone with only agent connections has no account
     /// setting to turn off. Off deletes what was waiting to be sent.
@@ -848,7 +834,12 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
             if !kept, !on, let self {
                 Alerts.show(Strings.Common.error, Strings.SettingsAccount.analyticsNotSaved, on: self.page ?? self)
             }
-        }, footer: Strings.SettingsAccount.privacyDescription)
+        }, footer: Strings.SettingsAccount.analyticsFooter)
+    }
+
+    /// The privacy policy, under the switch whose sending it describes.
+    private func privacyPolicyRow() -> SettingsRow {
+        SettingsRow(SettingsIndex.privacy, action: { [weak self] in self?.openBrowser(Strings.Links.privacy) })
     }
 
     private func aboutRows() -> [SettingsRow] {

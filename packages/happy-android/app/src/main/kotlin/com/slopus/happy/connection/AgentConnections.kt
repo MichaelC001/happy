@@ -47,6 +47,8 @@ data class AgentConnection(
     /** Last health response's daemon version, shown separately from this phone's build. */
     val daemonVersion: String? = null,
     val protocol: Int? = null,
+    /** A Happy Cloud server's state for its members, as its last refusal or `GET /v0/server/access` said: waitlisted or banned, home is that screen. */
+    val access: ServerAccess = ServerAccess.Active,
 ) {
     /**
      * A team server's session ended (not just a name owed): the phone shows
@@ -55,6 +57,9 @@ data class AgentConnection(
      */
     val sessionEnded: Boolean get() = server != null && signInRequired && !profileRequired
 }
+
+/** A server's connection as [AgentConnections.keepServer] kept it: [added] when this phone had no connection of this member there. */
+data class KeptServer(val account: AgentConnection, val added: Boolean)
 
 /**
  * The paired agents (iOS's AgentConnections). Each one's credentials
@@ -220,7 +225,11 @@ class AgentConnections(
      * session, caches and cursor) is wiped. Its name is the server's own
      * once it answers, else [fallbackName].
      */
-    suspend fun addServer(origin: AgentOrigin, credential: OAuthCredential, access: AccessToken, fallbackName: String, replacing: String? = null): AgentConnection {
+    suspend fun addServer(origin: AgentOrigin, credential: OAuthCredential, access: AccessToken, fallbackName: String, replacing: String? = null): AgentConnection =
+        keepServer(origin, credential, access, fallbackName, replacing).account
+
+    /** [addServer], saying whether the connection is new to this phone ([KeptServer.added]) or one it had, kept again. */
+    suspend fun keepServer(origin: AgentOrigin, credential: OAuthCredential, access: AccessToken, fallbackName: String, replacing: String? = null): KeptServer {
         val credentials = AgentConnectionCredentials(
             address = origin.host,
             port = origin.port,
@@ -278,7 +287,7 @@ class AgentConnections(
                     // One write: the list changes once, from the replaced member's to this one's; then theirs is let go.
                     write(state.value.filterNot { it.id == id || it.id == dropped?.id } + account)
                     if (dropped != null) forget(dropped, keepEntry = true)
-                    account
+                    KeptServer(account, added = existing == null)
                 }
             }
         }
@@ -340,6 +349,34 @@ class AgentConnections(
 
     /** After [stale] was refused with a 401: a newer token, refreshed unless another request already did. */
     suspend fun renew(id: String, stale: String): String = refresh(id, stale)
+
+    /**
+     * Asks [id]'s Happy Cloud server again whether it lets its member in
+     * (`GET /v0/server/access`, its token renewed once on a 401) and keeps
+     * the answer ([AgentConnection.access]): home leaves the waitlist once
+     * it does. Null, and nothing changed, when it isn't reached or [id] has
+     * no server sign-in.
+     */
+    suspend fun recheckAccess(id: String): ServerAccess? {
+        val auth = serverAuth ?: return null
+        val origin = state.value.firstOrNull { it.id == id }?.server?.let { runCatching { AgentOrigin.parse(it) }.getOrNull() } ?: return null
+        val credentials = credentials(id)?.takeIf { it.oauth != null } ?: return null
+        val access = try {
+            val token = bearer(id, credentials)
+            try {
+                auth.access(origin, token)
+            } catch (e: ServerAuthException) {
+                if (e.reason != ServerAuthException.Reason.SignInRequired) throw e
+                auth.access(origin, renew(id, token))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        }
+        update(id) { it.copy(access = access) }
+        return access
+    }
 
     private fun fresh(token: AccessToken) = token.expiresAtMillis == null || token.expiresAtMillis - now() > REFRESH_MARGIN_MILLIS
 

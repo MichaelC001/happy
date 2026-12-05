@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import HappyAnalytics
 import HappyCore
 import HappyLayout
 import UIKit
@@ -36,8 +37,7 @@ final class ComputeViewController: SettingsPageViewController {
     deinit { events?.cancel() }
 
     static func offered(_ session: Session) -> Bool {
-        guard let context = session.context else { return false }
-        return session.isCloud && HappyCloud.isOffered(in: context.variant) && ComputeRole(session.gate) != .none
+        session.isCloud && ComputeRole(session.gate) != .none
     }
 
     private var role: ComputeRole { ComputeRole(session.gate) }
@@ -63,6 +63,11 @@ final class ComputeViewController: SettingsPageViewController {
                 }
             }
         }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        Analytics.shared.screenViewed(.computers)
     }
 
     override func viewWillAppear(_ animated: Bool) {

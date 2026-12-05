@@ -33,7 +33,6 @@ import com.slopus.happy.agent.decode
 import kotlinx.coroutines.CancellationException
 import com.slopus.happy.ui.connect.LocalAddFlow
 import com.slopus.happy.ui.connection.LocalConnect
-import com.slopus.happy.ui.connection.LocalCloudSignOut
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.slopus.happy.ui.components.Avatar
 import com.slopus.happy.ui.components.avatar.AvatarPlaceholder
@@ -139,8 +138,7 @@ fun rememberAccountMenu(graph: AppGraph): AccountMenu {
 object AccountMenuTags {
     const val BUTTON = "accountMenu.button"
     const val MENU = "accountMenu.menu"
-    const val CONNECT = "accountMenu.connect"
-    const val CLOUD_SIGN_OUT = "accountMenu.cloudSignOut"
+    const val ADD = "accountMenu.add"
     fun entry(id: String) = "accountMenu.entry.$id"
 }
 
@@ -167,8 +165,8 @@ object AccountMenuSpec {
  * title follows 12 after it. Tapped, a Material menu ([HappyDropdownMenu])
  * of every Happy account and agent connection on the phone (avatar, name,
  * the server or kind under it; the open one checked, one needing attention
- * flagged), then Connect ([LocalConnect]): Happy Cloud or Local Happy
- * while Happy Cloud is offered, else Add's scanner ([LocalAddFlow]).
+ * flagged), then Connect ([LocalConnect]): the first screen, Happy Cloud
+ * or Self Hosted.
  * Picking one switches.
  * Outside a top app bar, where the slot is not already 4 in, pass a 0 [inset].
  */
@@ -224,9 +222,8 @@ fun rememberConnectAction(): () -> Unit {
 
 /**
  * The account menu's drop-down ([AccountMenuButton]'s, and the drawer
- * header's): every account (the open one checked), then Connect, and,
- * while Happy Cloud isn't offered and the account is signed in, Sign out
- * of Happy Cloud ([LocalCloudSignOut]).
+ * header's): every account (the open one checked), then Add, and
+ * nothing else: no Happy Cloud sign-in or sign-out (Steve).
  */
 @Composable
 internal fun AccountMenuDropdown(
@@ -236,9 +233,9 @@ internal fun AccountMenuDropdown(
     onSwitch: (String) -> Unit,
     onConnect: () -> Unit,
     offset: DpOffset = AccountMenuSpec.menuOffset,
-    onCloudSignOut: (() -> Unit)? = LocalCloudSignOut.current,
 ) {
     val colors = HappyTheme.colors
+    if (expanded) com.slopus.happy.analytics.ScreenViewedOnce(com.slopus.happy.analytics.Screen.AccountSwitcher)
     HappyDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -271,9 +268,9 @@ internal fun AccountMenuDropdown(
             )
         }
         if (menu.entries.isNotEmpty()) HappyMenuDivider()
-        // One way to add, as iOS's account switcher: Happy Cloud or Local Happy.
+        // One way to add, as iOS's account switcher (Steve: "+ Add", nothing of Happy Cloud's here): Self Hosted or Happy Cloud, then Scan QR code.
         HappyMenuItem(
-            label = stringResource(R.string.account_menu_connect),
+            label = stringResource(R.string.account_menu_add),
             leading = {
                 Box(Modifier.size(AccountMenuSpec.rowAvatar), contentAlignment = Alignment.Center) {
                     Icon(Ionicon.Add, AccountMenuSpec.addIcon, colors.text)
@@ -283,22 +280,7 @@ internal fun AccountMenuDropdown(
                 onDismiss()
                 onConnect()
             },
-            modifier = Modifier.testTag(AccountMenuTags.CONNECT),
+            modifier = Modifier.testTag(AccountMenuTags.ADD),
         )
-        if (onCloudSignOut != null) {
-            HappyMenuItem(
-                label = stringResource(R.string.cloud_sign_out),
-                leading = {
-                    Box(Modifier.size(AccountMenuSpec.rowAvatar), contentAlignment = Alignment.Center) {
-                        Icon(Ionicon.LogOutOutline, AccountMenuSpec.addIcon, colors.text)
-                    }
-                },
-                onClick = {
-                    onDismiss()
-                    onCloudSignOut()
-                },
-                modifier = Modifier.testTag(AccountMenuTags.CLOUD_SIGN_OUT),
-            )
-        }
     }
 }

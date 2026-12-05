@@ -8,12 +8,7 @@ import UIKit
 /// `TEST_RUNNER_HAPPY_CLOUD_E2E=1`.
 @MainActor
 final class HappyCloudUITests: XCTestCase {
-    /// With Settings' Happy Cloud switch on, as only the preview app has it until changed.
-    private let app: XCUIApplication = {
-        let app = XCUIApplication()
-        app.launchArguments = ["-happy-cloud", "YES"]
-        return app
-    }()
+    private let app = XCUIApplication()
     private var env: [String: String] { ProcessInfo.processInfo.environment }
 
     override func setUp() { continueAfterFailure = false }
@@ -53,10 +48,10 @@ final class HappyCloudUITests: XCTestCase {
         chooseCloudFromConnect()
     }
 
-    /// The switcher's Connect, then Happy Cloud on the first screen it opens.
+    /// The switcher's Add, then Happy Cloud on the first screen it opens.
     private func chooseCloudFromConnect() {
-        let connect = first([app.buttons["account-connect"]], timeout: 5)
-        require(connect != nil, "no Connect in the switcher")
+        let connect = first([app.buttons["account-add"]], timeout: 5)
+        require(connect != nil, "no Add in the switcher")
         connect?.tap()
         signInFromStart()
     }
@@ -75,15 +70,14 @@ final class HappyCloudUITests: XCTestCase {
         throw XCTSkip("creating a server is desktop's alone; phones show Create your own off")
     }
 
-    /// Joins `server` from Join a server's list, then its row's Open opens it.
+    /// Opens `server` from the servers' list: one tap on its row joins,
+    /// signs in and goes in, whether or not it was here already.
     private func open(server: String, login: String) {
         let join = element("cloud-server-\(server)")
         let open = element("cloud-open-\(server)")
         require(join.waitForExistence(timeout: 30) || open.exists, "@\(server) isn't among \(login)'s servers")
         capture("05-servers")
-        if join.exists { join.tap() }
-        require(open.waitForExistence(timeout: 90), "@\(server) never joined")
-        open.tap()
+        (join.exists ? join : open).tap()
     }
 
     /// From home or Start, through Connect to Happy Cloud (Start's own Use
@@ -704,7 +698,7 @@ final class HappyCloudUITests: XCTestCase {
               let accounts = env["CLOUD_ACCOUNTS"], let base = env["CLOUD_BASE"], let web = env["CLOUD_WEB"]
         else { throw XCTSkip("no invite run") }
         app.launchArguments = ["-HappyCloudAccounts", accounts, "-HappyCloudAPI", env["CLOUD_API"] ?? "https://api.\(base)", "-HappyCloudBase", base,
-                               "-HappyCloudWeb", web, "-happy-cloud", "YES"]
+                               "-HappyCloudWeb", web]
         app.launch()
         require(first([element("account-switcher"), app.buttons["start-button"]], timeout: 30) != nil, "the app didn't start")
         app.terminate()
@@ -774,8 +768,7 @@ final class HappyCloudUITests: XCTestCase {
     }
 
     /// An invite link (`TEST_RUNNER_INVITE_LOOK`, either form) on a phone
-    /// signed in nowhere, with Settings' Happy Cloud switch off, opens the
-    /// app on the invite itself: no sign-in before it, and no test account
+    /// signed in nowhere opens the app on the invite itself: no sign-in before it, and no test account
     /// needed. A made-up token is enough: what the cloud says of it is
     /// shown on that screen. With `TEST_RUNNER_INVITE_LOOK_FROM=outside`
     /// the test opens nothing and waits for the link from outside
@@ -783,7 +776,6 @@ final class HappyCloudUITests: XCTestCase {
     /// Happy?".
     func testAnInviteLinkOpensItsInviteWithNoSignIn() throws {
         guard let link = env["INVITE_LOOK"].flatMap(URL.init(string:)) else { throw XCTSkip("no invite look") }
-        app.launchArguments = ["-happy-cloud", "NO"]
         app.launch()
         require(first([element("account-switcher"), app.buttons["start-button"]], timeout: 30) != nil, "the app didn't start")
         capture("l1-before")
@@ -821,7 +813,7 @@ final class HappyCloudUITests: XCTestCase {
         else { throw XCTSkip("no first-bootstrap run") }
         try skipCreating()
         app.launchArguments = ["-HappyCloudAccounts", accounts, "-HappyCloudAPI", env["CLOUD_API"] ?? "https://api.\(base)", "-HappyCloudBase", base,
-                               "-HappyCloudWeb", web, "-happy-cloud", "YES"]
+                               "-HappyCloudWeb", web]
         app.launch()
         signInWithTestAccount(login: login, password: password)
         let name = element("cloud-create-name")
@@ -1362,7 +1354,7 @@ final class HappyCloudUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         capture("12-switcher")
         tree("12-switcher", app)
-        let accounts = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'account-' AND NOT (identifier IN %@)", ["account-connect", "account-cloud-sign-out"]))
+        let accounts = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'account-' AND NOT (identifier IN %@)", ["account-add"]))
         require(accounts.count >= 2, "the switcher has \(accounts.count) accounts, not both servers")
         // The switcher names a server from its handle: qa-ios-123456 is "Qa Ios 123456".
         let number = String(server.split(separator: "-").last ?? "")
@@ -1376,18 +1368,11 @@ final class HappyCloudUITests: XCTestCase {
         let current = switcher.value as? String ?? ""
         require(current == title, "switching opened \(current), not @\(server)")
 
-        // Sign out of Happy Cloud: the pass goes, the servers stay.
-        switcher.tap()
-        let signOut = element("account-cloud-sign-out")
-        require(signOut.waitForExistence(timeout: 5), "no Sign Out of Happy Cloud while the pass lasts")
-        capture("14-sign-out-menu")
-        signOut.tap()
-        Thread.sleep(forTimeInterval: 1)
+        // The switcher has nothing of Happy Cloud's own: no way out of it.
         switcher.tap()
         Thread.sleep(forTimeInterval: 1)
-        capture("15-signed-out")
-        XCTAssertFalse(element("account-cloud-sign-out").exists, "still signed in to Happy Cloud")
-        XCTAssertGreaterThanOrEqual(accounts.count, 2, "signing out of Happy Cloud took a server away")
+        capture("14-switcher-again")
+        XCTAssertFalse(app.buttons["Sign Out of Happy Cloud"].exists, "the switcher signs out of Happy Cloud")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.6)).tap()
 
         // And out of this server, from its settings.

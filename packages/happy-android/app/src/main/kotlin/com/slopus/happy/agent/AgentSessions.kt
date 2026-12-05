@@ -123,7 +123,13 @@ class AgentSessions(
         val client = AgentClient.lazy {
             // The sign-in this request is made under: only its refusal signs out, never a newer one's.
             val grant = connections.grant(id)
-            AgentClient.Link(transport, connections.bearer(id, credentials), renew, credentials.oauth?.let { { profile -> connections.signedOut(id, profile, grant) } })
+            AgentClient.Link(
+                transport,
+                connections.bearer(id, credentials),
+                renew,
+                credentials.oauth?.let { { profile -> connections.signedOut(id, profile, grant) } },
+                credentials.oauth?.let { { access -> connections.update(id) { it.copy(access = access) } } },
+            )
         }
         try {
             while (true) {
@@ -167,6 +173,9 @@ class AgentSessions(
     fun backgrounded() {
         synchronized(sessions) { sessions.values.toList() }.forEach { it.backgrounded() }
     }
+
+    /** [connectionId]'s session if one is running, never starting one. */
+    fun running(connectionId: String): AgentSession? = synchronized(sessions) { sessions[connectionId] }
 
     /** The session for [connectionId]; null when no such connection is on the phone, or its team server's session ended. */
     fun session(connectionId: String): AgentSession? {

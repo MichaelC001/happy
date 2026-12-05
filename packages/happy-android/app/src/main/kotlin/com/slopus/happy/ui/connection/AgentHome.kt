@@ -140,6 +140,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 /** Everything an agent connection's home asks of the app. */
@@ -385,17 +386,7 @@ fun AgentHomeScreen(
                     AgentTopBar(
                         tag = AgentHomeTags.BAR,
                         container = ground,
-                        navigationIcon = {
-                            // With the drawer (Steve): its ☰ first, then the account's picture, which still switches.
-                            if (drawer) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    DrawerButton()
-                                    AccountMenuButton(accounts, actions.onSwitchAccount, actions.onConnect)
-                                }
-                            } else {
-                                AccountMenuButton(accounts, actions.onSwitchAccount, actions.onConnect)
-                            }
-                        },
+                        navigationIcon = { AgentHomeLeading(drawer, accounts, actions.onSwitchAccount, actions.onConnect) },
                         title = { BarTitle(name, link, AgentHomeTags.TITLE, AgentHomeTags.STATUS) },
                         actions = {
                             if (sidebar == null) {
@@ -793,7 +784,42 @@ fun AgentHome(
         )
         return
     }
+    // A Happy Cloud server that won't let its member in (waitlisted, banned): that, still signed in, until it does.
+    if (connection.access != com.slopus.happy.connection.ServerAccess.Active) {
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        AgentRestrictedHome(
+            name = connection.name.takeIf { it.isNotBlank() } ?: stringResource(R.string.account_kind_agent),
+            access = connection.access,
+            accounts = rememberAccountMenu(graph),
+            onSwitchAccount = rememberHomeAccountSwitch(graph),
+            onAdd = com.slopus.happy.ui.home.rememberConnectAction(),
+            onCheck = { scope.launch { graph.agentConnections.recheckAccess(id) } },
+        )
+        return
+    }
     SignedInAgentHome(graph, id, agents, onOpenConversation, onCompose, onSettings, onSettingsRow, onComposeWithPicture, onOpenArtifacts, onOpenSurface, onOpenArtifact, onOpenFeed, onSignIn, onOpenPlugins, onOpenPipelines, onOpenVaultItem, onOpenPerson)
+}
+
+/**
+ * Home's bar start: with the drawer (Steve) its ☰ first, then the
+ * account's picture, which still switches; without, the picture alone.
+ * Every home of an agent connection wears it, signed in or not.
+ */
+@Composable
+internal fun AgentHomeLeading(
+    drawer: Boolean,
+    accounts: AccountMenu,
+    onSwitchAccount: (String) -> Unit,
+    onAdd: () -> Unit,
+) {
+    if (drawer) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            DrawerButton()
+            AccountMenuButton(accounts, onSwitchAccount, onAdd)
+        }
+    } else {
+        AccountMenuButton(accounts, onSwitchAccount, onAdd)
+    }
 }
 
 /**
@@ -818,7 +844,7 @@ fun AgentSignedOutHome(
             AgentTopBar(
                 tag = AgentHomeTags.BAR,
                 container = ground,
-                navigationIcon = { AccountMenuButton(accounts, onSwitchAccount, onAdd) },
+                navigationIcon = { AgentHomeLeading(LocalMainPanel.current?.drawer == true, accounts, onSwitchAccount, onAdd) },
                 title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag(AgentHomeTags.TITLE)) },
                 inset = HomeCardSpec.inset,
             )
@@ -838,14 +864,16 @@ fun AgentSignedOutHome(
 /**
  * Back to home when the open connection [connectionId]'s team server
  * session ends with a page of it over home: none stays up, as nothing of
- * it is kept. Only on the change, so a sign-in under way stays.
+ * it is kept. Only on the change, so a sign-in under way stays. So too
+ * when its Happy Cloud server refuses its member ([AgentConnection.access]):
+ * home says why.
  */
 @Composable
 internal fun SessionEndedEffect(graph: AppGraph, nav: NavHostController, connectionId: String?) {
     if (connectionId == null) return
     LaunchedEffect(graph, nav, connectionId) {
         graph.agentConnections.accounts
-            .map { list -> list.firstOrNull { it.id == connectionId }?.sessionEnded == true }
+            .map { list -> list.firstOrNull { it.id == connectionId }?.let { it.sessionEnded || it.access != com.slopus.happy.connection.ServerAccess.Active } == true }
             .distinctUntilChanged()
             .drop(1)
             .collect { ended ->
