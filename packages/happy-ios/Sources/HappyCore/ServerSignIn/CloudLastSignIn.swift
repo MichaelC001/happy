@@ -42,4 +42,10 @@ public struct CloudMe: Decodable, Equatable, Sendable {
     public var id: String
     public var name: String?
     public var email: String?
+
+    public init(id: String, name: String? = nil, email: String? = nil) {
+        self.id = id
+        self.name = name
+        self.email = email
+    }
 }

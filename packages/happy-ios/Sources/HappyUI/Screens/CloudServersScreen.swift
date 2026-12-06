@@ -156,34 +156,53 @@ enum CloudScreens {
             Task { await account.signOut() }
             return
         }
-        // The label the next sign-in offers: the way, and the email the API
-        // names. Never the session.
-        Task { CloudLastSignIn.remember(email: (try? await account.me())?.email, method: method) }
         // Read before the account changes, which ends it.
         let join = pendingJoin.flatMap { $0.belongs(to: controller) ? $0 : nil }
         self.account = account
         pendingJoin = nil
-        // An invite's sign-in doesn't list the servers: it says nothing of a new account.
-        if join != nil { Analytics.shared.cloudSignedIn(listed: nil) }
-        if let join { return replace(from: controller, with: CloudInviteViewController(context: context, link: .invite(join.invite), joining: join.offer)) }
+        if let join {
+            // An invite's sign-in doesn't list the servers: it says nothing of a new account.
+            Analytics.shared.cloudSignedIn(listed: nil)
+            Task { CloudLastSignIn.remember(email: (try? await account.me())?.email, method: method) }
+            return replace(from: controller, with: CloudInviteViewController(context: context, link: .invite(join.invite), joining: join.offer))
+        }
+        // Who signed in: the label the next sign-in offers (the way, and the
+        // email the API names; never the session). A `me` that can't be read
+        // still lets the account in.
+        let me = try? await account.me()
+        CloudLastSignIn.remember(email: me?.email, method: method)
+        guard isShown(controller), self.account === account else { return }
         // A list that can't be read now is the servers' to say so, with Try Again.
         let listed = try? await account.servers()
         Analytics.shared.cloudSignedIn(listed: listed?.count)
+        // Its one server on Happy Cloud's waitlist: the waitlist, joined,
+        // in the servers' place, until the server lets it in.
+        var waiting: CloudServer?
+        if let listed, listed.count == 1, let only = listed.first, only.origin != nil,
+           (try? await account.admission(to: only).access) == .waitlisted {
+            waiting = only
+        }
         // Left meanwhile (Close, a link's flow), or signed out: nothing moves.
         guard isShown(controller), self.account === account else { return }
-        replace(from: controller, with: servers(context: context, account: account, listed: listed))
+        if let waiting {
+            let waitlist = CloudWaitlistViewController(context: context, account: account, email: me?.email, reserved: waiting)
+            waitlist.signsOutOnBack = true
+            return replace(from: controller, with: waitlist)
+        }
+        replace(from: controller, with: servers(context: context, account: account, listed: listed, email: me?.email))
     }
 
     /// Your servers with `listed` (nil: read as it opens), or, when the
-    /// account has none, Create your server for its first one, whose Back
-    /// signs out as the list's does: there is no empty list.
-    static func servers(context: AppContext, account: CloudAccount, listed: [CloudServer]?) -> CloudStageViewController {
+    /// account has none, the waitlist in Create your server's place, to
+    /// reserve its first one's handle; its Back signs out as the list's
+    /// does: there is no empty list.
+    static func servers(context: AppContext, account: CloudAccount, listed: [CloudServer]?, email: String? = nil) -> CloudStageViewController {
         guard let listed, !listed.contains(where: { $0.origin != nil }) else {
             return CloudServersViewController(context: context, account: account, listed: listed)
         }
-        let create = CloudCreateViewController(context: context, account: account, first: true)
-        create.signsOutOnBack = true
-        return create
+        let waitlist = CloudWaitlistViewController(context: context, account: account, email: email)
+        waitlist.signsOutOnBack = true
+        return waitlist
     }
 
     /// Back to the welcome when the account's pass has ended, which says
@@ -860,6 +879,12 @@ class CloudStageViewController: CloudFullscreenViewController, CloudFlowScreen, 
     private var listTop: CGFloat = 0
     /// The header scrolls with a raised list (very large text).
     private var headerScrolls = false
+    /// The art stays with the keyboard up, scrolling up with the words,
+    /// where it would otherwise go (the waitlist's ticket).
+    var keepsArt = false
+    /// A centred line under the actions, the last thing on the step (the
+    /// waitlist's who-will-write). Set before the view loads.
+    var footnote: StyledLabel?
 
     init(context: AppContext, scene: StateScene?, title: String, body: String, primary: String, secondary: String? = nil, secondaryDisplay: RoundButtonDisplay = .inverted,
          tertiary: String? = nil) {
@@ -903,6 +928,11 @@ class CloudStageViewController: CloudFullscreenViewController, CloudFlowScreen, 
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Every step's ⋯ with Get help, as the welcome's, where the step has
+        // nothing there already (onboarding's Exit); a step with its own replaces it.
+        if navigationItem.rightBarButtonItem == nil {
+            navigationItem.rightBarButtonItem = StartMenu.helpButton(from: self, identifier: "cloud-step-more")
+        }
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.alwaysBounceVertical = true
         scroll.keyboardDismissMode = .interactive
@@ -911,7 +941,7 @@ class CloudStageViewController: CloudFullscreenViewController, CloudFlowScreen, 
         // A list scrolls alone, under its art, title and line (`pinsActions`).
         for subview in [art, titleLabel, bodyLabel].compactMap({ $0 }) { (pinsActions ? view : scroll).addSubview(subview) }
         scroll.addSubview(content)
-        for subview in [primary, secondary, tertiary].compactMap({ $0 }) { (pinsActions ? view : scroll).addSubview(subview) }
+        for subview in [primary, secondary, tertiary, footnote].compactMap({ $0 }) { (pinsActions ? view : scroll).addSubview(subview) }
         // A drag begun on a row's button scrolls the list, as a table's does.
         (scroll as? CloudStageScroll)?.scrollsFromControls = pinsActions
         // The guide, read only while a finger drags the keyboard; a
@@ -1077,6 +1107,10 @@ class CloudStageViewController: CloudFullscreenViewController, CloudFlowScreen, 
         if let tertiary, !tertiary.isHidden || keepsActionRoom {
             actions.append(.init(height: tertiary.layout(width: column).size.height, gap: CloudStageLayout.Metrics.textActionGap))
         }
+        let footnoteShown = footnote.map { !$0.isHidden && !$0.string.isEmpty } ?? false
+        if let footnote, footnoteShown {
+            actions.append(.init(height: footnote.measurable.height(fitting: column), gap: CloudStageLayout.Metrics.actionGap))
+        }
         let keyboard = followsGuide ? guideTop : keyboardAnchor
         let accessoryRoom = typingField == nil ? 0 : CloudStageLayout.Metrics.keyboardAccessoryRoom
         let layout = CloudStageLayout(
@@ -1090,6 +1124,7 @@ class CloudStageViewController: CloudFullscreenViewController, CloudFlowScreen, 
             titleLine: titleLabel.lineHeight, bodyLine: bodyLabel.lineHeight,
             pinsActions: pinsActions,
             header: header,
+            keepsArt: keepsArt,
             actions: actions
         )
         scroll.frame = view.bounds
@@ -1115,15 +1150,25 @@ class CloudStageViewController: CloudFullscreenViewController, CloudFlowScreen, 
         layoutContent()
         var frames = layout.actions[...]
         if primaryPlaced, let frame = frames.popFirst() {
-            primary.setLayoutFrame(frame)
+            primary.setLayoutFrame(Self.pill(frame, primary))
             primaryReplacement?.setLayoutFrame(frame)
         }
-        if let secondary, !secondary.isHidden || keepsActionRoom, let frame = frames.popFirst() { secondary.setLayoutFrame(frame) }
+        if let secondary, !secondary.isHidden || keepsActionRoom, let frame = frames.popFirst() { secondary.setLayoutFrame(Self.pill(frame, secondary)) }
         if let tertiary, !tertiary.isHidden || keepsActionRoom, let frame = frames.popFirst() { tertiary.setLayoutFrame(frame) }
+        if let footnote, footnoteShown, let frame = frames.popFirst() { footnote.setLayoutFrame(frame) }
         actionsTop = pinsActions ? [primaryShown ? primary.frame : nil, secondary.flatMap { $0.isHidden ? nil : $0.frame }].compactMap { $0?.minY }.min() ?? size.height : nil
         // A raised step's whole scroll fades out under the bar.
         listTop = pinsActions ? layout.listTop : view.safeAreaInsets.top
         placeFade()
+    }
+
+    /// A filled pill as wide as the first screen's and the welcome's:
+    /// at least `buttonMinWidth`, wider for longer words, centred in the
+    /// column; a text action keeps the column.
+    static func pill(_ frame: CGRect, _ button: RoundButton) -> CGRect {
+        guard button.display == .filled else { return frame }
+        let width = min(frame.width, max(StartLayout.Metrics.buttonMinWidth, button.layout(width: StartLayout.Metrics.buttonMinWidth).size.width))
+        return CGRect(x: frame.midX - width / 2, y: frame.minY, width: width, height: frame.height)
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) { placeFade() }
@@ -2230,9 +2275,12 @@ enum CloudBrowser {
 /// own (Set Up, Connected).
 final class CloudServerRow: UIView {
     /// `opens`: a chevron in the button's place, the whole row its action
-    /// (Your servers, onboarding's AI rows); `opening`: a spinner in the
-    /// chevron's place while that action runs.
+    /// (Your servers, onboarding's AI rows); `opening`: that action
+    /// running, the chevron kept and a spinner in its place only once it
+    /// has run `spinnerDelay`, so a quick open shows nothing.
     enum State { case join, joining, joined, opens, opening }
+
+    static let spinnerDelay: Duration = .milliseconds(350)
 
     private let glass = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
     let picture = UIImageView()
@@ -2241,8 +2289,10 @@ final class CloudServerRow: UIView {
     let subtitle = StyledLabel(style: TextStyle(.regular, size: 15, lineHeight: 20, maxScale: CloudStageLayout.Metrics.pillTextMaxScale), color: Palette.startTextSecondary, lines: 1)
     let join: RoundButton
     private let joined = UIButton(type: .system)
-    private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)))
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    let chevron = UIImageView(image: UIImage(systemName: "chevron.forward", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)))
+    let spinner = UIActivityIndicatorView(style: .medium)
+    /// `opening`'s wait before the spinner shows.
+    private var spinning: Task<Void, Never>?
     private var tap: UITapGestureRecognizer?
     /// The whole row's action: a tap anywhere on it, and VoiceOver's
     /// activate (it is one button then).
@@ -2331,12 +2381,24 @@ final class CloudServerRow: UIView {
     }
 
     private func apply() {
-        join.isHidden = state == .joined || state == .opens
+        join.isHidden = state != .join && state != .joining
         join.isLoading = state == .joining
         if let joinLabel { join.accessibilityLabel = joinLabel }
         joined.isHidden = state != .joined
-        chevron.isHidden = state != .opens
-        if state == .opening { spinner.startAnimating() } else { spinner.stopAnimating() }
+        if state != .opening {
+            spinning?.cancel()
+            spinning = nil
+            spinner.stopAnimating()
+        } else if spinning == nil, !spinner.isAnimating {
+            spinning = Task { [weak self] in
+                try? await Task.sleep(for: Self.spinnerDelay)
+                guard let self, !Task.isCancelled else { return }
+                spinning = nil
+                spinner.startAnimating()
+                chevron.isHidden = true
+            }
+        }
+        chevron.isHidden = !(state == .opens || state == .opening && !spinner.isAnimating)
         setNeedsLayout()
     }
 
@@ -2511,6 +2573,28 @@ public enum CloudScreensPreview {
             navigation.setViewControllers([start], animated: false)
         case "startWelcome":
             navigation.setViewControllers([StartViewController(context: context), welcome], animated: false)
+        // An account with no server: the waitlist, to reserve a handle.
+        // Typed: a handle typed and free; Keyboard: the same, being typed;
+        // Joined: reserved, on the waitlist. The API is stood in for.
+        case "waitlist", "waitlistTyped", "waitlistKeyboard", "waitlistJoined":
+            let waitlist = CloudWaitlistViewController(context: context, account: account, email: "alex@example.com",
+                                                       reserved: screen == "waitlistJoined" ? server : nil)
+            waitlist.availability = { _ in .available }
+            waitlist.create = { name in
+                try await Task.sleep(for: .milliseconds(600))
+                return CloudServer(id: "preview", name: name, url: "", role: .owner)
+            }
+            waitlist.admission = { _ in .waitlisted }
+            waitlist.signsOutOnBack = true
+            // Over the first screen, as signing in leaves it: Back signs out.
+            navigation.setViewControllers([StartViewController(context: context), waitlist], animated: false)
+            if screen == "waitlistTyped" || screen == "waitlistKeyboard" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    if screen == "waitlistKeyboard" { waitlist.field.text.becomeFirstResponder() }
+                    waitlist.field.text.text = name ?? "acme"
+                    waitlist.edited()
+                }
+            }
         case "startInstall":
             navigation.setViewControllers([StartViewController(context: context, way: .computer), InstallDesktopViewController(context: context)], animated: false)
         default: break

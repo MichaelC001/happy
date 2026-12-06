@@ -292,7 +292,7 @@ win:
   StartLayout) between Self Hosted, chosen first, and Happy Cloud, its
   violet Beta pill on the track's top edge, 16 over one centred Start that
   goes the way chosen: Pair my computer opens the next screen, which
-  scans; Sign in to Happy Cloud opens Happy Cloud's welcome. Under Start a
+  scans; Sign up opens Happy Cloud's welcome. Under Start a
   faint "or" (15, the ink at 50%, 12 either side) and Scan QR code, a
   secondary pill of Start's size (the surface under the ink, as Happy
   Cloud's steps' secondary), 24 above the bottom inset (`OrScan`, Steve: the choice
@@ -1472,9 +1472,10 @@ change its wire behaviour on Android alone.
   state would outlive an update), and one opens on its invite
   (`DeepLinkEffect`'s `cloudInvites` is whether the build has Happy
   Cloud).
-  The first screen's Sign in to Happy Cloud opens a full-screen
+  The first screen's Sign up opens a full-screen
   welcome (no dialog), desktop's (CloudConnectScreen.tsx at dca9b205): its
-  CLOUD_SLIDES (`CloudSlides`, the logo then robot, closed-lock, sparkles and
+  CLOUD_SLIDES (`CloudSlides`, the logo then iOS's Built for teams on the
+  alien monster, then robot, closed-lock, sparkles and
   open-hands, desktop's Lottie files minified, and its words) as the first
   screen's `StartGallery`, moving on every 12 s, under a clear bar with
   back and a ⋮ holding Get help alone (`StartMore`), then four buttons in
@@ -1488,9 +1489,8 @@ change its wire behaviour on Android alone.
   the last 24 above the bottom inset. The slides' top is the first
   screen's, measured off its own group (`StartActions`, composed unseen
   in a `Layout`), rising only as far as the taller group needs; no
-  last sign-in row (no Forget), only "Last used" on its pill. Sign in with Apple, second,
-  is Start itself (`RoundButtonFill`: black on the light theme, near-white
-  on the dark, pressed darker; no longer white in both); Google's, GitHub's and email's are Scan QR
+  last sign-in row (no Forget), only "Last used" on its pill. None is filled (Kirill: no way
+  in is put over the others, Apple's included): all four are Scan QR
   code's see-through surface with no line, dimmed when pressed. Each has
   a 20 mark 12 before its words (GitHub's and an envelope in the ink,
   Google's G in its own four colours, never recoloured), laid from the
@@ -1577,7 +1577,31 @@ change its wire behaviour on Android alone.
   (`CloudLastSignIn`, prefs `happy-cloud-last-sign-in`: the email from
   `GET /v1/me` and the way, Apple, Google, GitHub or email): the welcome
   marks that way's pill "Last used" and the email step starts with the
-  email; the next sign-in replaces both (no Forget: Steve). Signed in, Happy Cloud skips the welcome and shows "Your servers"
+  email; the next sign-in replaces both (no Forget: Steve).
+  **The waitlist is per server, with no API of its own** (Kirill): signed
+  in, Happy Cloud shows Your servers at once (`GET /v1/me` only names the
+  email beside it). An account with no server gets, in Create your server
+  (first)'s place (`createFirstServer`, `CloudCreateRoute(first = true)`,
+  `CloudReserve`), the waitlist page (`CloudWaitlistScreen`, a
+  `CloudFrame`): the ticket stub, Kirill's note, the handle's field with
+  its name check, his sign-off with X and Discord, and the address he will
+  write to. Reserve and join waitlist is Create: `POST /v1/servers` with
+  the handle, then the server sign-in as Create's (`openCloudServer`). The
+  server is kept in `CloudWaitlistReservations`, so that sign-in
+  (`ServerSignInRoute`) goes on drawing the same page, spinning, and when
+  it lands `ServerSignInState.Restricted(..., Waitlisted)` the page's
+  joined state ("On the waitlist", "@name is reserved for you."), asked
+  again every 15 s (`PollWhileShown`, `ServerSignInFlow.recheck`) and
+  straight into onboarding (Create your profile) once the server lets them
+  in. Banned is `CloudAccessScreen`; a failed sign-in, `CloudConnectingScreen`.
+  A create refused because the account already has a server while the
+  waitlist is on is `409 {"code":"limit","error":...}`
+  (`CloudException.Reason.Limit`, `CloudException.error`): the service's
+  sentence in the page's toast; any other failure says the join didn't go
+  through. A server opened later from Your servers that is still
+  waitlisted is `CloudAccessScreen`. The page's words are
+  `cloud_account_waitlist_*` (a server's own waitlist screen keeps
+  `cloud_waitlist_*`). Let in, Happy Cloud skips the welcome and shows "Your servers"
   (`GET /v1/servers`; Steve's layout, drawn as iOS's `CloudServersViewController`
   to the point, `CloudServersSpec`): no art, the title 8 under the bar
   and "Open any server your account is on." 6 under it, nothing else in

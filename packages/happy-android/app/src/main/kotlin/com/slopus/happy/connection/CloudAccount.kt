@@ -64,14 +64,30 @@ data class CloudServerImage(val thumbhash: String? = null, val width: Int? = nul
 enum class CloudProvider(val id: String) { Apple("apple"), GitHub("github"), Google("google") }
 
 /** The account as the API names it (`GET /v1/me`). */
-data class CloudMe(val id: String, val name: String?, val email: String?)
+data class CloudMe(
+    val id: String,
+    val name: String?,
+    val email: String?,
+)
 
 /** What `GET /v1/servers/availability` says of a name. */
 enum class CloudName { Available, Taken, Reserved, Invalid }
 
-/** Why a Happy Cloud call failed, from its `code` where it gave one. */
-class CloudException(val reason: Reason) : Exception(reason.name) {
-    enum class Reason { Taken, Invalid, NotFound, SignInRequired, Unreachable, Failed }
+/**
+ * Why a Happy Cloud call failed, from its `code` where it gave one, with
+ * the service's own sentence ([error]) where it said one.
+ */
+class CloudException(val reason: Reason, val error: String? = null) : Exception(reason.name) {
+    enum class Reason {
+        Taken,
+        Invalid,
+        NotFound,
+        SignInRequired,
+        Unreachable,
+        Failed,
+        /** `409 limit`: no more servers for this account while Happy Cloud has a waitlist; [error] says so. */
+        Limit,
+    }
 }
 
 /** How a test account's password sign-in went ([CloudAccount.signInWithPassword]). */
@@ -493,7 +509,7 @@ class CloudAccount(
                 CloudException.Reason.Unreachable -> SignInError.Unreachable
                 CloudException.Reason.SignInRequired -> SignInError.Expired
                 CloudException.Reason.Failed -> SignInError.Unknown
-                CloudException.Reason.Taken, CloudException.Reason.Invalid, CloudException.Reason.NotFound -> SignInError.Rejected
+                CloudException.Reason.Taken, CloudException.Reason.Invalid, CloudException.Reason.NotFound, CloudException.Reason.Limit -> SignInError.Rejected
             },
         )
     }
@@ -578,7 +594,10 @@ class CloudAccount(
         }
     }
 
-    /** A new server named [name], the person its owner. */
+    /**
+     * A new server named [name], the person its owner. While Happy Cloud has
+     * a waitlist an account holds one server at most: another is [CloudException.Reason.Limit].
+     */
     suspend fun create(name: String): CloudServer = server(call("POST", "/v1/servers", JsonObject(mapOf("name" to JsonPrimitive(name)))).second)
 
     /**
@@ -744,8 +763,10 @@ class CloudAccount(
                 "taken" -> CloudException.Reason.Taken
                 "invalid" -> CloudException.Reason.Invalid
                 "not_found" -> CloudException.Reason.NotFound
+                "limit" -> CloudException.Reason.Limit
                 else -> if (status >= 500) CloudException.Reason.Unreachable else CloudException.Reason.Failed
             },
+            (root?.get("error") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() },
         )
     }
 

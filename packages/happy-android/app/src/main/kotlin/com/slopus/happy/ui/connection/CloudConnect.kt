@@ -44,6 +44,7 @@ import com.slopus.happy.connection.CloudAccount
 import com.slopus.happy.connection.CloudAccountState
 import com.slopus.happy.connection.CloudException
 import com.slopus.happy.connection.CloudInviteLink
+import com.slopus.happy.connection.CloudMe
 import com.slopus.happy.connection.CloudInviteService
 import com.slopus.happy.connection.inviteImage
 import com.slopus.happy.connection.CloudName
@@ -55,6 +56,7 @@ import com.slopus.happy.connection.HappyCloud
 import com.slopus.happy.connection.ServerSignInFlow
 import com.slopus.happy.connection.ServerSignInState
 import com.slopus.happy.ui.HomeRoute
+import com.slopus.happy.ui.browser.openOutside
 import com.slopus.happy.ui.connect.LocalAddFlow
 import com.slopus.happy.ui.page
 import kotlinx.coroutines.CancellationException
@@ -235,14 +237,14 @@ private fun Cloud(graph: AppGraph, account: CloudAccount, nav: NavHostController
         if (state != CloudAccountState.SignedIn) return@LaunchedEffect
         // Signed in over an invite link: back to its Join screen, which accepts it if this sign-in was begun for it.
         if (nav.popBackStack<CloudInviteRoute>(inclusive = false)) return@LaunchedEffect
+        // Who signed in, for "Signed in as", alongside the servers.
+        picker.readAccount()
         picker.load()
         // Back from the browser, where an invite link may have added a server.
         serversOnReturn(graph.isForeground, account::servers).collect(picker::show)
     }
     val none = state == CloudAccountState.SignedIn && picker.servers?.isEmpty() == true
     LaunchedEffect(none) { if (none) nav.createFirstServer() }
-    // Who is signed in, by the email `GET /v1/me` gives.
-    LaunchedEffect(state) { if (state == CloudAccountState.SignedIn) picker.readAccount() }
     // A join from the list signs in here, without leaving it; what needs the person (a name, a failure) goes to the sign-in screen.
     val flow by graph.serverSignIn.collectAsStateWithLifecycle()
     val signIn = key(flow) { flow?.state?.collectAsStateWithLifecycle()?.value }
@@ -344,14 +346,16 @@ private class CloudServers(private val account: CloudAccount) : ViewModel() {
     /** The server being opened (signed in to again), by id, rather than joined. */
     var opening by mutableStateOf<String?>(null)
         private set
-    /** The signed-in account's email (`GET /v1/me`), for "Signed in as". */
-    var email by mutableStateOf<String?>(null)
+    /** Who is signed in (`GET /v1/me`): "Signed in as" its email. */
+    var me by mutableStateOf<CloudMe?>(null)
         private set
+    val email: String? get() = me?.email
 
+    /** Reads who signed in; null where that can't be read. */
     fun readAccount() {
         viewModelScope.launch {
-            email = try {
-                account.me().email
+            me = try {
+                account.me()
             } catch (_: CloudException) {
                 null
             }
@@ -399,7 +403,7 @@ private class CloudServers(private val account: CloudAccount) : ViewModel() {
     fun forget() {
         joins.clear()
         opening = null
-        email = null
+        me = null
     }
 }
 
@@ -413,10 +417,13 @@ private class CloudServers(private val account: CloudAccount) : ViewModel() {
  */
 @Composable
 private fun CloudCreate(graph: AppGraph, account: CloudAccount, nav: NavHostController, first: Boolean) {
+    // The account's first server, while Happy Cloud keeps new servers on its waitlist: reserved there.
+    if (first) return CloudReserve(graph, account, nav)
     var name by remember { mutableStateOf("") }
     var availability by remember { mutableStateOf<CloudName?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<CloudException.Reason?>(null) }
+    var failureMessage by remember { mutableStateOf<String?>(null) }
     // A new server's own placeholder, as desktop's: not its name, which is still being typed.
     val seed = rememberSaveable { java.util.UUID.randomUUID().toString() }
     var picked by remember { mutableStateOf<ByteArray?>(null) }
@@ -457,6 +464,7 @@ private fun CloudCreate(graph: AppGraph, account: CloudAccount, nav: NavHostCont
                 } catch (e: CloudException) {
                     if (e.reason == CloudException.Reason.SignInRequired) nav.backToCloud()
                     failure = e.reason
+                    failureMessage = e.error?.takeIf { e.reason == CloudException.Reason.Limit }
                     if (e.reason == CloudException.Reason.Taken) availability = CloudName.Taken
                 } finally {
                     busy = false
@@ -468,7 +476,102 @@ private fun CloudCreate(graph: AppGraph, account: CloudAccount, nav: NavHostCont
         seed = seed,
         picture = rememberPhoto(picked),
         onChoosePicture = choose,
+        failureMessage = failureMessage,
     )
+}
+
+/**
+ * The waitlist in the first server's Create's place: Reserve and join
+ * creates the server with the handle (`POST /v1/servers`), as Create does,
+ * and signs in to it ([openCloudServer]); that sign-in goes on showing
+ * this page ([CloudWaitlistReservations]), joined once the server answers
+ * with its waitlist. A create refused because the account already has a
+ * server says the service's own sentence over the top.
+ */
+@Composable
+private fun CloudReserve(graph: AppGraph, account: CloudAccount, nav: NavHostController) {
+    var handle by rememberSaveable { mutableStateOf("") }
+    var availability by remember { mutableStateOf<CloudName?>(null) }
+    var checkFailed by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val label by graph.cloudLastSignIn.label.collectAsStateWithLifecycle()
+    val seed = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(handle) {
+        availability = null
+        checkFailed = false
+        if (!CloudNames.valid(handle)) return@LaunchedEffect
+        // Asked once the person pauses typing, not per keystroke.
+        delay(300)
+        availability = try {
+            account.availability(handle)
+        } catch (e: CloudException) {
+            if (e.reason == CloudException.Reason.SignInRequired) nav.backToCloud() else checkFailed = true
+            null
+        }
+    }
+    CloudWaitlistScreen(
+        waitlist = CloudWaitlist.Pending,
+        email = label?.email,
+        handle = handle,
+        availability = availability,
+        checkFailed = checkFailed,
+        onHandle = { typed -> handle = CloudNames.typed(typed); failed = false },
+        joining = busy,
+        failed = failed,
+        onJoin = join@{
+            if (busy) return@join
+            busy = true
+            failed = false
+            scope.launch {
+                try {
+                    val server = account.create(handle)
+                    server.origin?.let { origin ->
+                        graph.cloudOnboardingMarks.create(origin, placeholderJpeg(context, seed))
+                        com.slopus.happy.ui.gates.CloudOnboardingJoins.add(origin)
+                        CloudWaitlistReservations.add(origin)
+                    }
+                    nav.openCloudServer(graph, server)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: CloudException) {
+                    when (e.reason) {
+                        CloudException.Reason.SignInRequired -> nav.backToCloud()
+                        // Taken meanwhile: the check says so, under the field.
+                        CloudException.Reason.Taken -> availability = CloudName.Taken
+                        else -> {
+                            message = e.error?.takeIf { e.reason == CloudException.Reason.Limit }
+                            failed = true
+                        }
+                    }
+                } finally {
+                    busy = false
+                }
+            }
+        },
+        onCloseFailure = { failed = false },
+        onOpen = { openOutside(context, it) },
+        onBack = { nav.popBackStack() },
+        message = message,
+    )
+}
+
+/**
+ * Servers reserved on the waitlist page since the app started, by origin:
+ * their sign-in shows that page ([CloudWaitlistScreen]) rather than its
+ * own, joined while the server keeps its creator on its waitlist.
+ */
+object CloudWaitlistReservations {
+    private val servers = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun add(server: String) {
+        servers += server
+    }
+
+    operator fun contains(server: String?): Boolean = server != null && server in servers
 }
 
 /**
