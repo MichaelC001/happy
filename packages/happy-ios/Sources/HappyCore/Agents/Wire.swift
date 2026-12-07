@@ -148,6 +148,10 @@ extension AgentWire {
             /// `message.partial` while text streams, at most every 5 s;
             /// missing is none, and a missed delta is read for at once.
             public var messagePartials: Bool?
+            /// The push registration routes (`/v0/cloud/push`); missing is none.
+            public var pushRegistrations: Bool?
+            /// Draft tasks (`POST /v0/tasks` with `draft: true`); missing is none.
+            public var taskDrafts: Bool?
         }
         public var ready: Bool
         public var capabilities: Capabilities?
@@ -419,6 +423,19 @@ extension AgentWire {
         public var thumbhash: String?
         public var scale: Double?
         public var source: Source?
+
+        public init(kind: String, name: String, mimeType: String, size: Double? = nil, width: Double? = nil, height: Double? = nil, thumbhash: String? = nil,
+                    scale: Double? = nil, source: Source? = nil) {
+            self.kind = kind
+            self.name = name
+            self.mimeType = mimeType
+            self.size = size
+            self.width = width
+            self.height = height
+            self.thumbhash = thumbhash
+            self.scale = scale
+            self.source = source
+        }
     }
 
     public struct Presentation: Equatable, Sendable, Codable {

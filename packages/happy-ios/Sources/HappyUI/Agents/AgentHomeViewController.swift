@@ -25,6 +25,7 @@ import UIKit
 final class AgentHomeViewController: UIViewController, ComposeHosting {
     private let context: AppContext
     private let id: String
+    var connectionID: String { id }
     private let v2: HomeViewController
     private(set) lazy var search = BarSearch(host: self, placeholder: Strings.search, fieldIdentifier: "search-field")
     /// Search and the bar at the foot, as the iPad's sidebar has them.
@@ -338,6 +339,7 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
 
     /// Home's rows, for the drawer's places, and their changes.
     var rows: [Row] { v2.rows }
+    var sessions: [Row] { v2.sessions }
     var onRows: (([Row]) -> Void)? {
         get { v2.onRows }
         set { v2.onRows = newValue }

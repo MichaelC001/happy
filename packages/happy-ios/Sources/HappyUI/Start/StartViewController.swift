@@ -54,9 +54,9 @@ final class StartViewController: UIViewController {
     private let gradient = GrainGradientView(palette: Colors.grain)
     private let scroll = UIScrollView()
     private let gallery = StartGalleryView(slides: StartGalleryView.startSlides)
-    private let toggle = ConnectToggle(titles: [Strings.Start.toggleSelfHosted, Strings.Start.toggleCloud],
-                                       identifiers: ["start-toggle-self-hosted", "start-toggle-cloud"],
-                                       tags: [nil, Strings.Start.cloudTag])
+    /// Happy Cloud's half tagged Beta, or Beta · Waitlist while a server
+    /// of this phone's is on the waitlist (`waitlisted`).
+    private let toggle: ConnectToggle
     private let start = RoundButton(title: Strings.Start.computerAction)
     /// Between Start and Scan QR code, faint.
     private let or = StyledLabel(style: TextStyles.startSeparator, color: Palette.startTextFaint, lines: 1, alignment: .center)
@@ -85,6 +85,9 @@ final class StartViewController: UIViewController {
     init(context: AppContext, way: Way = .computer) {
         self.context = context
         self.way = way
+        toggle = ConnectToggle(titles: [Strings.Start.toggleSelfHosted, Strings.Start.toggleCloud],
+                               identifiers: ["start-toggle-self-hosted", "start-toggle-cloud"],
+                               tags: [nil, context.account.agentConnections.waitlisted.isEmpty ? Strings.Start.cloudTag : Strings.Start.cloudTagWaitlist])
         super.init(nibName: nil, bundle: nil)
         followsTextSize()
     }
@@ -234,7 +237,9 @@ final class StartViewController: UIViewController {
     }
 
     /// The chosen way's next step: Happy Cloud's sign-in, or getting Happy
-    /// for the computer, then its code.
+    /// for the computer, then its code. Never a waitlisted server's page,
+    /// even with one on this phone: the sign-in leads to every server the
+    /// account may join, and the waitlist opens only from its own server.
     private func next() {
         Analytics.shared.onboardingWayChosen(cloud: way == .cloud)
         let next: UIViewController = way == .cloud ? CloudScreens.first(context: context) : InstallDesktopViewController(context: context)

@@ -171,6 +171,12 @@ class Conversation(
     initialChoice: WorkChoice = WorkChoice(),
     /** A new chat may be a bot; false makes it a task ([NewWork.bots]). */
     private val makesBots: Boolean = true,
+    /**
+     * A new chat is made at once as a draft task (the server's `draft: true`), private and
+     * unstarted, rather than on its first send: from then on it is an empty chat whose composer
+     * text is the agent's draft. Its first message publishes it.
+     */
+    private val draftTask: Boolean = false,
     /** The answer to `POST /v0/tasks` or `/v0/bots`, so home lists it at once. */
     private val onTaskCreated: (JsonObject) -> Unit = {},
     private val lane: CoroutineContext = Dispatchers.Default.limitedParallelism(1),
@@ -216,12 +222,16 @@ class Conversation(
     private val initialRead: suspend () -> Pair<Bootstrap, MessagesPage>? = { null },
     /** Group tool calls ([ToolSections]), as the phone's Appearance says; null keeps every call a row of its own. */
     private val grouped: StateFlow<Boolean>? = null,
+    /** Show thinking, as the phone's Appearance says: off, the agent's thinking makes no rows; null shows it. */
+    private val thinking: StateFlow<Boolean>? = null,
     /**
      * Whether the computer sends `message.partial` (health's `capabilities.messagePartials`): a
      * message that missed a delta then waits [MessageStream.PARTIAL_GRACE_MS] for one before
      * history is read; without, history is read at once.
      */
     private val partials: () -> Boolean = { false },
+    /** The person sent a message here (the composer's, a voice call's or a skill's): the chat's push alerts can go. */
+    private val sent: () -> Unit = {},
 ) {
     /**
      * A send on its way: the person's [text], its pictures and its [files].
@@ -377,13 +387,18 @@ class Conversation(
             preferences?.let { flow -> launch { flow.collect { if (adoptStartMode()) publish() } } }
             // Group tool calls turned on or off: the rows follow at once.
             grouped?.let { flow -> launch { flow.drop(1).collect { publish() } } }
+            // Show thinking turned on or off: the same.
+            thinking?.let { flow -> launch { flow.drop(1).collect { publish() } } }
             if (created) reload() else readSkills()
+            if (draftTask) makeDraft()
             signals.collect { signal ->
                 // The computer's models changed, or may have while away: the pickers read them again.
                 if (signal == ConversationSignal.Resync || (signal as? ConversationSignal.Event)?.type == "config.updated") rereadCatalog()
                 if (!created) {
                     // A new chat offers the computer's skills: changed, or maybe while away, they are read again.
                     if (signal == ConversationSignal.Resync || (signal as? ConversationSignal.Event)?.type == SKILLS_UPDATED) readSkills()
+                    // A draft not made while away is asked for again now the link is back.
+                    if (signal == ConversationSignal.Resync && draftTask) makeDraft()
                     return@collect
                 }
                 when (signal) {
@@ -1498,7 +1513,7 @@ class Conversation(
         val task = newTask ?: return
         val work = creating ?: scope.async(lane) {
             val made = try {
-                withRetries { api.createWork(task, choice) }
+                withRetries { api.createWork(task, choice, draft = draftTask && choice.kind == WorkKind.Task) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1519,6 +1534,23 @@ class Conversation(
             work.await()
         } finally {
             if (creating === work && !work.isActive) creating = null
+        }
+    }
+
+    /**
+     * A [draftTask]'s task and agent, made as the chat opens so it is in
+     * Recent from the start; one that fails (offline) is asked for again on
+     * the next resync or by the first send, under the same ids.
+     */
+    private fun CoroutineScope.makeDraft() {
+        if (created || creating != null) return
+        launch {
+            try {
+                ensureCreated()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -1555,6 +1587,7 @@ class Conversation(
         val newWork = starting && outgoing.isEmpty()
         val steering = !newWork && (running || agent?.isWorking == true || outgoing.any { it.failure == null && it.action == null })
         outgoing += send
+        sent()
         recordSent(send, mode ?: catalog?.let(::defaultMode), newWork, steering)
     }
 
@@ -1909,6 +1942,7 @@ class Conversation(
         val lastRun = lastTurn()
         val waiting = base.question
         val grouped = grouped?.value == true
+        val thinks = thinking?.value != false
         // Under Group tool calls, the calls of a turn opened on its traces are each a row.
         val apart = HashSet<String>()
         for ((runId, ids) in runs) {
@@ -1917,7 +1951,8 @@ class Conversation(
             var tools = 0
             for (id in ids) messages[id]?.let { message ->
                 if (message.role == "agent") tools += message.content.count { it is Block.ToolCall }
-                turn += settled(sentAt(builder.rows(message, agentId, parentAgentId, streaming && message.role == "agent")), waiting)
+                val built = builder.rows(message, agentId, parentAgentId, streaming && message.role == "agent")
+                turn += settled(sentAt(if (thinks) built else built.filter { it !is ConversationRow.Reasoning }), waiting)
             }
             val info = runInfo[runId]
             // A standalone run is no turn: what the server wrote in it stands as it is, with no end and no fold.

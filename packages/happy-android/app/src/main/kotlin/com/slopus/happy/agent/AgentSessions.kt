@@ -55,8 +55,12 @@ class AgentSessions(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     /** Appearance's Group tool calls, which every connection's chats follow. */
     private val toolCallsGrouped: StateFlow<Boolean> = MutableStateFlow(false),
+    /** Appearance's Show thinking, which every connection's chats follow. */
+    private val thinkingShown: StateFlow<Boolean> = MutableStateFlow(false),
     /** Each Happy Cloud server's last onboarding, which its session starts from. */
     private val onboardingCache: com.slopus.happy.onboarding.CloudOnboardingMarks? = null,
+    /** Takes away a connection's push alerts for a chat, and any named by their notification ids ([AgentSession.clearPushes]). */
+    private val clearPushes: (connectionId: String, agentId: String, notificationIds: List<String>) -> Unit = { _, _, _ -> },
     private val makeTransport: (AgentConnectionCredentials) -> Transport = { agentTransport(it.address, it.port, it.publicUrl, it.tailcatAvailable != false) },
 ) {
     private val sessions = HashMap<String, AgentSession>()
@@ -139,7 +143,7 @@ class AgentSessions(
                 if (!known.signInRequired) try {
                     val etag = known.avatarFile?.takeIf { File(it).isFile }?.let { known.avatarETag }
                     val info = AgentIdentity.refresh(client.requester, known.name, etag, oauth = credentials.oauth != null)
-                    connections.update(id, info.avatar) { it.copy(name = info.name, thumbhash = info.thumbhash ?: it.thumbhash, instanceId = info.instanceId, daemonVersion = info.daemonVersion, protocol = info.protocol) }
+                    connections.update(id, info.avatar) { it.copy(name = info.name, thumbhash = info.thumbhash ?: it.thumbhash, instanceId = info.instanceId, daemonVersion = info.daemonVersion, protocol = info.protocol, pushRegistrations = info.pushRegistrations ?: it.pushRegistrations) }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: AgentConnectionException) {
@@ -194,7 +198,9 @@ class AgentSessions(
                     clock = clock,
                     initiallyActive = openId.value == connectionId && foreground.value && connections.accounts.value.none { it.id == connectionId && it.signInRequired },
                     toolCallsGrouped = toolCallsGrouped,
+                    thinkingShown = thinkingShown,
                     onboardingCache = onboardingCache,
+                    clearPushes = { agentId, ids -> clearPushes(connectionId, agentId, ids) },
                 )
             }
         }

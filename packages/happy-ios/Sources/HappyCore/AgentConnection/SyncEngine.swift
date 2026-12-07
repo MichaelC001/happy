@@ -9,6 +9,9 @@ public struct HomeSnapshot: Equatable, Sendable {
     public var syncing = true
     public var rows: [Row] = []
     public var allRows: [Row] = []
+    /// The projects' and worktrees' conversations, a card per project
+    /// (`Drawer.sessions`): the phone drawer's Sessions.
+    public var sessions: [Row] = []
     /// The active tasks the person isn't in, which search finds too.
     public var unjoinedTasks: [Row] = []
     public var settings: [String: JSONValue] = [:]
@@ -34,7 +37,22 @@ public struct HomeSnapshot: Equatable, Sendable {
     /// The bots carry a `kind`: a Happy Cloud server's, whose
     /// bots its admin bot makes, so none is made here.
     public var botKinds = false
+    /// The person's pinned tasks as home shows them, the changes made here
+    /// laid over; nil from a server without pins.
+    public var taskPins: TaskPins?
     public init() {}
+
+    /// What home shows unless the person highlights subtasks: a subtask's
+    /// row read, so only a task's or a bot's own unread stands out.
+    public func quietingSubtasks(_ quiet: Bool) -> HomeSnapshot {
+        guard quiet else { return self }
+        var snapshot = self
+        func quieted(_ rows: [Row]) -> [Row] { rows.map { row in var row = row; if row.isSubtask { row.unread = false }; return row } }
+        snapshot.rows = quieted(rows)
+        snapshot.allRows = quieted(allRows)
+        snapshot.sessions = quieted(sessions)
+        return snapshot
+    }
 }
 
 /// One direct account, one tailcat client, one durable checkpoint and one
@@ -71,6 +89,13 @@ public actor SyncEngine {
     public nonisolated let artifacts: ArtifactCatalogFeed
     /// What only the Feed names, read by ID and kept (`FeedLookups`).
     public nonisolated let lookups: FeedLookups
+    /// Happy Messaging: the channels and DMs the person is in (cloud only),
+    /// followed for as long as the account is; home lists them.
+    public nonisolated let messaging: MessagingLibrary
+    /// The messaging list as last heard, and who it was told the person is.
+    private var messagingState = MessagingLibrary.State()
+    private var messagingFollowing: Task<Void, Never>?
+    private var messagingTold: (me: String?, users: [String: TeamUser])?
     /// The Feed's row as home lists it: nil while there is no feed.
     private var feedRow: SidebarRows.FeedRow?
     private let cloud: Bool
@@ -209,12 +234,26 @@ public actor SyncEngine {
     private var deriving: Task<Void, Never>?
     private var gitInterest: Set<String> = []
     private var gitSnapshots: [String: WorkspaceLineChanges] = [:]
+    /// A workspaceless server's line counts, by task and agent (`readTaskLines`).
+    private var taskLines = TaskLineChanges()
+    private var taskLinesRead: Task<Void, Never>?
+    private var taskLinesAgain = false
+    private var taskLinesID: UUID?
+    /// Tasks this phone sent back to Recent (unpinned, or their group
+    /// deleted), with when: on top until the server's memberships say it.
+    private var returned: [String: Double] = [:]
+    /// Each Recent task's agent and the time the task above it is ordered
+    /// by, as last drawn (`SidebarRows.recentAgents`).
+    private var recentAgents: [String: Double?] = [:]
 
     /// What the newest bootstrap says of the computer itself: its
-    /// `health` and `config.node`, nil where it carries none.
+    /// `health` and `config.node`, nil where it carries none, and whose
+    /// this connection is there (`profile.userId`): a team user's ID,
+    /// null outside a team.
     public struct Computer: Equatable, Sendable {
         public var health: JSONValue?
         public var node: JSONValue?
+        public var owner: JSONValue?
     }
 
     /// What the engine hears of its computer that its connection shows
@@ -245,11 +284,13 @@ public actor SyncEngine {
             .appendingPathComponent("outbox-files", isDirectory: true)
         media = directory.map { MediaStore(directory: $0.appendingPathComponent("media", isDirectory: true)) }
         let forward = EngineIntentStorage()
+        let pinDelivery = PinDelivery()
         let todoDelivery = TodoDelivery()
         let feedDelivery = FeedDelivery()
         let intents = IntentOutbox(storage: forward, deliver: { intent in
             if intent.kind.isTodo { try await todoDelivery.deliver(intent) }
             else if intent.kind.isFeed { try await feedDelivery.deliver(intent) }
+            else if intent.kind.isPin { try await pinDelivery.deliver(intent) }
             else { try await SyncEngine.deliver(intent, client: client) }
         })
         self.intents = intents
@@ -271,7 +312,9 @@ public actor SyncEngine {
             events: { await spaces.events(matching: ["artifact."]) }
         )
         lookups = FeedLookups(routes: client, keep: keep)
+        messaging = MessagingLibrary(routes: client, keep: keep, attachmentDirectory: directory?.appendingPathComponent("messaging-uploads", isDirectory: true))
         forward.engine = self
+        pinDelivery.engine = self
         keep.engine = self
         client.featureRefusals.listen { [weak self] feature in Task { await self?.refused(feature) } }
     }
@@ -328,6 +371,7 @@ public actor SyncEngine {
     public func background() async {
         guard !backgrounded else { return }
         backgrounded = true
+        if cloud { await messaging.setOnline(false) }
         // Only a verified stream is held: a held winner brings no hello to verify.
         // Unheld, its close ends what it looked at on the server.
         guard !stopped, runner != nil, snapshot.live, verified, eventStream != nil else { await viewers.setForeground(false); await pause(); return }
@@ -391,8 +435,9 @@ public actor SyncEngine {
         holdTimer?.cancel(); holdTimer = nil
         let release = releaseHold; releaseHold = nil
         let events = eventStream; eventStream = nil
-        let tasks = [runner, refresh, delivery, messageDelivery, gitWatcher].compactMap { $0 }
+        let tasks = [runner, refresh, delivery, messageDelivery, gitWatcher, taskLinesRead].compactMap { $0 }
         gitWatcher = nil; gitInterest = []
+        taskLinesRead = nil; taskLinesAgain = false
         runner = nil; refresh = nil; delivery = nil; messageDelivery = nil
         deriving?.cancel(); deriving = nil
         tasks.forEach { $0.cancel() }
@@ -407,6 +452,7 @@ public actor SyncEngine {
         // offline here held every intent back while home said live.
         guard generation == pausedGeneration else { return false }
         await intents.setOnline(false)
+        if cloud { await messaging.setOnline(false) }
         guard generation == pausedGeneration else { return false }
         await documents.closed()
         await viewers.closed()
@@ -469,6 +515,8 @@ public actor SyncEngine {
         await vaults.stop()
         await feed.stop()
         await artifacts.stop()
+        await messaging.finish()
+        messagingFollowing?.cancel()
         await lookups.stop()
         feedFollowing?.cancel()
         directoryFollowing.forEach { $0.cancel() }
@@ -534,6 +582,7 @@ public actor SyncEngine {
             guard current(generation) else { return }
             await spaces.startExternal()
             await artifacts.start()
+            if cloud { await followMessaging() }
         } catch {
             // What this phone keeps could not be read: nothing to do with the link.
             // No bootstrap will come: whoever waits for health asks.
@@ -647,6 +696,7 @@ public actor SyncEngine {
                         await viewers.opened(hello)
                         // Conversations and lists read again only for what they missed.
                         await spaces.externalOpened(missedBefore: continued ? nil : streamStart)
+                        if cloud { await messaging.resync() }
                         // Home verified before this hello came.
                         await connected(generation)
                         // A later hello is a race candidate's, opened from the cursor.
@@ -667,6 +717,9 @@ public actor SyncEngine {
                     }
                     await spaces.externalEvent(event)
                     guard current(generation) else { return }
+                    if cloud, event["type"]?.stringValue?.hasPrefix(MessagingRules.eventPrefix) == true {
+                        await messaging.receive(event, cursor: frame.id)
+                    }
                     if event["type"]?.stringValue?.hasPrefix("feed.") == true { await feed.receive(event) }
                     if FeedLookups.reads(event) { await lookups.receive(event) }
                     if event["type"] == .string("git.updated"),
@@ -675,6 +728,7 @@ public actor SyncEngine {
                        let state = try? JSONDecoder().decode(WorkspaceLineChanges.self, from: JSONEncoder().encode(value)) {
                         receiveGit([id: state])
                     }
+                    if let type = event["type"]?.stringValue, TaskLineChanges.events.contains(type) { readTaskLines() }
                     // Only this process's: a journal kept across a restart
                     // replays the one before's.
                     if event["type"] == .string("daemon.draining"), event["payload"]?["draining"] != .bool(false),
@@ -686,6 +740,8 @@ public actor SyncEngine {
                         if featuresRead.reading { featuresRead.again = true }
                         await adopt(AccountFeatures(list))
                     }
+                    // The person wrote in a chat, here or elsewhere: its notifications go.
+                    if event["type"] == .string("push.notification.cleared") { client.pushClears.heard(event["payload"]) }
                     if event["type"] == .string("profile.updated") {
                         profileChanged()
                         memberChanged(event["payload"]?["userId"]?.stringValue, generation)
@@ -811,6 +867,7 @@ public actor SyncEngine {
         beginDelivery(generation)
         beginMessageDelivery(generation)
         await intents.setOnline(deliveryAllowed)
+        if cloud { await messaging.setOnline(deliveryAllowed) }
         // Conversations send what waited for this.
         for listener in messageListeners.values { listener.continuation.yield(.allowed) }
         // On its own task: the picture it may read waits behind what home needs.
@@ -855,6 +912,7 @@ public actor SyncEngine {
         guard await stage() else { return }
         waitingForChat = false
         await watchGit()?.value
+        await readTaskLines()?.value
         guard await stage() else { return }
         await documents.resume()
         guard await stage() else { return }
@@ -915,7 +973,7 @@ public actor SyncEngine {
         // `GET /v0/health`: no read of its own beside it. The store hears
         // it at once: what Gen UI's actions may run.
         client.servedHealth.take(value["health"])
-        computer = Computer(health: value["health"], node: value["config"]?["node"])
+        computer = Computer(health: value["health"], node: value["config"]?["node"], owner: value["profile"]?["userId"])
         try await takeTeammates(value["teammates"])
         let served = try await client.health()
         await spaces.externalCapabilities(served.capabilities)
@@ -957,9 +1015,12 @@ public actor SyncEngine {
         guard current(generation), read > adopted else { return }
         adopted = read
         covered = max(covered, asOf)
+        let heldPins = self.desktop?.taskPins
         self.desktop = self.desktop.map { AgentUpdate.keepingNewer(desktop, than: $0) } ?? desktop
         appliedNews.removeAll { $0.id <= desktop.cursor }
         for news in appliedNews { _ = HomeEvent.apply(news.event, to: &self.desktop!) }
+        // A change's own answer may be newer than the read: the highest revision stays.
+        if desktop.taskPins != nil { self.desktop?.taskPins = TaskPins.newest(desktop.taskPins, heldPins) }
         agentIndex = nil
         cursor = desktop.cursor
         await feed.bootstrap(unread: desktop.feedUnread, cursor: desktop.cursor, capabilities: FeedCapabilities(health: value["health"] ?? .object([:])))
@@ -1165,11 +1226,18 @@ public actor SyncEngine {
     private func derive(publishing: Bool = true) {
         snapshot.loaded = desktop != nil
         snapshot.features = features
-        if let desktop {
-            snapshot.allRows = overlay.apply(SidebarRows.make(desktop, settings: snapshot.settings, users: users, feed: feedRow, plugins: plugins, pipelines: pipelines && features.available(AccountFeatures.pipelines)))
+        if var desktop {
+            tellMessaging(me: desktop.profile?.userId)
+            // What the person changed here, over what the server last said.
+            var returned = self.returned
+            desktop.taskPins = overlay.pins(desktop.taskPins, returned: &returned)
+            snapshot.taskPins = desktop.taskPins
+            snapshot.allRows = overlay.apply(SidebarRows.make(desktop, settings: snapshot.settings, users: users, feed: feedRow, plugins: plugins, pipelines: pipelines && features.available(AccountFeatures.pipelines), returned: returned,
+                                                              messaging: messagingRows(me: desktop.profile?.userId)))
+            recentAgents = SidebarRows.recentAgents(desktop, returned: returned)
             agentRows = [:]
             for index in snapshot.allRows.indices {
-                snapshot.allRows[index].lineChanges = snapshot.allRows[index].workspaceId.flatMap { gitSnapshots[$0]?.visible }
+                snapshot.allRows[index].lineChanges = snapshot.allRows[index].workspaceId.flatMap { gitSnapshots[$0]?.visible } ?? taskLines.changes(for: snapshot.allRows[index])
                 if SidebarRows.drawsAgent(snapshot.allRows[index]), let agentId = snapshot.allRows[index].agentId { agentRows[agentId] = index }
             }
             snapshot.rows = Rows.visible(snapshot.allRows)
@@ -1216,6 +1284,9 @@ public actor SyncEngine {
                 let was = SidebarRows.Drawn(before), now = SidebarRows.Drawn(after)
                 guard was != now else { continue }
                 if was.archived != now.archived { return deriveSoon() }
+                // Recent goes by activity: one that did something after the
+                // task above it moves up.
+                if let above = recentAgents[after.id], let at = above, (after.lastActivityAt ?? 0) > at, before.lastActivityAt != after.lastActivityAt { deriveSoon() }
                 if was.title != now.title { titled = true }
                 moved.append(after)
             }
@@ -1241,6 +1312,7 @@ public actor SyncEngine {
     /// `rowsMoved`: rows may have come or gone, so the workspaces whose
     /// line counts are followed are looked at again.
     private func publish(rowsMoved: Bool = true) {
+        snapshot.sessions = Drawer.sessions(snapshot.rows)
         if !snapshot.live { gitWatcher?.cancel(); gitWatcher = nil; gitInterest = [] }
         for listener in listeners.values { listener.yield(snapshot) }
         if rowsMoved { watchGit() }
@@ -1282,6 +1354,28 @@ public actor SyncEngine {
         return Task { for await _ in answered {} }
     }
 
+    /// A workspaceless server has no workspaces to watch: its tasks'
+    /// checkouts are read whole instead, once per connection and again on
+    /// their events, one read on its way and at most one after it.
+    /// Returns the read on its way.
+    @discardableResult
+    private func readTaskLines() -> Task<Void, Never>? {
+        guard verified, !waitingForChat, !stopped, client.workspaceless else { return nil }
+        guard taskLinesRead == nil else { taskLinesAgain = true; return taskLinesRead }
+        let generation = generation, id = UUID()
+        taskLinesID = id
+        let read = Task {
+            repeat {
+                taskLinesAgain = false
+                guard let read = try? await client.decode(TaskLineChanges.self, "GET", "/v0/tasks/repositories"), current(generation) else { break }
+                if read != taskLines { taskLines = read; derive() }
+            } while taskLinesAgain && current(generation)
+            if taskLinesID == id { taskLinesRead = nil }
+        }
+        taskLinesRead = read
+        return read
+    }
+
     private func receiveGit(_ states: [String: WorkspaceLineChanges]) {
         var changed = false
         for (id, state) in states where gitInterest.contains(id) {
@@ -1290,6 +1384,45 @@ public actor SyncEngine {
             changed = true
         }
         if changed { derive() }
+    }
+
+    // MARK: Messaging
+
+    /// Home's Channels and Direct messages follow the messaging list: a
+    /// state that changes no row draws nothing.
+    private func followMessaging() async {
+        guard messagingFollowing == nil else { return }
+        await messaging.start()
+        let states = await messaging.states()
+        messagingFollowing = Task { [weak self] in
+            for await state in states {
+                guard let self else { return }
+                await self.messagingChanged(state)
+            }
+        }
+    }
+
+    private func messagingChanged(_ state: MessagingLibrary.State) {
+        let me = desktop?.profile?.userId
+        let before = messagingRows(me: me)
+        messagingState = state
+        guard desktop != nil, messagingRows(me: me) != before else { return }
+        derive()
+    }
+
+    private func messagingRows(me: String?) -> [Row] {
+        guard messagingState.available else { return [] }
+        let people = messagingState.people.merging(users) { _, known in known }
+        return MessagingRows.make(messagingState.channels, me: me, names: people.mapValues(\.name), photos: people.mapValues { $0.photo?.thumbhash })
+    }
+
+    /// Who the person is and the team as the bootstrap named them, told
+    /// once each time either changes.
+    private func tellMessaging(me: String?) {
+        guard cloud, messagingTold?.me != me || messagingTold?.users != users else { return }
+        messagingTold = (me, users)
+        let (messaging, users) = (messaging, users)
+        Task { await messaging.identify(me, people: users) }
     }
 
     // MARK: Feed
@@ -1423,7 +1556,78 @@ public actor SyncEngine {
     @discardableResult
     public func reorder(_ move: SidebarReorder.Move) async -> Intent? {
         guard !stopped else { return nil }
+        // A pinned task or a group moves as the person's pins change.
+        switch move.kind {
+        case "pin":
+            guard let groupId = move.groupId else { return nil }
+            return await changePins(.pin(taskId: move.id, groupId: groupId, afterTaskId: move.afterId, newGroup: nil))
+        case "pinGroup":
+            return await changePins(.move(groupId: move.id, afterGroupId: move.afterId))
+        default: break
+        }
         return try? await intents.enqueue(.reorder, target: move.id, value: .object(["kind": .string(move.kind), "afterId": move.afterId.map(JSONValue.string) ?? .null]))
+    }
+
+    // MARK: Pinned tasks
+
+    /// Changes the person's pins (`PinChange`): home shows it at once, and
+    /// the server's answer, the whole state, replaces what was held.
+    @discardableResult
+    public func changePins(_ change: PinChange) async -> Intent? {
+        guard !stopped, desktop?.taskPins != nil else { return nil }
+        let (kind, target, value) = change.intent
+        return try? await intents.enqueue(kind, target: target, value: value)
+    }
+
+    /// The person's pins as home shows them now; nil on a server without them.
+    public func taskPins() -> TaskPins? { snapshot.taskPins }
+
+    /// A group's picture: the bytes (PNG, JPEG, WebP or GIF, at most 8 MB)
+    /// become its icon. Sent at once, not kept: the person waits on it.
+    public func setPinGroupImage(_ groupId: String, data: Data, contentType: String) async throws {
+        let response = try await client.send("PUT", "/v0/task-pin-groups/\(AgentClient.escape(groupId))/image", raw: data,
+                                             headers: ["Content-Type": contentType], category: .file)
+        adoptPins(try Self.pinsAnswer(response.body))
+    }
+
+    /// One pin change to its route; its answer, the whole state, is kept.
+    /// Gone already counts as done; any other 4xx but 408 and 429 is a refusal.
+    func deliverPin(_ intent: Intent) async throws {
+        guard let change = PinChange(intent) else { return }
+        let (method, path, body) = change.request(mutationId: intent.id)
+        do {
+            let response = try await client.send(method, path, json: body)
+            // What it sent back to Recent stays on top until the server's
+            // memberships say so themselves.
+            switch change {
+            case .unpin(let taskId): returned[taskId] = Double(intent.createdAt)
+            case .delete(let groupId):
+                for (offset, task) in (desktop?.taskPins?.group(groupId)?.tasks ?? []).enumerated() {
+                    returned[task.taskId] = Double(intent.createdAt) - Double(offset)
+                }
+            default: break
+            }
+            if let pins = try? Self.pinsAnswer(response.body) { adoptPins(pins) }
+        } catch AgentClientError.status(404, _, _) {
+            // The task or group is gone: nothing left to do.
+        } catch let error as AgentClientError {
+            if let status = error.status, (400..<500).contains(status), status != 408, status != 429 {
+                throw IntentRefusal(Store.describe(error))
+            }
+            throw error
+        }
+    }
+
+    nonisolated static func pinsAnswer(_ body: Data) throws -> TaskPins {
+        struct Answer: Decodable { var taskPins: TaskPins }
+        do { return try JSONDecoder().decode(Answer.self, from: body).taskPins } catch { throw AgentClientError.invalidResponse }
+    }
+
+    /// Pins the server answered with, kept when newer than those held.
+    private func adoptPins(_ pins: TaskPins) {
+        guard desktop != nil, let next = TaskPins.newest(desktop?.taskPins, pins), next != desktop?.taskPins else { return }
+        desktop?.taskPins = next
+        derive()
     }
 
     /// Leaves a task or Surface (`kind`): out of this person's list at once.
@@ -1487,7 +1691,8 @@ public actor SyncEngine {
     private func intentsChanged(_ list: [Intent]) async {
         let ids = Set(list.map(\.id)), slots = Set(list.map(\.slot))
         var taken = false
-        for intent in waiting where !intent.kind.isTodo && !intent.kind.isFeed && !ids.contains(intent.id) && !slots.contains(intent.slot) {
+        // A pin change's answer, the whole state, is kept as it lands: nothing settles.
+        for intent in waiting where !intent.kind.isTodo && !intent.kind.isFeed && !intent.kind.isPin && !ids.contains(intent.id) && !slots.contains(intent.slot) {
             if refusedIds.remove(intent.id) != nil { continue }
             settling.append((intent, reads))
             taken = true
@@ -1571,7 +1776,7 @@ public actor SyncEngine {
                 _ = try await client.answerQuestion(agentId, questionId: intent.target, answers: answers, mutationId: intent.id)
             case .unarchive, .delete:
                 throw IntentRefusal("")
-            case .todoCreate, .todoText, .todoStatus, .todoMove, .feedSeen, .feedReadAll:
+            case .todoCreate, .todoText, .todoStatus, .todoMove, .feedSeen, .feedReadAll, .pin, .unpin, .pinGroupEdit, .pinGroupMove, .pinGroupDelete:
                 // `TodoLibrary.deliver` and `FeedLibrary.deliver` send these.
                 throw IntentRefusal("")
             }
@@ -1718,6 +1923,16 @@ public actor SyncEngine {
 
 /// The engine's database as the intent outbox's storage: the outbox is
 /// made with the engine, before its database opens off the main thread.
+/// Pin changes to the engine, which keeps each answer.
+final class PinDelivery: @unchecked Sendable {
+    weak var engine: SyncEngine?
+
+    func deliver(_ intent: Intent) async throws {
+        guard let engine else { throw CancellationError() }
+        try await engine.deliverPin(intent)
+    }
+}
+
 final class EngineIntentStorage: IntentStorage, @unchecked Sendable {
     /// Set once, as the engine finishes its init.
     weak var engine: SyncEngine?
@@ -1741,7 +1956,7 @@ extension SyncEngine {
 
 /// The engine's checkpoints as the todo lists' keep, made with the engine
 /// like `EngineIntentStorage`.
-final class EngineResources: TodoKeep, FeedKeep, @unchecked Sendable {
+final class EngineResources: TodoKeep, FeedKeep, MessagingKeep, @unchecked Sendable {
     /// Set once, as the engine finishes its init.
     weak var engine: SyncEngine?
 

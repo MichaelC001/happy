@@ -242,11 +242,11 @@ public enum TurnFold {
             if index == anchor { return true }
             switch group[index].role {
             // A placeholder stays where it is: the message it stands for may not be a step.
-            case .turnEnd, .user, .collaborator, .own, .failure, .trace, .unreadable, .actionResult: return true
+            case .turnEnd, .user, .collaborator, .own, .failure, .trace, .unreadable, .actionResult, .divider: return true
             case .tool(let tool): return tool.isResult
             // Answered, a question stays as it was filled in: it never folds away.
             case .question: return true
-            case .agent, .section: return false
+            case .agent, .section, .thinking: return false
             }
         }
         guard kept.count < group.count else { return group }
