@@ -86,6 +86,7 @@ fun Resources.messagingRefusalText(refusal: MessagingRefusal): String = when (re
     is MessagingRefusal.Conflict -> if (refusal.code?.contains("name") == true) getString(R.string.messaging_channel_name_taken) else refusal.said ?: getString(R.string.messaging_error_failed)
     is MessagingRefusal.Said -> refusal.text
     is MessagingRefusal.FileTooLarge -> getString(R.string.messaging_attachment_too_large, refusal.maxBytes / (1024 * 1024))
+    is MessagingRefusal.PosterRequired -> getString(R.string.messaging_error_poster)
     MessagingRefusal.Failed -> getString(R.string.messaging_error_failed)
 }
 
@@ -233,6 +234,16 @@ private fun ChannelPage(session: AgentSession, source: MessagingSource, route: C
     val context = LocalContext.current
     val onAttachmentError: (Int) -> Unit = { work.notice = resources.getString(it) }
     val media = remember(source, route.channelId) { source.files?.let { MessagingMediaAccess(it, route.channelId, session.connectionId) } }
+    // On the screen it is read, not heard ([com.slopus.happy.messaging.HumanSoundWatch]).
+    androidx.lifecycle.compose.LifecycleResumeEffect(source, route.channelId) {
+        source.onScreen = route.channelId
+        onPauseOrDispose { if (source.onScreen == route.channelId) source.onScreen = null }
+    }
+    // A send the server refused says why; the message stays, to send again or drop.
+    val refused = view.pending.lastOrNull { it.failed != null && it.failed != MessagingRefusal.Offline }
+    LaunchedEffect(refused?.id, refused?.failed) {
+        refused?.failed?.let { work.notice = resources.messagingRefusalText(it) }
+    }
     // Left, archived or removed elsewhere while open: the page goes.
     val list by source.list.collectAsStateWithLifecycle()
     val listed = list[route.channelId] != null

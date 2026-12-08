@@ -43,6 +43,10 @@ targets:
       - path: Sources/HappyApp
       - path: App/Assets.xcassets
       - path: App/PrivacyInfo.xcprivacy
+      # The "human" sound at the bundle's root, which messaging pushes name
+      # (`"sound": "human.caf"`); App/Sounds/render_human.py makes it.
+      - path: App/Sounds/human.caf
+        buildPhase: resources
       # Gen UI's compiled examples, for Settings › Gen UI fixtures (developer mode).
       - path: Tests/HappyCoreTests/Fixtures/GenUI
         type: folder
@@ -112,7 +116,7 @@ targets:
           INFOPLIST_FILE: App/Info-Production.plist
           CODE_SIGN_ENTITLEMENTS: App/Happy-Production.entitlements
           HAPPY_GOOGLE_CLIENT: 902947412706-3a9fl74rsj3566r0a9i2310mgeu1qd09
-          CURRENT_PROJECT_VERSION: "174"
+          CURRENT_PROJECT_VERSION: "175"
   HappyMac:
     # Genuine AppKit/macOS SDK target. No UIKit, Catalyst or iPad binary.
     type: application

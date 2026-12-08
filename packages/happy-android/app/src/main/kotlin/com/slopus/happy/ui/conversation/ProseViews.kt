@@ -210,7 +210,7 @@ private fun DrawnProse(prose: Prose, segment: DrawnSegment, index: Int, fill: Bo
     val measure = remember(segment, prose.available, fill, rtl, density) {
         MeasurePolicy { _, constraints ->
             val width = if (constraints.hasBoundedWidth) constraints.maxWidth else prose.available
-            if (width != prose.available) typesetter.reportColumn(width + 2 * prose.source.kind.inset(prose.geometry), density, rtl)
+            if (width != prose.available && prose.source.kind.reportsColumn) typesetter.reportColumn(width + prose.source.kind.margins(prose.geometry), density, rtl)
             val s = width.toFloat() / prose.available
             scale[0] = s
             val w = if (fill) width else ceil(segment.width * s).toInt()
@@ -702,7 +702,7 @@ internal fun UserProse(row: ConversationRow.User, prose: Prose, cut: ProseCut?, 
             cut.at != null -> (cut.at * scale).roundToInt()
             else -> limit
         }.coerceAtMost(placeable.height)
-        if (cut == null) trailing?.line = prose.trailing()?.let { TrailingLine(it.right * scale, it.below * scale) }
+        if (cut == null) trailing?.line = prose.trailing()?.let { TrailingLine(it.right * scale, it.below * scale, it.baseline?.times(scale)) }
         layout(placeable.width, shown) { placeable.place(0, 0) }
     }
     val column = @Composable {
@@ -730,7 +730,8 @@ internal fun UserProse(row: ConversationRow.User, prose: Prose, cut: ProseCut?, 
         val control = controls.first().measure(constraints.copy(minWidth = 0, minHeight = 0))
         val top = text.height + UserFold.gap.roundToPx()
         // The last line is the control's: the time rides on it.
-        trailing?.line = TrailingLine(control.width.toFloat(), 0f)
+        val base = control[androidx.compose.ui.layout.LastBaseline]
+        trailing?.line = TrailingLine(control.width.toFloat(), 0f, if (base == androidx.compose.ui.layout.AlignmentLine.Unspecified) null else (control.height - base).toFloat())
         layout(maxOf(text.width, control.width), top + control.height) {
             text.place(0, 0)
             control.place(0, top)
@@ -749,5 +750,5 @@ internal fun Prose.trailing(): TrailingLine? {
     if (last < 0) return null
     val right = piece.x + piece.layout.getLineRight(last) - minOf(piece.layout.getLineLeft(last), 0f)
     val foot = segment.tops[index] + piece.y + piece.layout.getLineBottom(last)
-    return TrailingLine(right, segment.height - foot)
+    return TrailingLine(right, segment.height - foot, segment.height - (segment.tops[index] + piece.y + piece.layout.getLineBaseline(last)))
 }

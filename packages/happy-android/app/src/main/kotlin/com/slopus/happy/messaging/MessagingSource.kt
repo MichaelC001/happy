@@ -63,15 +63,42 @@ class MessagingSource(
     fileClient: AgentClient? = null,
     keptDrafts: suspend () -> JsonObject? = { null },
     keepDrafts: suspend (JsonObject) -> Unit = {},
+    /** Plays the sound of a person's message ([HumanSound]); [sounds] decides which are heard. */
+    private val humanSound: () -> Unit = {},
+    private val sounds: HumanSoundWatch = HumanSoundWatch(),
 ) {
+    /** The channel or DM on the screen, which is read there and not heard; null where none is. */
+    @Volatile var onScreen: String? = null
+
+    private fun hear(message: ChannelMessage) {
+        if (sounds.heard(message, state.value[message.channelId], me(), onScreen)) humanSound()
+    }
+
     internal val drafts = MessagingTextDrafts(scope, keptDrafts, keepDrafts)
     internal val files = fileClient?.let(::MessagingFiles)
+    /** Where a poster goes up: the file lane's own. */
+    internal var posterUploads: MessagingFileUploads? = files?.uploads
     private val attachmentDrafts = HashMap<String, MessagingAttachmentDraft>()
     private val uploadPermits = Semaphore(2)
 
     @Synchronized
     internal fun attachmentDraft(channelId: String): MessagingAttachmentDraft? = files?.let { service ->
         attachmentDrafts.getOrPut(channelId) { MessagingAttachmentDraft(channelId, service.uploads, scope, uploadPermits) }
+    }
+
+    /**
+     * Uploads a poster for each recording among [attachments] the server named in [digests] (every recording
+     * where it named none): the frame its pick made, else a plain one of its shape. False where there was nothing to mend.
+     */
+    internal suspend fun mendPosters(channelId: String, attachments: List<MessagingFile>, digests: List<String>): Boolean {
+        val uploads = posterUploads ?: return false
+        val lacking = attachments.filter { it.kind == MessagingFileKind.Video && (digests.isEmpty() || it.digest in digests) }.distinctBy { it.digest }
+        if (lacking.isEmpty()) return false
+        val draft = attachmentDraft(channelId)
+        for (file in lacking) {
+            uploads.poster(channelId, file.digest, draft?.poster(file.digest) ?: plainPoster(posterSize(file.width, file.height, 0)))
+        }
+        return true
     }
 
     @Synchronized
@@ -192,10 +219,14 @@ class MessagingSource(
         val joined = state.value[message.channelId]
         if (joined == null) {
             // Joined somewhere else (a DM someone started): read it in.
-            scope.launch { fetch(message.channelId) }
+            scope.launch {
+                fetch(message.channelId)
+                hear(message)
+            }
             return
         }
         if (message.seq <= joined.channel.lastSeq && message.seq <= joined.read.readSeq) return
+        if (message.seq > joined.channel.lastSeq) hear(message)
         val channel = joined.channel.copy(lastSeq = maxOf(joined.channel.lastSeq, message.seq), lastMessageAt = maxOf(joined.channel.lastMessageAt ?: 0, message.createdAt))
         val read = when {
             message.authorUserId == me() -> joined.read.copy(readSeq = maxOf(joined.read.readSeq, message.seq), lastSeq = channel.lastSeq, unread = 0, mentions = 0, markedUnread = false)

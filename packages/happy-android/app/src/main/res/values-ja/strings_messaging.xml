@@ -2,6 +2,7 @@
 <resources>
     <string name="messaging_channels">チャンネル</string>
     <string name="messaging_direct_messages">ダイレクトメッセージ</string>
+    <string name="messaging_direct_message">ダイレクトメッセージ</string>
     <string name="messaging_add_channels">チャンネルを追加</string>
     <string name="messaging_new_dm">新規メッセージ</string>
     <string name="messaging_create_channel">チャンネルを作成</string>
@@ -18,7 +19,7 @@
     <string name="messaging_private_channel">プライベートチャンネル</string>
     <string name="messaging_message_placeholder">#%1$s へのメッセージ</string>
     <string name="messaging_message_dm_placeholder">%1$s へのメッセージ</string>
-    <string name="messaging_new_messages">新着メッセージ</string>
+    <string name="messaging_new_messages">未読メッセージ</string>
     <string name="messaging_edited">(編集済み)</string>
     <string name="messaging_deleted">このメッセージは削除されました。</string>
     <string name="messaging_you">あなた</string>
@@ -65,6 +66,7 @@
     <string name="messaging_channel_name_taken">同じ名前のチャンネルがすでにあります。</string>
     <string name="messaging_error_offline">サーバーに接続できませんでした。もう一度お試しください。</string>
     <string name="messaging_error_failed">うまくいきませんでした。もう一度お試しください。</string>
+    <string name="messaging_error_poster">この動画にはまだプレビュー画像がありません。もう一度送信してください。</string>
     <string name="messaging_error_missing">すでに存在しません。</string>
     <string name="messaging_conversation_with">%1$s との会話</string>
     <plurals name="messaging_unread_count">

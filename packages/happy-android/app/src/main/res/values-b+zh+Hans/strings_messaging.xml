@@ -2,6 +2,7 @@
 <resources>
     <string name="messaging_channels">频道</string>
     <string name="messaging_direct_messages">私信</string>
+    <string name="messaging_direct_message">私信</string>
     <string name="messaging_add_channels">添加频道</string>
     <string name="messaging_new_dm">新消息</string>
     <string name="messaging_create_channel">创建频道</string>
@@ -18,7 +19,7 @@
     <string name="messaging_private_channel">私密频道</string>
     <string name="messaging_message_placeholder">发消息到 #%1$s</string>
     <string name="messaging_message_dm_placeholder">发消息给 %1$s</string>
-    <string name="messaging_new_messages">新消息</string>
+    <string name="messaging_new_messages">未读消息</string>
     <string name="messaging_edited">(已编辑)</string>
     <string name="messaging_deleted">此消息已删除。</string>
     <string name="messaging_you">你</string>
@@ -65,6 +66,7 @@
     <string name="messaging_channel_name_taken">已存在同名频道。</string>
     <string name="messaging_error_offline">无法连接服务器。请重试。</string>
     <string name="messaging_error_failed">操作失败。请重试。</string>
+    <string name="messaging_error_poster">这个视频还没有预览图。请再发送一次。</string>
     <string name="messaging_error_missing">它已不存在。</string>
     <string name="messaging_conversation_with">与 %1$s 的对话</string>
     <plurals name="messaging_unread_count">

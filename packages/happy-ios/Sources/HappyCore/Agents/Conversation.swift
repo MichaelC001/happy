@@ -46,6 +46,10 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
         /// A line across the transcript with these words on it: a channel's
         /// "New messages" over the first the reader hadn't read.
         case divider(String)
+        /// One setting of the run changed (a `configuration` service
+        /// message): desktop's muted notice line, standalone where it was
+        /// written.
+        case configuration(ConfigurationChange)
     }
 
     /// The message that failed and why, for its bug report.
@@ -102,10 +106,12 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
         public var file: URL
         public var width: Int?
         public var height: Int?
+        /// The blur its tile shows until its picture is drawn.
+        public var thumbhash: String?
 
-        public init(id: String, name: String, mimeType: String, file: URL, width: Int? = nil, height: Int? = nil) {
+        public init(id: String, name: String, mimeType: String, file: URL, width: Int? = nil, height: Int? = nil, thumbhash: String? = nil) {
             self.id = id; self.name = name; self.mimeType = mimeType; self.file = file
-            self.width = width; self.height = height
+            self.width = width; self.height = height; self.thumbhash = thumbhash
         }
 
         public var isVideo: Bool { mimeType.hasPrefix("video/") }
@@ -145,6 +151,9 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
     /// Goes on from the message above it, by the same person a moment
     /// later: no name or face of its own, and closer to it.
     public var continues = false { didSet { revision = 0 } }
+    /// The last of its author's run in a channel: their face is beside it,
+    /// and the next message is a new run's.
+    public var endsRun = true { didSet { revision = 0 } }
 
     public init(id: String, role: Role, pieces: [Piece], delivery: Delivery, turn: String? = nil, time: Double? = nil, author: String? = nil, madeAt: Double? = nil) {
         self.id = id
@@ -178,7 +187,7 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
     public static func == (lhs: ChatItem, rhs: ChatItem) -> Bool {
         if lhs.revision != 0, lhs.revision == rhs.revision { return true }
         return lhs.id == rhs.id && lhs.role == rhs.role && lhs.pieces == rhs.pieces && lhs.delivery == rhs.delivery && lhs.turn == rhs.turn && lhs.time == rhs.time && lhs.author == rhs.author && lhs.madeAt == rhs.madeAt
-            && lhs.mentions == rhs.mentions && lhs.edited == rhs.edited && lhs.deleted == rhs.deleted && lhs.continues == rhs.continues
+            && lhs.mentions == rhs.mentions && lhs.edited == rhs.edited && lhs.deleted == rhs.deleted && lhs.continues == rhs.continues && lhs.endsRun == rhs.endsRun
     }
 
     /// Stamps unique across the app, so items of two conversations are never
@@ -2549,6 +2558,15 @@ public actor Conversation {
                 ChatItem(id: index == 0 ? message.id : "\(message.id)/\(index)", role: .tool(Self.compactionTool(compaction)), pieces: [], delivery: .sent, turn: turn, madeAt: message.createdAt).stamped()
             }
             if !compactions.isEmpty { made.items = compactions; return }
+            // A configuration change is a line per setting that changed.
+            let changes = message.content.flatMap { block -> [ConfigurationChange] in
+                guard case .configuration(let configuration) = block else { return [] }
+                return ConfigurationChange.of(configuration)
+            }
+            if !changes.isEmpty {
+                made.items = changes.map { ChatItem(id: $0.id(messageId: message.id), role: .configuration($0), pieces: [], delivery: .sent, turn: turn, madeAt: message.createdAt).stamped() }
+                return
+            }
             // Only a failure is shown, as desktop's card; other service
             // messages are the daemon's housekeeping.
             guard let failure = Failure.of(message) else { return }
@@ -2739,7 +2757,7 @@ public actor Conversation {
                 flush(next: "\(message.id)/\(index + 1)")
                 if let item = row(&thought, showing: thought.pieces, make: { .thinking }) { made.items.append(item) }
                 made.blocks[index] = thought
-            case .compaction, .unknown:
+            case .compaction, .configuration, .unknown:
                 continue
             }
         }
