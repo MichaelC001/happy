@@ -35,8 +35,11 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.toRoute
+import com.slopus.happy.analytics.AnalyticsAccount
 import com.slopus.happy.analytics.AnalyticsReasons
 import com.slopus.happy.analytics.CloudJoinVia
+import com.slopus.happy.analytics.OnboardingStep
+import com.slopus.happy.analytics.OnboardingStepShown
 import com.slopus.happy.AppGraph
 import com.slopus.happy.R
 import com.slopus.happy.agent.PolicyDocument
@@ -80,7 +83,12 @@ import kotlinx.serialization.Serializable
  * Create your server, over Your servers; [first] when the account has none
  * yet, which comes in its place: back then goes where the sign-in began.
  */
-@Serializable data class CloudCreateRoute(val first: Boolean = false)
+/**
+ * Create your server; the account's [first] when it has none. [waitlist]:
+ * Happy Cloud's waitlist page in its place, picked from
+ * [CloudAccount.serverWaitlist] before it shows, the same way from either.
+ */
+@Serializable data class CloudCreateRoute(val first: Boolean = false, val waitlist: Boolean = false)
 
 /** An invite link's Join screen; its token waits in [CloudInvites], never in the route. */
 @Serializable data object CloudInviteRoute
@@ -131,13 +139,39 @@ fun NavController.openCloudServers(account: CloudAccount) {
     navigate(CloudRoute) { popUpTo<CloudRoute> { inclusive = true } }
 }
 
+/** Links open only a kept connection; a new one is chosen from Your servers. */
+internal fun NavHostController.openNamedCloudServer(graph: AppGraph, name: String) {
+    val origin = HappyCloud.base?.let { HappyCloud.serverOf(it, name)?.value }
+    val existing = origin?.let { HappyCloud.connection(graph.agentConnections.accounts.value, it, graph.openAgentId.value) }
+    when {
+        existing == null -> graph.cloudAccount?.let { openCloudServers(it) }
+        // The joined page immediately asks. If let in, it goes into onboarding without a tap.
+        existing.waitlisted -> navigate(CloudWaitlistRoute(existing.id, closes = true)) { launchSingleTop = true }
+        existing.waitlistNotice || existing.needsKeptCloudProfile ->
+            continueCloudWaitlist(graph, existing)
+        graph.openAgentId.value == existing.id -> popBackStack<HomeRoute>(inclusive = false)
+        else -> graph.switchTo(existing.id)
+    }
+}
+
 fun NavGraphBuilder.cloudRoutes(graph: AppGraph, nav: NavHostController) {
     val account = graph.cloudAccount ?: return
     page<CloudRoute> { Cloud(graph, account, nav) }
-    page<CloudCreateRoute> { entry -> CloudCreate(graph, account, nav, entry.toRoute<CloudCreateRoute>().first) }
+    page<CloudCreateRoute> { entry ->
+        val route = entry.toRoute<CloudCreateRoute>()
+        // The waitlist page tells its own ([CloudReserve]).
+        if (!route.waitlist) CloudStepShown(graph, account, OnboardingStep.CreateServer)
+        CloudCreate(graph, account, nav, route.first, route.waitlist)
+    }
     page<CloudInviteRoute> { entry -> CloudInviteEntry(graph, account, nav, entry) }
-    page<CloudEmailRoute> { CloudEmailStart(account, nav, graph.cloudLastSignIn.label.value?.email) }
-    page<CloudEmailCodeRoute> { entry -> CloudEmailCode(account, nav, entry.toRoute<CloudEmailCodeRoute>().email) }
+    page<CloudEmailRoute> {
+        CloudStepShown(graph, account, OnboardingStep.Email)
+        CloudEmailStart(account, nav, graph.cloudLastSignIn.label.value?.email)
+    }
+    page<CloudEmailCodeRoute> { entry ->
+        CloudStepShown(graph, account, OnboardingStep.EmailCode)
+        CloudEmailCode(account, nav, entry.toRoute<CloudEmailCodeRoute>().email)
+    }
     page<CloudMembersRoute> { entry -> CloudMembers(graph, nav, entry.toRoute<CloudMembersRoute>().connectionId) }
     page<CloudTeamsRoute> { entry -> CloudTeams(graph, nav, entry.toRoute<CloudTeamsRoute>().connectionId, entry) }
     page<CloudTeamRoute> { entry ->
@@ -171,6 +205,8 @@ fun NavHostController.openCloudServer(graph: AppGraph, server: CloudServer, crea
             graph.startServerSignIn(origin, cloudId = server.id, cloudTitle = server.title, joinedVia = CloudJoinVia.SignIn.takeUnless { created })
             openServerSignIn()
         }
+        existing.waitlistNotice || existing.needsKeptCloudProfile ->
+            continueCloudWaitlist(graph, existing)
         existing.signInRequired -> {
             graph.startServerSignIn(origin, replacing = existing.id, cloudId = server.id, cloudTitle = server.title)
             openServerSignIn()
@@ -199,9 +235,9 @@ internal fun NavController.openServerSignIn() {
  * list (Steve), so its back goes where the sign-in began. Once: the list's
  * page, still drawn while it leaves, finds itself gone from the stack.
  */
-internal fun NavController.createFirstServer() {
+internal fun NavController.createFirstServer(waitlist: Boolean = false) {
     if (!cloudListed()) return
-    navigate(CloudCreateRoute(first = true)) { popUpTo<CloudRoute> { inclusive = true } }
+    navigate(CloudCreateRoute(first = true, waitlist = waitlist)) { popUpTo<CloudRoute> { inclusive = true } }
 }
 
 private fun NavController.cloudListed(): Boolean = try {
@@ -209,6 +245,17 @@ private fun NavController.cloudListed(): Boolean = try {
     true
 } catch (_: IllegalArgumentException) {
     false
+}
+
+/**
+ * `onboarding_step_viewed` for a Happy Cloud page, as the account's own
+ * (no server): its sign-in's steps are a sign-in again after its session
+ * ended, the rest where they began.
+ */
+@Composable
+private fun CloudStepShown(graph: AppGraph, account: CloudAccount, step: OnboardingStep?) {
+    val signingIn = step == OnboardingStep.SignIn || step == OnboardingStep.Email || step == OnboardingStep.EmailCode
+    OnboardingStepShown(step, surface = { graph.signInSurface(again = signingIn && account.signsInAgain) }, account = { AnalyticsAccount.HappyCloud(null, null, null) })
 }
 
 @Composable
@@ -245,8 +292,19 @@ private fun Cloud(graph: AppGraph, account: CloudAccount, nav: NavHostController
         // Back from the browser, where an invite link may have added a server.
         serversOnReturn(graph.isForeground, account::servers).collect(picker::show)
     }
-    val none = state == CloudAccountState.SignedIn && picker.servers?.isEmpty() == true
-    LaunchedEffect(none) { if (none) nav.createFirstServer() }
+    // Once `GET /v1/me` has answered or failed, so the waitlist or plain Create is picked before either shows.
+    val none = state == CloudAccountState.SignedIn && picker.servers?.isEmpty() == true && picker.accountRead
+    LaunchedEffect(none) { if (none) nav.createFirstServer(waitlist = account.serverWaitlist.value) }
+    // Signed out, the welcome; signed in, Your servers once there is a list (or why there isn't): none is Create in its place.
+    CloudStepShown(
+        graph,
+        account,
+        when {
+            state != CloudAccountState.SignedIn -> OnboardingStep.SignIn
+            picker.failure != null || picker.servers?.isNotEmpty() == true -> OnboardingStep.Servers
+            else -> null
+        },
+    )
     // A join from the list signs in here, without leaving it; what needs the person (a name, a failure) goes to the sign-in screen.
     val flow by graph.serverSignIn.collectAsStateWithLifecycle()
     val signIn = key(flow) { flow?.state?.collectAsStateWithLifecycle()?.value }
@@ -317,7 +375,8 @@ private fun Cloud(graph: AppGraph, account: CloudAccount, nav: NavHostController
             }
         },
         onSignOut = signOut,
-        onCreate = { if (picker.joining == null) nav.navigate(CloudCreateRoute()) { launchSingleTop = true } },
+        // The same screen an account with no server gets, by the same flag.
+        onCreate = { if (picker.joining == null) nav.navigate(CloudCreateRoute(waitlist = account.serverWaitlist.value)) { launchSingleTop = true } },
         onBack = { nav.popBackStack() },
     )
 }
@@ -352,15 +411,20 @@ private class CloudServers(private val account: CloudAccount) : ViewModel() {
     var me by mutableStateOf<CloudMe?>(null)
         private set
     val email: String? get() = me?.email
+    /** [readAccount] has answered or failed. */
+    var accountRead by mutableStateOf(false)
+        private set
 
     /** Reads who signed in; null where that can't be read. */
     fun readAccount() {
+        accountRead = false
         viewModelScope.launch {
             me = try {
                 account.me()
             } catch (_: CloudException) {
                 null
             }
+            accountRead = true
         }
     }
 
@@ -406,6 +470,7 @@ private class CloudServers(private val account: CloudAccount) : ViewModel() {
         joins.clear()
         opening = null
         me = null
+        accountRead = false
     }
 }
 
@@ -418,9 +483,10 @@ private class CloudServers(private val account: CloudAccount) : ViewModel() {
  * the Chief of Staff.
  */
 @Composable
-private fun CloudCreate(graph: AppGraph, account: CloudAccount, nav: NavHostController, first: Boolean) {
-    // The account's first server, while Happy Cloud keeps new servers on its waitlist: reserved there.
-    if (first) return CloudReserve(graph, account, nav)
+private fun CloudCreate(graph: AppGraph, account: CloudAccount, nav: NavHostController, first: Boolean, waitlist: Boolean) {
+    // While Happy Cloud keeps new servers on its waitlist: reserved there. Plain Create's server that comes back
+    // waitlisted anyway is the same page, joined, in its sign-in ([openCloudServer], `ServerSignIn`).
+    if (waitlist) return CloudReserve(graph, account, nav)
     var name by remember { mutableStateOf("") }
     var availability by remember { mutableStateOf<CloudName?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -514,6 +580,12 @@ private fun CloudReserve(graph: AppGraph, account: CloudAccount, nav: NavHostCon
     val scope = rememberCoroutineScope()
     val signIn = viewModel { CloudReserveSignIn(graph) }
     val flow = signIn.flow
+    // The account's until the server keeps it on its waitlist; then that server's connection.
+    OnboardingStepShown(
+        OnboardingStep.Waitlist,
+        surface = { graph.signInSurface() },
+        account = { signIn.flow?.keptWaitlistId?.let(graph::analyticsAccount) ?: AnalyticsAccount.HappyCloud(null, null, null) },
+    )
     val state = key(flow) { flow?.state?.collectAsStateWithLifecycle()?.value }
     // On the waitlist: joined, and kept so through the let-in that follows, until the server opens.
     if ((state as? ServerSignInState.Restricted)?.access == com.slopus.happy.connection.ServerAccess.Waitlisted) signIn.joined = true

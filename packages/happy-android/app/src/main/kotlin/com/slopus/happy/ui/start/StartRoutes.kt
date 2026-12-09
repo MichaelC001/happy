@@ -2,6 +2,10 @@ package com.slopus.happy.ui.start
 
 import com.slopus.happy.analytics.Analytics
 import com.slopus.happy.analytics.AnalyticsEvent
+import com.slopus.happy.analytics.OnboardingStep
+import com.slopus.happy.analytics.OnboardingStepShown
+import com.slopus.happy.analytics.OnboardingSteps
+import com.slopus.happy.analytics.OnboardingSurface
 import com.slopus.happy.analytics.OnboardingWay
 import com.slopus.happy.analytics.StartSurface
 import com.slopus.happy.ui.connection.LocalCloudConnect
@@ -40,25 +44,31 @@ fun Start(graph: AppGraph, nav: NavHostController, add: ConnectFlow, onClose: ((
     // the account may be let in to another server, and the waitlist opens only from its own server.
     val agents by graph.agentConnections.accounts.collectAsStateWithLifecycle()
     val waiting = agents.firstOrNull { it.waitlisted }
+    OnboardingStepShown(OnboardingStep.Welcome, surface = { graph.signInSurface() })
+    // Scan QR code and Enter link manually: what is read decides the rest. Restore and Happy CLI server are no way of the catalog's.
+    // Read as the person chooses: a phone whose only account can't be used is adding one, even with no ✕.
+    val surface = { if (graph.signInSurface() == OnboardingSurface.FirstLaunch) StartSurface.FirstLaunch else StartSurface.AddAccount }
+    val scanCode = { open: () -> Unit ->
+        Analytics.record(AnalyticsEvent.OnboardingWayChosen(OnboardingWay.ScanCode, surface()))
+        OnboardingSteps.pairOpened(graph.signInSurface())
+        open()
+    }
     StartScreen(
         connecting = add.isLoading,
         onStart = { way ->
             // Self Hosted's Start is Pair my computer.
             Analytics.record(
-                AnalyticsEvent.OnboardingWayChosen(
-                    if (way == StartWay.Cloud) OnboardingWay.HappyCloud else OnboardingWay.MyComputer,
-                    if (onClose != null) StartSurface.AddAccount else StartSurface.FirstLaunch,
-                ),
+                AnalyticsEvent.OnboardingWayChosen(if (way == StartWay.Cloud) OnboardingWay.HappyCloud else OnboardingWay.MyComputer, surface()),
             )
             when {
                 way == StartWay.Cloud && cloud != null -> cloud()
                 else -> nav.navigate(InstallDesktopRoute)
             }
         },
-        onScan = add::scan,
+        onScan = { scanCode(add::scan) },
         onClose = onClose,
         customServerLabel = rememberCustomServerLabel(graph),
-        onEnterLink = { add.enteringLink = true },
+        onEnterLink = { scanCode { add.enteringLink = true } },
         onRestore = { nav.navigate(RestoreRoute) },
         onServer = { nav.navigate(ServerRoute) },
         waitlist = waiting != null,
@@ -75,14 +85,19 @@ fun InstallDesktop(graph: AppGraph, nav: NavHostController, add: ConnectFlow) {
     com.slopus.happy.ui.components.PortraitOnPhone()
     val customServerLabel = rememberCustomServerLabel(graph)
     val uriHandler = LocalUriHandler.current
+    OnboardingStepShown(OnboardingStep.InstallDesktop, surface = { graph.signInSurface() })
+    val pair = { open: () -> Unit ->
+        OnboardingSteps.pairOpened(graph.signInSurface())
+        open()
+    }
 
     InstallDesktopScreen(
         scanning = add.isLoading,
         customServerLabel = customServerLabel,
         onBack = { nav.popBackStack() },
-        onScan = add::scan,
+        onScan = { pair(add::scan) },
         onOpenSite = { uriHandler.openUri(DESKTOP_URL) },
-        onEnterLink = { add.enteringLink = true },
+        onEnterLink = { pair { add.enteringLink = true } },
         onRestore = { nav.navigate(RestoreRoute) },
         onServer = { nav.navigate(ServerRoute) },
     )

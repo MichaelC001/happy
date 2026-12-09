@@ -1,5 +1,7 @@
 package com.slopus.happy.ui.connection
 
+import com.slopus.happy.ui.home.HomeAnnouncementArea
+
 import com.slopus.happy.ui.conversation.refusalText
 import androidx.compose.ui.platform.LocalResources
 import com.slopus.happy.ui.call.voiceTouch
@@ -186,6 +188,8 @@ class AgentHomeActions(
     /** The agent signs provider accounts in (health's `capabilities.providerSignIn`), so search finds Inference. */
     val providerAccountsAvailable: Boolean = false,
     val cloudSettingsAvailable: Boolean = false,
+    /** `GET /v0/payments` answers ([com.slopus.happy.agent.AgentSession.billingAvailable]), so search finds Billing. */
+    val billingAvailable: Boolean = false,
     /** Opens a team member's profile; null where there are none (any server but Happy Cloud's), and search finds no people. */
     val onOpenPerson: ((userId: String) -> Unit)? = null,
     /** Changes the person's pins ([com.slopus.happy.agent.AgentSession.changePins]); null offers no Pin. */
@@ -410,7 +414,7 @@ fun AgentHomeScreen(
                     )
                 }
             },
-        ) { top ->
+        ) { barTop -> HomeAnnouncementArea(barTop, enabled = !searching) { top ->
             Box(modifier = Modifier.fillMaxSize()) {
                 val barFoot = top - GlassSpec.feather
                 // The sidebar's results start under its search field's rest; the list fades from under them.
@@ -558,7 +562,7 @@ fun AgentHomeScreen(
                     SidebarFootBar(if (feed.loaded && actions.canCompose) stringResource(R.string.agent_search_new_task) else null, actions.onSettings, compose, onVoice = actions.onVoice)
                 }
             }
-        }
+        } }
         // Over the bar too: the whole screen blurs under a held row's preview.
         if (preview != null) ChatPreviewOverlay(chatPreview, actions.onOpenConversation, menu = { row -> pins?.taskActions(row).orEmpty() }, content = preview)
         pins?.Dialogs()
@@ -653,7 +657,7 @@ private fun rememberSearchEntries(actions: AgentHomeActions, endSearch: () -> Un
     val connect = stringResource(R.string.agent_search_connect_agent)
     val scan = stringResource(R.string.onboarding_scan_button)
     val openSettings = stringResource(R.string.agent_search_open_settings)
-    val index = agentSettingsIndex(projectsAvailable = actions.projectsAvailable, notificationsAvailable = actions.notificationsAvailable, providerAccountsAvailable = actions.providerAccountsAvailable, cloud = actions.cloudSettingsAvailable)
+    val index = agentSettingsIndex(projectsAvailable = actions.projectsAvailable, notificationsAvailable = actions.notificationsAvailable, providerAccountsAvailable = actions.providerAccountsAvailable, cloud = actions.cloudSettingsAvailable, billingAvailable = actions.billingAvailable)
     return remember(actions, newTask, newTaskPicture, connect, scan, openSettings, index) {
         // happy-ios HomeViewController.quickActions (7a605f6ce). Connect and Scan both open the
         // scanner here: Android's one Add scanner takes a computer's, a terminal's or an agent's code.
@@ -791,13 +795,14 @@ fun AgentHome(
     val agents by graph.agentConnections.accounts.collectAsStateWithLifecycle()
     val connection = agents.firstOrNull { it.id == id } ?: return
     // A team server whose session ended shows its Sign in and nothing else; signed in again, a new session opens.
-    if (connection.sessionEnded) {
+    if (connection.sessionEnded || connection.needsKeptCloudProfile) {
         AgentSignedOutHome(
             name = connection.name.takeIf { it.isNotBlank() } ?: stringResource(R.string.account_kind_agent),
             accounts = rememberAccountMenu(graph),
             onSwitchAccount = rememberHomeAccountSwitch(graph),
             onAdd = com.slopus.happy.ui.home.rememberConnectAction(),
             onSignIn = { connection.server?.let(onSignIn) },
+            needsProfile = connection.needsKeptCloudProfile,
         )
         return
     }
@@ -851,6 +856,7 @@ fun AgentSignedOutHome(
     onSwitchAccount: (String) -> Unit,
     onAdd: () -> Unit,
     onSignIn: () -> Unit,
+    needsProfile: Boolean = false,
 ) {
     val ground = HappyTheme.colors.surface
     GlassBarLayout(
@@ -866,16 +872,16 @@ fun AgentSignedOutHome(
                 inset = HomeCardSpec.inset,
             )
         },
-    ) { top ->
+    ) { barTop -> HomeAnnouncementArea(barTop) { top ->
         StatePage(
             tag = AgentHomeTags.SIGNED_OUT,
             icon = Ionicon.LogIn,
             title = null,
-            body = stringResource(R.string.team_server_error_sign_in_required),
-            action = stringResource(R.string.team_server_sign_in_again) to onSignIn,
+            body = stringResource(if (needsProfile) R.string.team_server_profile_required else R.string.team_server_error_sign_in_required),
+            action = stringResource(if (needsProfile) R.string.team_server_add_name else R.string.team_server_sign_in_again) to onSignIn,
             modifier = Modifier.padding(top = top - GlassSpec.feather),
         )
-    }
+    } }
 }
 
 /**
@@ -944,10 +950,11 @@ private fun SignedInAgentHome(
     val canCompose = permissions.canWrite
     val canAskChief = permissions.allows(com.slopus.happy.agent.Permission.BOTS_MANAGE)
     val providerSignIn by session.providerSignInAvailable.collectAsStateWithLifecycle()
+    val billing by session.billingAvailable.collectAsStateWithLifecycle()
     val connect = com.slopus.happy.ui.home.rememberConnectAction()
     val push = servesPush(graph, id)
     val (messaging, messagingNotice) = com.slopus.happy.ui.messaging.rememberMessagingRowActions(session, permissions, messagingNavigation)
-    val actions = remember(messaging, graph, session, push, onOpenConversation, onCompose, onComposeWithPicture, onSettings, onSettingsRow, onOpenArtifacts, onOpenSurface, onOpenArtifact, onOpenFeed, add, connect, switchAccount, onSignIn, onOpenPlugins, onOpenPipelines, voice, onOpenVaultItem, onOpenPerson, canCompose, canAskChief, providerSignIn) {
+    val actions = remember(messaging, graph, session, push, onOpenConversation, onCompose, onComposeWithPicture, onSettings, onSettingsRow, onOpenArtifacts, onOpenSurface, onOpenArtifact, onOpenFeed, add, connect, switchAccount, onSignIn, onOpenPlugins, onOpenPipelines, voice, onOpenVaultItem, onOpenPerson, canCompose, canAskChief, providerSignIn, billing) {
         AgentHomeActions(
             onOpenConversation = onOpenConversation,
             onCompose = onCompose,
@@ -972,6 +979,7 @@ private fun SignedInAgentHome(
             notificationsAvailable = push,
             providerAccountsAvailable = providerSignIn && !session.client.cloud,
             cloudSettingsAvailable = session.client.cloud,
+            billingAvailable = billing,
             onOpenPerson = onOpenPerson.takeIf { session.client.cloud },
             onPinChange = session::changePins,
             messaging = messaging,

@@ -19,7 +19,7 @@ import UIKit
 /// and projects (`Drawer.home`).
 ///
 /// As the iPad's sidebar (`SidebarColumnTrait`) the header keeps the
-/// switcher alone: search is a field at the top of the list
+/// switcher and the call: search is a field at the top of the list
 /// (`SidebarSearchField`), and settings and compose are the sidebar's own
 /// bar at its foot (`SidebarBottomBar`).
 final class AgentHomeViewController: UIViewController, ComposeHosting {
@@ -103,6 +103,8 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
     private var accessWatch: Watch?
     /// A cloud server's onboarding, over home while it isn't complete.
     private var onboardingFlow: OnboardingFlow?
+    /// What home announces at its top (`HomeAnnouncements`).
+    private var announcement: HomeAnnouncementSlot?
     private var accountsWatch: AccountsObservation?
     /// The server's session ended: only the way to sign in again shows
     /// (`ServerSignedOutView`).
@@ -148,6 +150,7 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
         v2.didMove(toParent: self)
         view.addSubview(sidebarSearch)
         view.addSubview(bottomBar)
+        announcement = HomeAnnouncementSlot(in: view, context: context)
         navigationItem.largeTitleDisplayMode = .never
         HeaderBar.edge(v2.list, in: self)
         search.onBegin = { [weak self] in self?.v2.beginSearch() }
@@ -272,11 +275,27 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
     private var restingToolbarItems: [UIBarButtonItem] {
         let search = navigationItem.searchBarPlacementBarButtonItem
         search.identifier = Self.searchIdentifier
-        return [search, .flexibleSpace()] + (mayWrite ? [recordItem, composeItem] : [])
+        return Self.atTheFoot([search, .flexibleSpace()] + (mayWrite ? [recordItem, composeItem] : []))
     }
 
     /// The bar's room, the microphone, and compose's room.
-    private var recordingToolbarItems: [UIBarButtonItem] { [recordBarItem, .flexibleSpace(), recordItem, composeRoom] }
+    private var recordingToolbarItems: [UIBarButtonItem] { Self.atTheFoot([recordBarItem, .flexibleSpace(), recordItem, composeRoom]) }
+
+    /// iOS 27.1 runs a toolbar down the side, under the status bar, on a
+    /// device that has one (an iPhone Duo, folded or open).
+    /// Home's stays at the foot, as on every other phone: the microphone's
+    /// recording bar grows along it from search's field, and the
+    /// microphone, a view of its own, can't go into a vertical bar, so
+    /// UIKit split the toolbar, search and compose up the side and the
+    /// microphone alone at the foot over the list.
+    private static func atTheFoot(_ items: [UIBarButtonItem]) -> [UIBarButtonItem] {
+        #if compiler(>=6.4.1)
+        if #available(iOS 27.1, *) {
+            for item in items where item.axisBehavior != .horizontalOnly { item.axisBehavior = .horizontalOnly }
+        }
+        #endif
+        return items
+    }
 
     /// The toolbar morphs into the recording bar and back
     /// (`setToolbarItems(_:animated:)`): the bar's glass grows from
@@ -315,16 +334,18 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
         switcher?.link = headerState
     }
 
-    /// Account and settings stay in the header while search lives below:
-    /// the header never changes for it. As the sidebar, settings is at the
-    /// foot and the switcher is alone; with the drawer, settings is the
-    /// drawer's, ☰ is at the left and the switcher is the title, centred.
+    /// Account, the call and settings stay in the header while search lives
+    /// below: the header never changes for it. As the sidebar, settings is
+    /// at the foot, so the call is alone beside the switcher; with the
+    /// drawer, settings is the drawer's, ☰ is at the left and the switcher
+    /// is the title, centred.
     private func updateBar() {
         guard let switcher else { return }
+        let sidebar = traitCollection.isSidebarColumn
         navigationItem.leftBarButtonItems = usesDrawer ? [menuItem] : [switcher.barItem]
-        navigationItem.rightBarButtonItems = traitCollection.isSidebarColumn ? [] : HeaderBar.trailing([
+        navigationItem.rightBarButtonItems = HeaderBar.trailing([
             .call: mayWrite ? callItem : nil,
-            .settings: usesDrawer ? nil : settingsItem,
+            .settings: usesDrawer || sidebar ? nil : settingsItem,
         ].compactMapValues { $0 })
         switcher.isTitle = usesDrawer
         navigationItem.titleView = usesDrawer ? switcher.view : nil
@@ -447,7 +468,10 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
         }
         let room = HomeListRoom(size: view.bounds.size, safeArea: safeArea, control: control, standing: standing, kept: room)
         self.room = room
+        announcement?.place(in: view)
         var insets = room.insets
+        // Its announcement over the list's top: the rows start under it.
+        insets.contentTop += announcement?.card.room ?? 0
         var searchInsets = room.insets
         if traitCollection.isSidebarColumn {
             // The list starts under the field; what search finds, under

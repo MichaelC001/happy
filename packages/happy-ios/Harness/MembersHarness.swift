@@ -1,6 +1,7 @@
 #if canImport(UIKit) && (DEBUG || HAPPY_FIXTURES)
 import Foundation
 @testable import HappyCore
+import HappyLayout
 @testable import HappyUI
 import HappyWire
 import UIKit
@@ -101,11 +102,30 @@ private actor MembersServer: AgentTransport {
         return ["team": team, "members": rows]
     }
 
+    private var payments: String {
+        let cap = #"{"limit":{"minor":20000,"currency":"usd"},"period":"month","remaining":{"minor":18450,"currency":"usd"},"resetsAt":1767225600000}"#
+        return #"""
+        {"enabled":true,"mode":"test","currency":"usd","paymentMethod":null,
+         "balance":{"minor":4880,"currency":"usd"},"held":{"minor":350,"currency":"usd"},"available":{"minor":4530,"currency":"usd"},
+         "spentThisPeriod":{"minor":1200,"currency":"usd"},"period":{"startsAt":1764547200000,"endsAt":1767225600000},"cap":\#(cap),
+         "standing":{"hasPaymentMethod":false,"paidUp":true,"hasCredit":true},
+         "pendingTopUps":[{"id":"p1","amount":{"minor":2500,"currency":"usd"},"createdAt":1765000000000}],"updatedAt":1765000000000}
+        """#
+    }
+    static let ledger = #"""
+    {"entries":[
+      {"id":"e1","kind":"top_up","amount":{"minor":5000,"currency":"usd"},"balanceAfter":{"minor":6080,"currency":"usd"},"memo":"","actor":{"kind":"user","id":"ada"},"createdAt":1765000000000},
+      {"id":"e2","kind":"charge","amount":{"minor":-120,"currency":"usd"},"balanceAfter":{"minor":1080,"currency":"usd"},"memo":"Claude Opus · Ship the iOS profile","actor":{"kind":"agent","id":"a1"},"createdAt":1764990000000},
+      {"id":"e3","kind":"refund","amount":{"minor":200,"currency":"usd"},"balanceAfter":{"minor":1200,"currency":"usd"},"memo":"","actor":{"kind":"stripe","id":null},"createdAt":1764980000000}],
+     "nextCursor":null}
+    """#
+
     func request(method: String, path: String, credential: String, body: Data?, headers: [String: String]) async throws -> HTTP1Response {
         func ok(_ value: Any, status: Int = 200) -> HTTP1Response {
-            HTTP1Response(status: status, body: (try? JSONSerialization.data(withJSONObject: value)) ?? Data())
+            // Happy's JSON, as the server sends it: a 403 without it reads as an edge's sign-in.
+            HTTP1Response(status: status, headers: ["content-type": "application/json"], body: (try? JSONSerialization.data(withJSONObject: value)) ?? Data())
         }
-        func text(_ text: String) -> HTTP1Response { HTTP1Response(status: 200, body: Data(text.utf8)) }
+        func text(_ text: String) -> HTTP1Response { HTTP1Response(status: 200, headers: ["content-type": "application/json"], body: Data(text.utf8)) }
         func refuse(_ status: Int, _ code: String, _ message: String) -> HTTP1Response { ok(["error": message, "code": code], status: status) }
         let input = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         let parts = path.split(separator: "?")[0].split(separator: "/").map(String.init)
@@ -124,6 +144,11 @@ private actor MembersServer: AgentTransport {
         switch any {
         case _ where route("GET v0/bootstrap/desktop") != nil: return text(Self.bootstrap)
         case _ where route("GET v0/health") != nil: return text(#"{"ok":true,"capabilities":{"search":true}}"#)
+        // Billing: an owner manages it; a member is refused, and sees no row.
+        case _ where parts.first == "v0" && parts.dropFirst().first == "payments":
+            guard manager else { return refuse(403, "forbidden", "This needs the payments.manage permission.") }
+            if route("GET v0/payments/ledger") != nil { return text(Self.ledger) }
+            return text(payments)
         case _ where route("GET v0/permissions") != nil:
             return manager
                 ? text(#"{"owner":true,"teams":["owners","members"],"granted":["content.write","teams.manage","members.manage","config.manage","compute.use"],"role":"owner"}"#)
@@ -254,12 +279,16 @@ private actor MembersServer: AgentTransport {
 /// Members, Teams and the invites sheet on a Happy Cloud server
 /// (`-screen members`), for screenshots: `-open members` (the default),
 /// `member` (Grace's page), `teams`, `team` (Design), `invites`, `grant`
-/// (Joins As), `addPeople` or `settings`; `-member` reads as someone who
-/// may manage nothing, `-dark` in dark mode; `-snapshot <name>` also draws
+/// (Joins As), `addPeople`, `settings`, `billing` or `settings-billing`, or
+/// `genui`, a Gen UI card of `billing` actions (`genui-alone`: with no
+/// navigation stack); `-member` reads as someone who may manage nothing
+/// (Billing is refused), `-dark` in dark mode; `-snapshot <name>` also draws
 /// the window into the app's Documents/members/<name>.png, for a device.
 @MainActor
 final class MembersHarness {
     private var account: AccountController?
+    /// Held here, as the app's coordinator holds it: sessions keep it weakly.
+    private var context: AppContext?
 
     init(window: HarnessWindow, arguments: [String]) {
         Task { await open(window: window, arguments: arguments) }
@@ -280,6 +309,7 @@ final class MembersHarness {
                 signIn: ServerSignInRecord(method: HappyCloud.method(server: origin), grant: OAuthGrant(clientId: "harness"), userId: "steve"),
                 access: OAuthAccess(token: "harness", expiresAt: nil), name: "Acme")
             let context = AppContext(account: account, variant: .development, version: "members")
+            self.context = context
             guard let session = Session.session(for: connection.id, context: context) else { return }
             if arguments.contains("-dark") { window.overrideUserInterfaceStyle = .dark }
             session.refreshPermissions()
@@ -296,6 +326,21 @@ final class MembersHarness {
             case "settings":
                 // Scrolled to the Server group, as home's search finds it.
                 SettingsViewController.open(context: context, computer: connection.id, reveal: SettingsIndex.members.id, from: navigation.viewControllers[0])
+            case "billing":
+                let billing = BillingViewController(session: session)
+                navigation.pushViewController(billing, animated: false)
+                // `-bottom`: scrolled to its end, the ledger.
+                if arguments.contains("-bottom") {
+                    try? await Task.sleep(for: .seconds(2))
+                    let scroll = billing.scroll
+                    scroll.setContentOffset(CGPoint(x: 0, y: max(-scroll.adjustedContentInset.top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)), animated: false)
+                }
+            case "settings-billing":
+                SettingsViewController.open(context: context, computer: connection.id, reveal: SettingsIndex.billing.id, from: navigation.viewControllers[0])
+            case "genui": navigation.pushViewController(Self.billingCard(session: session, window: window), animated: false)
+            case "genui-alone":
+                // No navigation stack: what it opens comes in a sheet.
+                window.rootViewController = Self.billingCard(session: session, window: window)
             case "members": navigation.pushViewController(members, animated: false)
             case "member":
                 navigation.pushViewController(members, animated: false)
@@ -326,6 +371,40 @@ final class MembersHarness {
         } catch {
             print("MEMBERS error: \(error)")
         }
+    }
+
+    /// A Gen UI card on a Happy Cloud server with a version that names no
+    /// agent, whose taps run as a conversation's do: "Open billing" and a
+    /// row run `billing`; "Open billing with a field" carries a field the
+    /// action doesn't have, so it is drawn disabled.
+    private static func billingCard(session: Session, window: UIWindow) -> UIViewController {
+        let json = #"""
+        {"genuiRender":1,"compiler":"harness","fallback":"Billing","root":"card","elements":{
+         "card":{"type":"box","props":{"role":"plain","direction":"column","gap":"items"},"children":["billing","billing-with-field","press-billing"]},
+         "billing":{"type":"button","props":{"label":"Open billing","action":{"type":"billing"},"variant":"primary"}},
+         "billing-with-field":{"type":"button","props":{"label":"Open billing with a field","action":{"type":"billing","x":1},"variant":"secondary"}},
+         "press-billing":{"type":"press","props":{"action":{"type":"billing"},"role":"item"},"children":["press-billing.text"]},
+         "press-billing.text":{"type":"text","props":{"spans":[{"text":"A row that opens billing"}],"role":"item"}}}}
+        """#
+        let controller = UIViewController()
+        controller.title = "Card"
+        controller.view.backgroundColor = UIColor(Palette.surface)
+        guard let document = GenUIRenderDocument.parse(Data(json.utf8)) else { return controller }
+        let block = GenUIBlockView()
+        block.interaction.onAction = { [weak controller] _, action in
+            guard let controller else { return }
+            GenUIActionRunner.run(action, session: session, from: controller)
+        }
+        controller.view.addSubview(block)
+        let width = window.bounds.width - 2 * MessageLayout.Metrics.marginH
+        // Below a navigation bar, where there is one.
+        block.onHeight = { [weak block] height in
+            block?.frame = CGRect(x: MessageLayout.Metrics.marginH, y: 140, width: width, height: height)
+        }
+        let host = GenUIHost(server: .cluster, origin: false, secretActions: false, plugins: false)
+        block.load(document, width: width, traits: GenUITraits(text: nil, displayScale: window.traitCollection.displayScale), files: nil,
+                   runs: GenUIRuns(host: host, sends: false))
+        return controller
     }
 
     private func snapshot(_ window: UIWindow, name: String) {

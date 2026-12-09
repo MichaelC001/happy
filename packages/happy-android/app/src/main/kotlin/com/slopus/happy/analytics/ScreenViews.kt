@@ -35,13 +35,17 @@ import com.slopus.happy.ui.vaults.VaultFolderRoute
  * recreated activity (whose entries keep their ids) or a return from the
  * background, which changes no page, tells nothing; the client drops the
  * same screen again within five seconds ([Analytics.screenViewed]). Each
- * goes as the account its route names, else the one on screen.
+ * goes as the account its route names, else the one on screen. The same
+ * listener tells [OnboardingSteps] which page is on top.
  */
 @Composable
 fun ScreenViewsEffect(graph: AppGraph, nav: NavController) {
     DisposableEffect(graph, nav) {
         val listener = NavController.OnDestinationChangedListener { controller, _, _ ->
-            controller.currentBackStackEntry?.let { ScreenViews.arrived(graph, it) }
+            controller.currentBackStackEntry?.let { entry ->
+                ScreenViews.arrived(graph, entry)
+                OnboardingSteps.top(entry.id)
+            }
         }
         nav.addOnDestinationChangedListener(listener)
         onDispose { nav.removeOnDestinationChangedListener(listener) }

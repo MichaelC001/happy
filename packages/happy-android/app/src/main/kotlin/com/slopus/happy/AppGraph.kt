@@ -40,6 +40,7 @@ import com.slopus.happy.analytics.OnboardingSurface
 import com.slopus.happy.analytics.CloudJoinVia
 import com.slopus.happy.analytics.OnboardingWalks
 import com.slopus.happy.analytics.ScreenViews
+import com.slopus.happy.analytics.OnboardingSteps
 import com.slopus.happy.analytics.SignInMethod
 import com.slopus.happy.analytics.SignedInWith
 import com.slopus.happy.connection.CloudSignInReport
@@ -582,7 +583,18 @@ class AppGraph(
         scope.launch {
             combine(accountStore.registry, agentConnections.accounts) { registry, agents -> registry.activeId?.takeIf { id -> agents.any { it.id == id && it.waitlisted } } }
                 .distinctUntilChanged()
-                .collect { waiting -> if (waiting != null) usableAccount(excluding = waiting)?.let { open(it).join() } }
+                .collect { waiting ->
+                    if (waiting == null) return@collect
+                    val other = usableAccount(excluding = waiting)
+                    if (other != null) open(other).join() else whileSwitching {
+                        accountSelectionLock.withLock {
+                            if (accountStore.registry.value.activeId == waiting) {
+                                withContext(Dispatchers.IO) { accountStore.select(null) }
+                                auth.reload()
+                            }
+                        }
+                    }
+                }
         }
     }
 
@@ -673,6 +685,7 @@ class AppGraph(
         cloudSignIn: Long? = null,
         cloudTitle: String? = null,
         joinedVia: CloudJoinVia? = CloudJoinVia.SignIn,
+        resumeWaitlist: Boolean = false,
     ) {
         // The same invite's join asked for again while it runs (its screen
         // composed twice on the way out) is that one: never a second sign-in
@@ -700,6 +713,7 @@ class AppGraph(
         )
             .also { flow ->
                 when {
+                    resumeWaitlist && existing != null -> flow.resumeKept(address, existing.id)
                     onboarding != null -> flow.onboard(onboarding)
                     cloud != null -> flow.startWith(address) { origin -> cloud.serverToken(origin, cloudId, cloudSignIn) }
                     else -> flow.start(address)
@@ -945,12 +959,12 @@ class AppGraph(
         val cloud = AnalyticsAccount.HappyCloud(null, null, null)
         return CloudSignInReport(
             // Read as it works: told later, only if analytics stayed on.
-            signedIn = { again ->
+            signedIn = { again, way ->
                 val span = Analytics.span()
                 val surface = signInSurface(again)
-                if (!span.live) null else { new -> span.record(AnalyticsEvent.SignInCompleted(SignedInWith.HappyCloud, new, surface), cloud) }
+                if (!span.live) null else { new -> span.record(AnalyticsEvent.SignInCompleted(SignedInWith.HappyCloud, new, surface, AnalyticsReasons.provider(way)), cloud) }
             },
-            failed = { error -> Analytics.record(AnalyticsEvent.SignInFailed(SignInMethod.HappyCloud, error), cloud) },
+            failed = { error, way -> Analytics.record(AnalyticsEvent.SignInFailed(SignInMethod.HappyCloud, error, AnalyticsReasons.provider(way)), cloud) },
         )
     }
 
@@ -959,6 +973,7 @@ class AppGraph(
         .also { walks ->
             Analytics.whenOff(walks::clear)
             Analytics.whenOff(ScreenViews::forget)
+            Analytics.whenOff(OnboardingSteps::forget)
         }
 
     /** `app_opened`'s configuration, as it is when the app opens: never a count of anything (no aggregates). */
