@@ -121,7 +121,7 @@ final class AccountSwitcher: NSObject {
     }
 
     /// A waitlisted server as a row's picture is picked for it.
-    private static func waitlistSummary(_ connection: AgentConnection) -> AccountSummary {
+    static func waitlistSummary(_ connection: AgentConnection) -> AccountSummary {
         var summary = AccountSummary(id: connection.id, serverURL: URL(string: "http://server.tailcat")!, name: connection.name,
                                      avatarThumbhash: connection.thumbhash, isActive: false, usesSharedItem: false)
         summary.isAgentConnection = true
@@ -287,8 +287,10 @@ final class AccountSwitcher: NSObject {
                 guard let self, let controller else { return }
                 CloudScreens.presentWaitlist(for: connection.id, context: context, over: controller)
             }
-            action.subtitle = Strings.AccountSwitcher.waitlist
-            action.accessibilityLabel = "\(handle), \(Strings.AccountSwitcher.waitlist)"
+            // Its own sign-in ended: signing in again comes before its waitlist.
+            let subtitle = context.account.agentConnections.signedOut(connection.id) ? Strings.ServerSignIn.needsSignIn : Strings.AccountSwitcher.waitlist
+            action.subtitle = subtitle
+            action.accessibilityLabel = "\(handle), \(subtitle)"
             action.accessibilityIdentifier = "account-waitlist-\(connection.id)"
             return action
         } : []

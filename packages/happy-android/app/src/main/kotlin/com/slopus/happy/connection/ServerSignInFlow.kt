@@ -105,6 +105,8 @@ class ServerSignInFlow(
     /** How a Happy Cloud server came to be signed in to; null for one just created, which `cloud_server_created` told. */
     private val joinedVia: CloudJoinVia? = CloudJoinVia.SignIn,
     private val record: (AnalyticsEvent, AnalyticsAccount) -> Unit = Analytics::record,
+    /** Whether the sign-in may still be kept, looked at right before it is ([AgentConnections.keepServer]): Happy Cloud's connect flow's `enter`. */
+    private val gate: KeepGate = KeepGate.Always,
 ) {
     private val mutableState = MutableStateFlow<ServerSignInState>(ServerSignInState.Checking(""))
     val state: StateFlow<ServerSignInState> = mutableState.asStateFlow()
@@ -233,6 +235,35 @@ class ServerSignInFlow(
         run(parsed.value, limit = CONNECT_MILLIS) { signedIn(parsed, token(parsed)) }
     }
 
+    /**
+     * Signs the device in to [address] with [granted], the grant of the
+     * answer that let the account in (Happy Cloud's connect flow, its
+     * `enter`): no token is asked for and the server isn't asked again
+     * whether it lets them in. Then as after any sign-in: checked with the
+     * server, a name if new, kept. [kept]: the connection the server was
+     * kept as while it kept its member waiting, whose own grant this is;
+     * [added]: that keeping, in this sitting, was what added the server to
+     * the phone, so this is its join. Whoever started it sets its time
+     * limit; nothing here retries.
+     */
+    fun enterWith(address: String, granted: Pair<OAuthGrant, OAuthCredential>, kept: String? = null, added: Boolean = false) {
+        val parsed = try {
+            ServerAuthClient.parseAddress(address)
+        } catch (e: ServerAuthException) {
+            mutableState.value = ServerSignInState.Failed(null, e.reason)
+            return
+        }
+        origin = parsed
+        waitlistKept = kept
+        this.added = added
+        mutableState.value = ServerSignInState.Finishing(parsed.value)
+        run(parsed.value) {
+            grant = granted
+            verified = false
+            enter(parsed)
+        }
+    }
+
     /** Resume the admitted server with its kept sign-in, not a second account token or a browser. */
     fun resumeKept(address: String, id: String) {
         waitlistKept = id
@@ -303,9 +334,13 @@ class ServerSignInFlow(
                 fallbackName = HappyCloud.handle(origin.value) ?: origin.host,
                 replacing = replacing,
                 admission = ServerAccess.Waitlisted,
+                gate = gate,
             )
             waitlistKept = kept.account.id
             if (kept.added) added = true
+            // Stored before the server was asked who it is: its name and picture follow.
+            val fallback = HappyCloud.handle(origin.value) ?: origin.host
+            scope.launch { connections.identify(kept.account.id, granted.access, fallback) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -483,7 +518,8 @@ class ServerSignInFlow(
             ?: throw ServerAuthException(ServerAuthException.Reason.Rejected)
         // Its onboarding first, given up after a few seconds: home then reads it itself.
         if (HappyCloud.isServer(origin.value)) withTimeoutOrNull(ONBOARDING_READ_MILLIS) { auth.onboarding(origin, granted.access.value) }?.let { keepOnboarding(origin.value, it) }
-        val kept = connections.keepServer(origin, credential.copy(userId = userId), granted.access, fallbackName = HappyCloud.handle(origin.value) ?: origin.host, replacing = replacing)
+        // Kept on its waitlist, the grant held is that connection's own: it takes that connection over, whoever else is waiting there.
+        val kept = connections.keepServer(origin, credential.copy(userId = userId), granted.access, fallbackName = HappyCloud.handle(origin.value) ?: origin.host, replacing = replacing, continuing = waitlistKept, gate = gate)
         val account = kept.account
         // Kept while waitlisted, it was added then.
         added = kept.added || added

@@ -42,6 +42,12 @@ data class CloudServer(
     /** The server's own name for itself (its node name); [name] until it has one. */
     val displayName: String? = null,
     val image: CloudServerImage? = null,
+    /**
+     * The phone's own connection to it, by id, for a server named by the
+     * phone rather than the account (a kept waitlisted server's row in the
+     * account menu): asked with the sign-in kept there. Never the API's.
+     */
+    @kotlinx.serialization.Transient val connection: String? = null,
 ) {
     /** The server's origin, as its connection keeps it; null for a URL that isn't one. */
     val origin: String? get() = runCatching { ServerAuthClient.parseAddress(url).value }.getOrNull()
@@ -63,16 +69,26 @@ data class CloudServerImage(val thumbhash: String? = null, val width: Int? = nul
  */
 enum class CloudProvider(val id: String) { Apple("apple"), GitHub("github"), Google("google") }
 
-/**
- * The account as the API names it (`GET /v1/me`), with [serverWaitlist]:
- * a server it creates now starts on Happy Cloud's waitlist
- * (`server_waitlist`; missing is false).
- */
+/** The account as the API names it: beside its servers (`GET /v1/servers`'s `account`), and in `GET /v1/me`. */
 data class CloudMe(
     val id: String,
     val name: String?,
     val email: String?,
+)
+
+/**
+ * One answer of `GET /v1/servers`, the connect flow's `Home`
+ * ([com.slopus.happy.cloudflow.Home]): the account's [servers], whether a
+ * server it creates now starts on Happy Cloud's waitlist
+ * ([serverWaitlist], `server_waitlist`; an older API sends none, which is
+ * false), and the [account] they are of (null from an API that names none:
+ * its email is then not known). All three come in the one response, so
+ * none can be another account's or another moment's.
+ */
+data class CloudListing(
+    val servers: List<CloudServer>,
     val serverWaitlist: Boolean = false,
+    val account: CloudMe? = null,
 )
 
 /** What `GET /v1/servers/availability` says of a name. */
@@ -224,6 +240,16 @@ class CloudAccount(
     /** The number of the latest sign-in begun: one begun after this was read has a higher one, whenever it lands. */
     override fun signInMark(): Long = attempts.get()
 
+    /** Whose each sign-in that landed is, by its number: its session token's `sub`. */
+    private val subjects = java.util.concurrent.ConcurrentHashMap<Long, String>()
+
+    /**
+     * Whether sign-ins [a] and [b] are the same Happy Cloud account: the
+     * same sign-in, or two whose session tokens name the same `sub`. One
+     * whose account isn't known is another account.
+     */
+    fun sameAccount(a: Long, b: Long): Boolean = a == b || subjects[a].let { it != null && it == subjects[b] }
+
     /**
      * The account's session at [api]; its refresh token is good until
      * [liveUntil], 30 days from the sign-in. [signIn] is the sign-in it
@@ -251,22 +277,10 @@ class CloudAccount(
     /** The first list of servers read in a sign-in, by its number: whether it was empty. */
     private val listed = MutableStateFlow<Pair<Long, Boolean>?>(null)
 
-    private val mutableServerWaitlist = MutableStateFlow(false)
-
-    /**
-     * Whether a server this account creates now starts on Happy Cloud's
-     * waitlist, as the sign-in's last `GET /v1/me` said ([me]): it picks
-     * Create's screen before it shows. False until read, where it can't be
-     * read, and signed out: plain creation never blocks anyone.
-     */
-    val serverWaitlist: StateFlow<Boolean> = mutableServerWaitlist.asStateFlow()
-
     /** The session, and with it [signIn], changes here only. */
     private fun hold(next: Session?) {
         session = next
         if (next == null) signInMethod = null
-        // Another sign-in's (or none's) flag is not this one's.
-        if (next?.signIn != mutableSignIn.value) mutableServerWaitlist.value = false
         mutableSignIn.value = next?.signIn
     }
 
@@ -431,6 +445,7 @@ class CloudAccount(
                 val token = field("access_token")?.takeIf { it.isNotEmpty() } ?: return CloudAccountState.Failed(ServerAuthException.Reason.InvalidToken)
                 if (!ServerAuthClient.audienceIs(token, api)) return CloudAccountState.Failed(ServerAuthException.Reason.WrongAudience)
                 val life = field("expires_in")?.toLongOrNull()?.takeIf { it > 0 }?.let { it * 1000 } ?: ACCESS_MILLIS
+                ServerAuthClient.subject(token)?.let { subjects[attempt] = it }
                 // The way first: the label is read as soon as the session is held.
                 signInMethod = methods.remove(attempt)
                 methods.clear()
@@ -507,7 +522,7 @@ class CloudAccount(
     /**
      * A sign-in that worked, number [attempt]: `sign_in_completed`, a new
      * account when the app's first list of servers after it is empty
-     * ([listed]), left out when the app lists none within [LIST_WAIT_MILLIS].
+     * ([listed], [listedFor]), left out when the app lists none within [LIST_WAIT_MILLIS].
      */
     private fun completed(attempt: Long) {
         val report = report ?: return
@@ -595,33 +610,52 @@ class CloudAccount(
     }
 
     /**
-     * Who is signed in: `GET /v1/me`'s account, whose email the sign-in's
-     * label keeps ([CloudLastSignIn]) and Your servers names, and whether
-     * its new servers wait ([serverWaitlist], kept for the sign-in it was
-     * read in).
+     * Who is signed in (`GET /v1/me`), for the label the phone keeps of
+     * its last sign-in ([CloudLastSignIn]) and nothing else. The connect
+     * flow never reads it: its account, and whether its new servers wait,
+     * come with its servers ([home]).
      */
     suspend fun me(): CloudMe {
-        val attempt = mutableSignIn.value
         val body = call("GET", "/v1/me").second
-        val account = body["account"] as? JsonObject ?: throw CloudException(CloudException.Reason.Failed)
-        fun text(key: String) = (account[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
-        val waitlist = (body["server_waitlist"] as? JsonPrimitive)?.booleanOrNull == true
-        return CloudMe(text("id") ?: throw CloudException(CloudException.Reason.Failed), text("name"), text("email"), waitlist).also {
-            if (attempt != null && mutableSignIn.value == attempt) mutableServerWaitlist.value = waitlist
-        }
+        return account(body["account"] as? JsonObject) ?: throw CloudException(CloudException.Reason.Failed)
     }
 
-    suspend fun servers(): List<CloudServer> {
-        val attempt = mutableSignIn.value
-        val body = call("GET", "/v1/servers").second
-        return json.decodeFromJsonElement(ServerList.serializer(), body).servers.also { servers ->
-            // The first list in a sign-in says whether its account was new ([completed]).
-            if (attempt != null && listed.value?.first != attempt) listed.value = attempt to servers.isEmpty()
-        }
+    private fun account(account: JsonObject?): CloudMe? {
+        fun text(key: String) = (account?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+        return CloudMe(text("id") ?: return null, text("name"), text("email"))
     }
 
-    suspend fun availability(name: String): CloudName {
-        val body = call("GET", "/v1/servers/availability?name=${java.net.URLEncoder.encode(name, "UTF-8")}").second
+    /**
+     * `GET /v1/servers`: the account's servers, whether a server it makes
+     * now starts on the waitlist, and who the account is, in one answer
+     * ([CloudListing]). With [signIn] it is that sign-in's list or none:
+     * another account signed in since is SignInRequired, nothing asked.
+     */
+    suspend fun home(signIn: Long? = null): CloudListing {
+        val body = call("GET", "/v1/servers", signIn = signIn).second
+        val servers = json.decodeFromJsonElement(ServerList.serializer(), body).servers
+        return CloudListing(servers, (body["server_waitlist"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true, account(body["account"] as? JsonObject))
+    }
+
+    suspend fun servers(): List<CloudServer> = home().servers
+
+    /**
+     * The app showed sign-in [signIn]'s list of servers, [empty] or not:
+     * the first one shown says whether its account was new ([completed]).
+     * Told as the connect flow takes the list, never as a read arrives.
+     */
+    fun listedFor(signIn: Long, empty: Boolean) {
+        if (listed.value?.first != signIn) listed.value = signIn to empty
+    }
+
+    /**
+     * Whether [name] is free (`GET /v1/servers/availability`). With
+     * [signIn] it is asked as that sign-in or not at all: another account
+     * signed in since, or none, is SignInRequired, and whatever is going
+     * on with the account now (a sign-in in the browser) is left as it is.
+     */
+    suspend fun availability(name: String, signIn: Long? = null): CloudName {
+        val body = call("GET", "/v1/servers/availability?name=${java.net.URLEncoder.encode(name, "UTF-8")}", signIn = signIn).second
         if ((body["available"] as? JsonPrimitive)?.booleanOrNull == true) return CloudName.Available
         return when ((body["reason"] as? JsonPrimitive)?.contentOrNull) {
             "taken" -> CloudName.Taken
@@ -631,10 +665,15 @@ class CloudAccount(
     }
 
     /**
-     * A new server named [name], the person its owner. While Happy Cloud has
-     * a waitlist an account holds one server at most: another is [CloudException.Reason.Limit].
+     * A new server named [name], the person its owner (`POST /v1/servers`,
+     * `201`). Safe to repeat: for a name this account already made the API
+     * answers that server (`200`), which is the same answer here. While
+     * Happy Cloud has a waitlist an account holds one server at most:
+     * another is [CloudException.Reason.Limit]. With [signIn] it is that
+     * sign-in's server or none.
      */
-    suspend fun create(name: String): CloudServer = server(call("POST", "/v1/servers", JsonObject(mapOf("name" to JsonPrimitive(name)))).second)
+    suspend fun create(name: String, signIn: Long? = null): CloudServer =
+        server(call("POST", "/v1/servers", JsonObject(mapOf("name" to JsonPrimitive(name))), signIn).second)
 
     /**
      * What [invite] opens (`POST /v1/invites/preview`, no session, so it
@@ -861,12 +900,15 @@ class CloudAccount(
 
     /**
      * The session, when it is still [signIn]'s (any, when null). With none
-     * the account is signed out; with another account's by now, that one is
-     * left as it is and this call has nobody to be sent as.
+     * the account is signed out already, and this call has nobody to be
+     * sent as: nothing is ended for it, and a sign-in under way (in the
+     * browser, finishing) is not this call's to give up. With another
+     * account's by now, that one is left as it is too.
      */
     private fun session(signIn: Long?): Session {
         val current = session ?: run {
-            expire()
+            // Said signed in with no session to show for it: that is over now. Anything else stays as it is.
+            if (mutableState.value == CloudAccountState.SignedIn) expire()
             throw CloudException(CloudException.Reason.SignInRequired)
         }
         if (signIn != null && current.signIn != signIn) throw CloudException(CloudException.Reason.SignInRequired)

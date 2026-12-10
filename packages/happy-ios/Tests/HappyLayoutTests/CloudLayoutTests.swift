@@ -518,4 +518,17 @@ final class CloudLayoutTests: XCTestCase {
         XCTAssertEqual(short.inviterPicture.minX, 126.5)
         XCTAssertEqual(short.status, long.status)
     }
+
+    func testAToolPillSpreadsItsToolsAcrossTheColumn() {
+        let four = OnboardingToolPillLayout(count: 4, width: 344)
+        XCTAssertEqual(four.tiles.map(\.frame), [
+            CGRect(x: 8, y: 8, width: 82, height: 90), CGRect(x: 90, y: 8, width: 82, height: 90),
+            CGRect(x: 172, y: 8, width: 82, height: 90), CGRect(x: 254, y: 8, width: 82, height: 90),
+        ])
+        XCTAssertEqual(four.tiles[0].logo, CGRect(x: 23, y: 16, width: 52, height: 52))
+        XCTAssertEqual(four.tiles[0].name, CGRect(x: 12, y: 74, width: 74, height: 16))
+        XCTAssertEqual(OnboardingToolPillLayout.Metrics.height, 106)
+        XCTAssertEqual(OnboardingToolPillLayout(count: 2, width: 344).tiles.map(\.logo.minX), [64, 228])
+        XCTAssertEqual(OnboardingToolPillLayout(count: 0, width: 344).tiles, [])
+    }
 }
