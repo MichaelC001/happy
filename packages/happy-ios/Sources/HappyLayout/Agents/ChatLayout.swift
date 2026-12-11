@@ -441,8 +441,9 @@ public struct MessageLayout: Equatable, Sendable {
         case tree([MediaTreeLayout.Box])
         /// A document, file or artifact: one card across the column.
         case card
-
-        /// An HTML artifact shown inline, across the column at the height its page measured.
+        /// An artifact's card (`ArtifactCardLayout`), as tall as the column's width makes it.
+        case artifactCard
+        /// A Gen UI tool call's document, across the column at its planned height.
         case page(height: CGFloat)
         /// A sidebar Prioritizing proposed, at the column's left.
         case proposal(SidebarProposalLayout.Input)
@@ -538,7 +539,10 @@ public struct MessageLayout: Equatable, Sendable {
             case .card:
                 placed.append(.card(CGRect(x: left, y: y, width: inner, height: ResultCardLayout.height)))
                 y += ResultCardLayout.height
-
+            case .artifactCard:
+                let height = ArtifactCardLayout.height(width: inner)
+                placed.append(.card(CGRect(x: left, y: y, width: inner, height: height)))
+                y += height
             case .page(let height):
                 placed.append(.page(CGRect(x: left, y: y, width: inner, height: height)))
                 y += height
@@ -800,5 +804,44 @@ public struct ResultCardLayout: Equatable, Sendable {
         let top = frame.minY + (frame.height - C.titleHeight - C.detailHeight) / 2
         title = CGRect(x: textX, y: top, width: max(0, right - textX), height: C.titleHeight)
         detail = CGRect(x: textX, y: top + C.titleHeight, width: max(0, right - textX), height: C.detailHeight)
+    }
+}
+
+/// An artifact's card in a conversation, the Artifacts list's look made
+/// big: a 16:9 slot across its top, inside its border (its picture, else
+/// its kind's tile and glyph), and its title over its kind under it. Its
+/// height follows from its width alone, so it never moves as the artifact
+/// is read or its picture comes in.
+public struct ArtifactCardLayout: Equatable, Sendable {
+    public static let radius: CGFloat = 12
+    public static let border: CGFloat = 1
+    /// The slot's height over its width.
+    public static let slotRatio: CGFloat = 9.0 / 16.0
+    public static let glyph: CGFloat = 36
+    public static let padding: CGFloat = 12
+    public static let titleHeight: CGFloat = 22
+    public static let lineGap: CGFloat = 2
+    public static let detailHeight: CGFloat = 18
+
+    public var slot: CGRect
+    public var glyph: CGRect
+    public var title: CGRect
+    public var detail: CGRect
+
+    static func slotHeight(width: CGFloat) -> CGFloat {
+        (max(0, width - 2 * border) * slotRatio).rounded()
+    }
+
+    public static func height(width: CGFloat) -> CGFloat {
+        border + slotHeight(width: width) + padding + titleHeight + lineGap + detailHeight + padding
+    }
+
+    public init(frame: CGRect) {
+        typealias C = ArtifactCardLayout
+        slot = CGRect(x: frame.minX + C.border, y: frame.minY + C.border, width: max(0, frame.width - 2 * C.border), height: C.slotHeight(width: frame.width))
+        glyph = CGRect(x: slot.midX - C.glyph / 2, y: slot.midY - C.glyph / 2, width: C.glyph, height: C.glyph)
+        let textWidth = max(0, frame.width - 2 * C.padding)
+        title = CGRect(x: frame.minX + C.padding, y: slot.maxY + C.padding, width: textWidth, height: C.titleHeight)
+        detail = CGRect(x: title.minX, y: title.maxY + C.lineGap, width: textWidth, height: C.detailHeight)
     }
 }
