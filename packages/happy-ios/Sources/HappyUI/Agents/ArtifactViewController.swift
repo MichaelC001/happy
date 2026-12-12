@@ -304,6 +304,7 @@ final class ArtifactViewController: UIViewController, ChatMediaProviding {
             return (text, ArtifactMarkdown.pictures(text))
         }.value
         documentPath = file.path
+        offerExport(file, media: media)
         let files = Dictionary(version.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         for raw in prepared.1 where pictures[raw] == nil {
             let label = Strings.picture
@@ -331,6 +332,16 @@ final class ArtifactViewController: UIViewController, ChatMediaProviding {
         await firstOf(sizes, within: Self.sizeWait)
         try Task.checkCancellation()
         await plan()
+    }
+
+    /// The shown file's Share, Save and Copy in the bar, beside its link,
+    /// as every file's bar has them.
+    private func offerExport(_ file: AgentWire.ArtifactVersion.File, media: ArtifactMedia) {
+        let key = ArtifactMedia.key(file.path)
+        let export = MediaExport.barItem(host: self, identifier: "artifact-export", offered: {
+            MediaExportAction.offered(mimeType: file.mimeType, name: file.path)
+        }) { await media.shareable(key) }
+        navigationItem.rightBarButtonItems = [export] + (navigationItem.rightBarButtonItems ?? []).filter { $0.accessibilityIdentifier != "artifact-export" }
     }
 
     /// Waits for `task`, no longer than `limit`.
@@ -516,13 +527,14 @@ final class ArtifactViewController: UIViewController, ChatMediaProviding {
         block.interaction.onAction = { [weak self, weak block] key, action in
             guard let self, let block else { return }
             if case .plugin(let pluginId) = action, !fromVault {
-                return GenUIActionRunner.openPlugin(pluginId, key: key, artifactId: artifactId, version: version.number, in: block, session: self.session,
+                return GenUIActionRunner.openPlugin(pluginId, key: key, card: .version(artifactId: artifactId, version: version.number), in: block, session: self.session,
                                                     origin: version.origin, from: self)
             }
             if GenUIActionRunner.run(action, session: self.session, from: self) { return }
+            if case .open(let link) = action { return self.open(link: link) }
             guard !fromVault else { return }
             let tracker = GenUIActionTracker.make(session: self.session, block: block, key: key, origin: version.origin)
-            GenUIActionRunner.openForm(action, key: key, artifactId: artifactId, version: version.number, in: block, client: self.session.client, tracker: tracker, from: self)
+            GenUIActionRunner.openForm(action, key: key, card: .version(artifactId: artifactId, version: version.number), in: block, client: self.session.client, tracker: tracker, from: self)
         }
         scrollView.addSubview(block)
         // No conversation to send a `message` into here; a vault's version
