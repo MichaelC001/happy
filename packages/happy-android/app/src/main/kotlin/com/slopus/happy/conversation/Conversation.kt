@@ -347,6 +347,12 @@ class Conversation(
     /** Questions answered while this was open, as the computer took them: they settle in their turn before history says so. */
     private val answered = HashMap<String, Question>()
     private var pumping: Job? = null
+    private var joiningTask: Job? = null
+
+    /** Accept sends immediately and hold only delivery, even after the screen goes away. */
+    internal fun waitForTask(join: Job) {
+        scope.launch(lane) { joiningTask = join }
+    }
 
     /** The send [pump] is writing now. */
     private var writing: String? = null
@@ -1299,6 +1305,10 @@ class Conversation(
         if (pumping?.isActive == true) return
         pumping = scope.launch(lane) {
             while (true) {
+                joiningTask?.let { join ->
+                    join.join()
+                    if (joiningTask === join) joiningTask = null
+                }
                 val next = outgoing.firstOrNull { !it.accepted && it.failure == null && it.action == null } ?: break
                 // Its photos still being read: it and everything after it wait ([prepared]).
                 if (next.waiting != null) break
@@ -1631,7 +1641,8 @@ class Conversation(
     }
 
     private suspend fun sendingMode(): Mode? {
-        mode?.let { return it }
+        // A restored draft can name an effort since withdrawn on this account.
+        mode?.let { return catalog?.reconcileEffort(it) ?: it }
         val found = defaultMode(readCatalog())
         // A pick made while the default was read wins.
         return mode ?: found?.also { mode = it; publish() }

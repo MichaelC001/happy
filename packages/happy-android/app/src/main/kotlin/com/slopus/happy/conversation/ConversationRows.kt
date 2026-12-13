@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.slopus.happy.genui.GenUiActionResult
 import com.slopus.happy.chat.markdown.MarkdownBlock
 import com.slopus.happy.chat.markdown.parseMessageMarkdown
+import com.slopus.happy.chat.num
 import com.slopus.happy.chat.obj
 import com.slopus.happy.chat.str
 import com.slopus.happy.pipelines.PipelineRunNotice
@@ -26,11 +27,18 @@ sealed interface Delivery {
  * One item of a tool's `media` presentation, addressed for
  * `…/tool-calls/:id/media/:index`; or, with [attachment], the file block
  * [index] of the person's message [toolCallId], read from
- * `…/attachments/:attachment`.
+ * `…/attachments/:attachment`. An [imageBlob] also uses the message ID,
+ * but its bytes belong to `…/messages/:messageId/images/:blob`.
  */
 @Immutable
-data class MediaRef(val toolCallId: String, val index: Int, val item: MediaItem, val attachment: String? = null) {
-    val key: String get() = "$toolCallId/$index"
+data class MediaRef(
+    val toolCallId: String,
+    val index: Int,
+    val item: MediaItem,
+    val attachment: String? = null,
+    val imageBlob: String? = null,
+) {
+    val key: String get() = if (imageBlob != null) "image/$toolCallId/$index/$imageBlob" else "$toolCallId/$index"
 }
 
 /**
@@ -50,12 +58,13 @@ data class ToolUse(
     val hint: ToolHint? = null,
     /** Short builtin label, projected before raw arguments leave the row state; never MCP input. */
     val summary: String? = null,
+    val preview: DevPreview? = null,
 ) {
     val running: Boolean get() = status == "running"
     val failed: Boolean get() = status == "failed"
 
     /** A file edit, presented media or an artifact is a result to open: it stays when its turn folds. */
-    val isResult: Boolean get() = presentation is Presentation.FileDiff || presentation is Presentation.Media || presentation is Presentation.GenUi
+    val isResult: Boolean get() = preview != null || presentation is Presentation.FileDiff || presentation is Presentation.Media || presentation is Presentation.GenUi
 }
 
 /**
@@ -240,6 +249,8 @@ sealed interface ConversationRow {
         val providerType: String? = null,
         val pool: Boolean = false,
         val createdAt: Long = 0,
+        /** What a team's own endpoint was sent and refused (`provider_error`'s `request`): the card's Details. */
+        val request: FailureRequest? = null,
     ) : ConversationRow
 
     /**
@@ -259,6 +270,19 @@ sealed interface ConversationRow {
      * the short reason, for a bug report; nothing else of it is kept.
      */
     data class Undisplayable(override val key: String, val messageId: String, val problem: String) : ConversationRow
+
+    /**
+     * A service message between people (someone joined, someone left): one
+     * line of its own, nobody's bubble. [said] is what the phone knows how
+     * to say itself, with the person's name now; null, the message's [text].
+     */
+    data class Service(
+        override val key: String,
+        val messageId: String,
+        val text: String,
+        val said: ServiceSaid? = null,
+        val createdAt: Long = 0,
+    ) : ConversationRow
 
     /** One line of housekeeping worth showing (a compaction). */
     data class Notice(override val key: String, val kind: NoticeKind) : ConversationRow
@@ -298,6 +322,16 @@ sealed interface ConversationRow {
 }
 
 enum class NoticeKind { Compacting, Compacted, CompactionFailed }
+
+/** A service message the phone says its own way, about the person [userId], by their [name] now. */
+@Immutable
+sealed interface ServiceSaid {
+    val userId: String
+    val name: String
+
+    data class Joined(override val userId: String, override val name: String) : ServiceSaid
+    data class Left(override val userId: String, override val name: String) : ServiceSaid
+}
 
 /** Each message that couldn't be shown, logged once a process: the agent, the message and why, never what it held. */
 object UndisplayableLog {
@@ -498,7 +532,13 @@ class ConversationRowBuilder(
                     .let { if (fromManager && sender != null) inboundText(it, sender) else it }.trim()
                 val text = plain(written, references)
                 val pictures = message.content.filterIsInstance<Block.Image>()
-                val files = message.content.mapIndexedNotNull { index, block -> (block as? Block.File)?.ref(id, index) }
+                val files = message.content.mapIndexedNotNull { index, block ->
+                    when (block) {
+                        is Block.File -> block.ref(id, index)
+                        is Block.ImageBlob -> block.ref(id, index)
+                        else -> null
+                    }
+                }
                 if (text.isEmpty() && pictures.isEmpty() && files.isEmpty()) return emptyList()
                 val delivery = if (message.status == "pending") Delivery.Pending else Delivery.Sent
                 // What it names reads as an agent's does (desktop's `messagePlainTextSegments`): a link under its live name.
@@ -520,14 +560,15 @@ class ConversationRowBuilder(
                         rows += ConversationRow.Reasoning(key, it, streaming && index == message.content.lastIndex, growing?.invoke(key, it, false))
                     }
                     is Block.Image -> rows += ConversationRow.Picture(key, block)
-                    is Block.ToolCall -> rows += toolRows(key, block, references)
+                    is Block.ImageBlob -> rows += ConversationRow.Media(key, listOf(block.ref(id, index)))
+                    is Block.ToolCall -> rows += toolRows(key, block, references, agentId)
                     is Block.Compaction, is Block.Configuration, is Block.File, is Block.Unknown -> Unit
                 }
             }
             return rows
         }
 
-        private fun toolRows(key: String, call: Block.ToolCall, references: References?): List<ConversationRow> {
+        private fun toolRows(key: String, call: Block.ToolCall, references: References?, agentId: String): List<ConversationRow> {
             if (call.name == Question.TOOL_NAME && call.id != null) {
                 // Answered, as the card the call keeps says, or else its result: it settles here.
                 // Otherwise the conversation decides (Conversation.derive).
@@ -540,7 +581,7 @@ class ConversationRowBuilder(
                 if (answered != null) return listOf(ConversationRow.Ask(askKey(call.id), answered, AskPhase.Answered))
             }
             val skill = if (call.name == Conversation.READ_SKILL) (call.arguments as? JsonObject)?.get("name").str else null
-            val tool = ToolUse(call.name, call.status, call.presentation, skill, call.id, ToolHint.of(call), ToolSummary.of(call.name, call.arguments))
+            val tool = ToolUse(call.name, call.status, call.presentation, skill, call.id, ToolHint.of(call), ToolSummary.of(call.name, call.arguments), DevPreview.of(call, agentId))
             return when (val p = call.presentation) {
                 is Presentation.GenUi -> listOf(
                     ConversationRow.GenUi(
@@ -612,6 +653,16 @@ class ConversationRowBuilder(
                 providerType = failure?.get("provider").obj?.get("type").str,
                 pool = failure?.get("poolName").str != null,
                 createdAt = message.createdAt,
+                request = failure?.takeIf { it["kind"].str == "provider_error" }?.let { f ->
+                    f["request"].obj?.let { request ->
+                        FailureRequest(
+                            url = request["url"].str,
+                            model = request["model"].str,
+                            status = f["status"].num?.toInt() ?: f["status"].str?.toIntOrNull(),
+                            code = f["code"].str,
+                        )
+                    }
+                },
             )
         }
 
@@ -640,3 +691,10 @@ class ConversationRowBuilder(
         }
     }
 }
+
+/**
+ * What was sent to a team's own endpoint that refused a turn (desktop's
+ * failure Details): the address, the exact model name, and the endpoint's
+ * HTTP status and error code.
+ */
+data class FailureRequest(val url: String?, val model: String?, val status: Int?, val code: String?)

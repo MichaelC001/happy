@@ -33,7 +33,7 @@ final class ModelPickersTests: XCTestCase {
 
     private func options(_ lines: [Line]) -> [(key: String, label: String, checked: Bool)] {
         lines.compactMap { line in
-            if case .option(let key, let label, let checked, _, _) = line { (key, label, checked) } else { nil }
+            if case .option(let key, let label, _, let checked, _, _) = line { (key, label, checked) } else { nil }
         }
     }
 
@@ -50,9 +50,73 @@ final class ModelPickersTests: XCTestCase {
         XCTAssertEqual(content.lines.filter { $0 == .separator }.count, 1)
         XCTAssertEqual(options(content.lines).map(\.label), ["GPT Sol", "Opus 5 1M", "Sonnet 5"])
         XCTAssertEqual(options(content.lines).filter(\.checked).map(\.label), ["Sonnet 5"])
-        XCTAssertEqual(content.selected, content.lines.lastIndex { if case .option(_, "Sonnet 5", _, _, _) = $0 { true } else { false } })
+        XCTAssertEqual(content.selected, content.lines.lastIndex { if case .option(_, "Sonnet 5", _, _, _, _) = $0 { true } else { false } })
         XCTAssertEqual(content.footer, [], "no benchmarks link under the models")
         XCTAssertEqual(ModelPickers.listedAccounts(menus), ["codex", "claude", "claude-work"])
+    }
+
+    /// A team endpoint's model says the exact name it is sent as, on a
+    /// taller line; every other model is one line as before.
+    func testATeamEndpointsModelSaysTheNameItIsSentAs() throws {
+        let river = """
+        {"config": {
+            "defaults": {"providerId": "river-ai", "modelId": "river-ai/moonshotai/Kimi-K3.1-Pro", "permissionMode": "auto"},
+            "models": {
+                "river-ai/moonshotai/Kimi-K3.1-Pro": {"name": "Kimi K3.1 Pro", "efforts": ["medium"], "wire": "moonshotai/Kimi-K3.1-Pro"},
+                "anthropic/opus-5": {"name": "Opus 5 1M", "efforts": ["medium"]}
+            },
+            "providers": {
+                "river-ai": {"name": "River AI", "type": "openai_compatible", "enabled": true,
+                    "models": [{"id": "river-ai/moonshotai/Kimi-K3.1-Pro", "enabled": true, "wire": "moonshotai/Kimi-K3.1-Pro"}]},
+                "claude": {"type": "claude", "enabled": true, "models": [{"id": "anthropic/opus-5", "enabled": true}]}
+            }
+        }}
+        """
+        let catalog = try XCTUnwrap(ModelCatalog(response: Data(river.utf8)))
+        let content = ModelPickers.modelContent(ModelMenus(catalog: catalog, selection: catalog.defaultMode()), usage: [:])
+        let details: [String: String?] = Dictionary(uniqueKeysWithValues: content.lines.compactMap { line in
+            if case .option(_, let label, let detail, _, _, _) = line { (label, detail) } else { nil }
+        })
+        XCTAssertEqual(details["Kimi K3.1 Pro"], .some("Sent as moonshotai/Kimi-K3.1-Pro"))
+        XCTAssertEqual(details["Opus 5 1M"], .some(nil))
+        let kimi = try XCTUnwrap(content.lines.first { if case .option(_, "Kimi K3.1 Pro", _, _, _, _) = $0 { true } else { false } })
+        XCTAssertEqual(PickerType.item(kimi, width: 250), .detailedRow)
+        let view = PickerLineView(kimi)
+        XCTAssertTrue(view.accessibilityLabel?.contains("Sent as moonshotai/Kimi-K3.1-Pro") == true)
+    }
+
+    func testPersistentFollowsTheAccountsEffortMenu() throws {
+        let config = """
+        {"config": {
+            "defaults": {"providerId":"codex","modelId":"openai/gpt-6.3-astra"},
+            "models": {"openai/gpt-6.3-astra":{"name":"GPT-6.3 Astra","efforts":["medium","high","persistent"],"defaultEffort":"high"}},
+            "providers": {
+                "codex":{"type":"codex","enabled":true,"models":[{"id":"openai/gpt-6.3-astra","enabled":true}]},
+                "work":{"type":"codex","enabled":true,"models":[{"id":"openai/gpt-6.3-astra","enabled":true,"efforts":["high"]}]}
+            }
+        }}
+        """
+        let catalog = try XCTUnwrap(ModelCatalog(response: Data(config.utf8)))
+        let menus = ModelMenus(catalog: catalog, selection: catalog.defaultMode())
+        let choices = options(ModelPickers.effortContent(menus).lines)
+        XCTAssertEqual(choices.filter(\.checked).map(\.label), ["High"])
+        let key = try XCTUnwrap(choices.first { $0.label == "Persistent" }?.key)
+        let picked = try XCTUnwrap(ModelPickers.pick(key, menus: menus, catalog: catalog))
+        let wire = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(picked))
+        XCTAssertEqual(wire["effort"], .string("persistent"))
+        let restored = ModelPreferences(ModelPreferences().started(picked).values)
+        XCTAssertEqual(restored.memory.first?.effort, "persistent")
+        XCTAssertEqual(catalog.startMode(restored), picked)
+        let active = ModelMenus(catalog: catalog, selection: picked)
+        XCTAssertEqual(ModelPickers.chips(active).effort, "Persistent")
+        let switched = try XCTUnwrap(ModelPickers.pick("provider\twork", menus: active, catalog: catalog))
+        XCTAssertEqual(switched.effort, "high")
+        var stale = picked
+        stale.providerId = "work"
+        XCTAssertEqual(catalog.reconcileEffort(stale), switched)
+        let restricted = ModelMenus(catalog: catalog, selection: stale)
+        XCTAssertEqual(options(ModelPickers.effortContent(restricted).lines).map(\.label), ["High"])
+        XCTAssertNil(ModelPickers.pick(key, menus: restricted, catalog: catalog))
     }
 
     /// The effort chip's own list: the model's efforts, the current one checked.
@@ -116,7 +180,7 @@ final class ModelPickersTests: XCTestCase {
         let content = ModelPickers.accountsContent(claude, menus: menus, usage: usage, now: now)
         XCTAssertEqual(options(content.lines).map(\.label), ["Current CLI", "Work"])
         XCTAssertEqual(options(content.lines).filter(\.checked).map(\.label), ["Current CLI"])
-        guard case .option(_, _, _, _, let gauge) = content.lines[1] else { return XCTFail() }
+        guard case .option(_, _, _, _, _, let gauge) = content.lines[1] else { return XCTFail() }
         XCTAssertEqual(gauge?.text, "63%")
         XCTAssertEqual(content.lines[2], .separator)
         // The checked account has no reading: its usage is unknown.
@@ -149,7 +213,7 @@ final class ModelPickersTests: XCTestCase {
         let lines = ModelPickers.modelContent(menus, usage: [:]).lines
         guard case .notice = lines[0] else { return XCTFail("the notice isn't first") }
         XCTAssertEqual(lines[1], .separator)
-        guard case .heading(_, _, _, nil, _) = lines[2], case .option(_, "Sonnet 5", true, true, _) = lines[3] else {
+        guard case .heading(_, _, _, nil, _) = lines[2], case .option(_, "Sonnet 5", _, true, true, _) = lines[3] else {
             return XCTFail("the model the lists don't offer isn't right under it")
         }
     }

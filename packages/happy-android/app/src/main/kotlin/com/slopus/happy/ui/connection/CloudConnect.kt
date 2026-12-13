@@ -81,11 +81,11 @@ import com.slopus.happy.cloudflow.Effect
 import com.slopus.happy.cloudflow.Flow
 import com.slopus.happy.cloudflow.Home
 import com.slopus.happy.cloudflow.Result
+import com.slopus.happy.onboarding.Event as OnboardingEvent
 import com.slopus.happy.cloudflow.Ticket
 import com.slopus.happy.cloudflow.step
 import com.slopus.happy.connection.OAuthCredential
 import com.slopus.happy.connection.OAuthGrant
-import com.slopus.happy.ui.gates.CloudOnboardingJoins
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -141,6 +141,7 @@ fun rememberCloudConnect(graph: AppGraph, nav: NavHostController): (() -> Unit)?
  */
 fun NavController.openCloudServers(account: CloudAccount) {
     account.signedIn()
+    if (currentBackStack.value.any { it.destination.hasRoute<DesktopSignInRoute>() }) popBackStack<DesktopSignInRoute>(inclusive = true)
     popBackStack<CloudInviteRoute>(inclusive = true)
     navigate(CloudRoute) { popUpTo<CloudRoute> { inclusive = true } }
 }
@@ -164,6 +165,7 @@ fun NavGraphBuilder.cloudRoutes(graph: AppGraph, nav: NavHostController) {
     val account = graph.cloudAccount ?: return
     page<CloudRoute> { entry -> CloudFlowPage(graph, account, nav, entry) }
     cloudCreateRedirect(nav)
+    page<DesktopSignInRoute> { entry -> DesktopEntry(graph, account, nav, entry) }
     page<CloudInviteRoute> { entry -> CloudInviteEntry(graph, account, nav, entry) }
     page<CloudEmailRoute> {
         CloudStepShown(graph, account, OnboardingStep.Email)
@@ -693,9 +695,8 @@ internal class AppCloudFlowNetwork(private val graph: AppGraph, private val acco
         val server = if (form == Form.Create) AnalyticsReasons.creatingCloudServer { account.create(name) } else account.create(name)
         server.origin?.let { origin ->
             made += origin
-            // Its picture, for once its creator's profile is saved, and its walk, which ends in a landing as a join's does.
+            // Its picture, for once its creator's profile is saved.
             graph.cloudOnboardingMarks.create(origin, picture?.invoke())
-            CloudOnboardingJoins.add(origin)
         }
         CloudAnswer(Result.Created(server))
     } catch (e: CloudException) {
@@ -746,7 +747,7 @@ internal class AppCloudFlowNetwork(private val graph: AppGraph, private val acco
         val (flow, joined) = entered ?: return false
         val done = flow.state.value as? ServerSignInState.Done ?: return false
         entered = null
-        if (joined) done.account.server?.let(CloudOnboardingJoins::add)
+        if (joined || done.profiled) graph.agentSessions.session(done.account.id)?.onboarding?.send(OnboardingEvent.Opened(joined, done.profiled))
         // The server kept: a picture that didn't go up is said, and can be added later.
         if (done.photoFailed) android.widget.Toast.makeText(context, R.string.cloud_profile_photo_failed, android.widget.Toast.LENGTH_LONG).show()
         if (graph.openAgentId.value == done.account.id) return false
@@ -781,12 +782,14 @@ private fun CloudFlowScreen.parts(): Pair<CloudHome?, CloudServer?> = when (this
 @Composable
 internal fun CloudFlowPage(graph: AppGraph, account: CloudAccount, nav: NavHostController, entry: NavBackStackEntry) {
     val context = LocalContext.current.applicationContext
+    val forDesktop = remember(entry) { nav.previousBackStackEntry?.destination?.hasRoute<DesktopSignInRoute>() == true }
     val driver = viewModel(entry) { CloudFlowDriver(AppCloudFlowNetwork(graph, account, context)) }
     val flow by driver.flow.collectAsStateWithLifecycle()
     val note by driver.note.collectAsStateWithLifecycle()
     LifecycleResumeEffect(driver) {
         // A session that is over signs out here: the welcome, not a list that would refuse.
-        if (!driver.flow.value.screen.shown) driver.send(Event.Opened(account.signedIn()))
+        if (forDesktop && account.signedIn()) nav.popBackStack<DesktopSignInRoute>(inclusive = false)
+        else if (!driver.flow.value.screen.shown) driver.send(Event.Opened(account.signedIn()))
         // Back on top, or back from the browser, where an invite may have added a server: the list, read again.
         driver.send(Event.Tick)
         onPauseOrDispose {}
@@ -794,7 +797,10 @@ internal fun CloudFlowPage(graph: AppGraph, account: CloudAccount, nav: NavHostC
     val signIn by account.signIn.collectAsStateWithLifecycle()
     LaunchedEffect(signIn) {
         // Begun for an invite: back to its Join screen, which accepts it.
-        if (signIn != null && driver.flow.value.screen == Screen.SignedOut && !nav.popBackStack<CloudInviteRoute>(inclusive = false)) driver.send(Event.SignedIn)
+        if (signIn != null && driver.flow.value.screen == Screen.SignedOut) {
+            if (forDesktop) nav.popBackStack<DesktopSignInRoute>(inclusive = false)
+            else if (!nav.popBackStack<CloudInviteRoute>(inclusive = false)) driver.send(Event.SignedIn)
+        }
     }
     // What the page last showed, kept while it leaves.
     val shown = rememberLast(flow.screen.takeIf { it.shown })
@@ -896,11 +902,7 @@ internal fun CloudProfile(graph: AppGraph, steps: SignInSteps?, state: ServerSig
         saving = state.saving,
         failed = state.failed,
         onChoosePhoto = choosePhoto,
-        onSubmit = {
-            // Create your profile made here: the server's onboarding starts past its profile step.
-            com.slopus.happy.ui.gates.CloudOnboardingProfiled.add(state.server)
-            steps?.submitName(it)
-        },
+        onSubmit = { steps?.submitName(it) },
         onBack = onBack,
     )
 }

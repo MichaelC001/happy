@@ -10,6 +10,8 @@
     <string name="conversation_empty">Ancora nessun messaggio.</string>
     <string name="conversation_read_only">Questa conversazione è gestita da un altro agente e non accetta messaggi.</string>
     <string name="conversation_archived">Questa conversazione è archiviata.</string>
+    <string name="conversation_task_archived">Questa attività è archiviata. Solo il suo proprietario o un proprietario del team può ripristinarla.</string>
+    <string name="conversation_task_archiving">Archiviazione in corso…</string>
     <string name="conversation_activity_awaiting_answer">In attesa della tua risposta</string>
     <string name="conversation_activity_waiting_for_model">In attesa del modello…</string>
     <string name="conversation_activity_thinking">Sta pensando…</string>
@@ -116,4 +118,16 @@
     <string name="conversation_change_speed">Velocità %1$s → %2$s</string>
     <string name="conversation_speed_default">Predefinita</string>
     <string name="conversation_speed_fast">Veloce</string>
+    <string name="conversation_failure_details">Dettagli</string>
+    <string name="conversation_failure_endpoint_url">URL dell’endpoint</string>
+    <string name="conversation_failure_model_sent">Modello inviato</string>
+    <string name="conversation_failure_http_status">Stato HTTP</string>
+    <string name="conversation_failure_error_code">Codice di errore</string>
+    <string name="conversation_failure_copy_details">Copia dettagli</string>
+    <string name="conversation_failure_copied">Copiato</string>
+    <string name="conversation_preview_open">Apri anteprima · %1$s</string>
+    <string name="conversation_preview_offline">Il computer è offline.</string>
+    <string name="conversation_preview_upgrade">Aggiorna Happy sul computer per aprire questa anteprima.</string>
+    <string name="conversation_preview_no_computer">Nessun computer è collegato a questa chat.</string>
+    <string name="conversation_preview_unavailable">Impossibile aprire l’anteprima. Riprova.</string>
 </resources>

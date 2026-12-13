@@ -688,12 +688,19 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         }
         guard let message = feedState.messages.first(where: { $0.id == id }), message.status == .active else { return [] }
         let me = session.home.userId
+        let admin = joined?.membership.role == .admin && joined?.channel.kind == .channel
+        let owner = session.permissions?.owner == true && joined?.channel.kind == .channel
+        // A service message is never unread, edited or answered: only
+        // the channel's admins and the server's owners may delete it.
+        if message.isService {
+            guard admin || owner else { return [] }
+            return [MenuItem(title: Strings.Messaging.delete, icon: "trash", destructive: true) { [weak self] in self?.delete(message) }]
+        }
         var actions = [MenuItem(title: Strings.Messaging.markUnreadFromHere, icon: "mail-outline") { [weak self] in self?.markUnread(from: message) }]
         if message.authorUserId == me {
             actions.append(MenuItem(title: Strings.Messaging.edit, icon: "pencil") { [weak self] in self?.edit(message) })
         }
-        let admin = joined?.membership.role == .admin && joined?.channel.kind == .channel
-        if message.authorUserId == me || admin || session.permissions?.owner == true && joined?.channel.kind == .channel {
+        if message.authorUserId == me || admin || owner {
             actions.append(MenuItem(title: Strings.Messaging.delete, icon: "trash", destructive: true) { [weak self] in self?.delete(message) })
         }
         return actions
@@ -760,6 +767,14 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         present(PictureViewController(source: channelMedia, pictures: pictures, index: index), animated: true)
     }
 
+    /// A person's profile, as the directory and home open one, where the
+    /// server has profiles.
+    private func openProfile(_ userId: String) {
+        guard UserProfileViewController.offered(session) else { return }
+        let user = people[userId] ?? TeamUser(id: userId, name: "")
+        navigationController?.pushViewController(UserProfileViewController(session: session, user: user), animated: true)
+    }
+
     /// The channel's page: its members, topic and settings.
     private func openSettings() {
         navigationController?.pushViewController(ChannelSettingsViewController(session: session, channelId: channelId), animated: true)
@@ -819,6 +834,8 @@ extension ChannelViewController: AgentChatTranscriptHost {
             replan()
         case .openURL(let url):
             transcriptOpened(url)
+        case .openPerson(let userId):
+            openProfile(userId)
         default:
             break
         }

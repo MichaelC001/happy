@@ -34,7 +34,7 @@ extension ChatItem {
         public var failed: Bool { status == "failed" }
         /// A file edit, presented media or a published artifact is a result
         /// the reader can open: it stays when the turn folds.
-        public var isResult: Bool { ["file_diff", "media", "artifact", "gen_ui"].contains(presentation?.type) }
+        public var isResult: Bool { serverPreview != nil || ["file_diff", "media", "artifact", "gen_ui"].contains(presentation?.type) }
     }
 
     /// How a turn ended (desktop's `turnStatus` row, `TurnSummary`).
@@ -242,7 +242,7 @@ public enum TurnFold {
             if index == anchor { return true }
             switch group[index].role {
             // A placeholder stays where it is: the message it stands for may not be a step.
-            case .turnEnd, .user, .collaborator, .own, .failure, .trace, .unreadable, .actionResult, .divider, .configuration: return true
+            case .turnEnd, .user, .collaborator, .own, .failure, .trace, .unreadable, .actionResult, .divider, .configuration, .service: return true
             case .tool(let tool): return tool.isResult
             // Answered, a question stays as it was filled in: it never folds away.
             case .question: return true
@@ -344,7 +344,7 @@ public enum ToolSections {
     /// A call that is one line and nothing else, which can share a section.
     static func joins(_ item: ChatItem) -> Bool {
         guard case .tool(let tool) = item.role, item.pieces.isEmpty else { return false }
-        return !["media", "artifact", "gen_ui", "page", "preview"].contains(tool.presentation?.type)
+        return tool.serverPreview == nil && !["media", "artifact", "gen_ui", "page", "preview"].contains(tool.presentation?.type)
     }
 
     /// When the agent did what follows a run: its next words or step, or

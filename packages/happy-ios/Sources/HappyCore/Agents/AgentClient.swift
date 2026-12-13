@@ -70,6 +70,17 @@ public final class AgentClient: Sendable {
     private static let slowWrites = ProcessInfo.processInfo.environment["HAPPY_SLOW_WRITES"].flatMap(Double.init)
     #endif
 
+    /// Opt in only where Cluster may return messages. Older servers keep sending inline data.
+    private static func messageHeaders(_ path: String, _ headers: [String: String]) -> [String: String] {
+        let route = path.prefix { $0 != "?" }
+        let agent = route.hasPrefix("/v0/agents/") && (route.hasSuffix("/bootstrap") || route.hasSuffix("/send") ||
+            route.hasSuffix("/messages") || route.contains("/messages/"))
+        guard agent || route.hasPrefix("/v0/bootstrap/") || route == "/v0/events" || route.hasPrefix("/v0/events/") else { return headers }
+        var result = headers
+        result["X-Happy-Image-Refs"] = "1"
+        return result
+    }
+
     /// `raw` is sent as is, in place of `json` (an upload's bytes).
     /// `sent` hears the body's bytes as they are written.
     func send(_ method: String, _ path: String, json: JSONValue? = nil, raw: Data? = nil, headers: [String: String] = [:], category: RequestCategory = .query,
@@ -80,6 +91,7 @@ public final class AgentClient: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
         let body = try raw ?? json.map { try encoder.encode($0) }
+        let headers = Self.messageHeaders(path, headers)
         let response: HTTP1Response
         if let sent, let body, headers.isEmpty {
             // An upload whose progress is heard.
@@ -288,8 +300,30 @@ public final class AgentClient: Sendable {
         _ = try await send("POST", "/v0/tasks/\(Self.escape(taskId))/leave", json: .object(["mutationId": .string(mutationId)]))
     }
 
+    /// Puts the task back in the person's list (`POST /v0/tasks/:id/join`);
+    /// joining one they are in changes nothing.
+    public func joinTask(_ taskId: String, mutationId: String = ClientID.make()) async throws {
+        _ = try await send("POST", "/v0/tasks/\(Self.escape(taskId))/join", json: .object(["mutationId": .string(mutationId)]))
+    }
+
     public func archiveTask(_ taskId: String) async throws {
         try await archive("/v0/tasks/\(Self.escape(taskId))", key: "task")
+    }
+
+    /// Brings an archived task back, naming the version it restores
+    /// (`If-Match`); one that lost a race reads the newer version and
+    /// restores that. One still being archived changes nothing until that ends.
+    public func unarchiveTask(_ taskId: String, mutationId: String = ClientID.make()) async throws {
+        let path = "/v0/tasks/\(Self.escape(taskId))"
+        for attempt in 0..<2 {
+            guard let version = try await decode(JSONValue.self, "GET", path)["task"]?["version"]?.stringValue else { throw AgentClientError.invalidResponse }
+            do {
+                _ = try await send("POST", path + "/unarchive", json: .object(["mutationId": .string(mutationId)]), headers: ["If-Match": version])
+                return
+            } catch AgentClientError.status(409, _, _) where attempt == 0 {
+                continue
+            }
+        }
     }
 
     public func archiveBot(_ botId: String) async throws {
@@ -379,9 +413,8 @@ public final class AgentClient: Sendable {
     }
 
     /// Newest runs first page, or the runs before `before`, or the messages after `after`.
-    /// `limit` is desktop's page (`DEFAULT_HISTORY_LIMIT`). Tool data is left
-    /// out: the phone shows none of a tool's input or output, only its pictures,
-    /// which come on their own (`media`).
+    /// `limit` is desktop's page (`DEFAULT_HISTORY_LIMIT`). Cloud omits redundant
+    /// tool data for calls with presentations. `open_preview` keeps its result.
     public func messages(_ agentId: String, before: String? = nil, after: String? = nil, limit: Int = 100) async throws -> AgentWire.MessagesResponse {
         var query = "limit=\(limit)&omitToolData=true"
         if let before { query += "&before=\(Self.escape(before))" }
@@ -400,6 +433,10 @@ public final class AgentClient: Sendable {
         for run in page["runs"]?.arrayValue ?? [] {
             for message in run["messages"]?.arrayValue ?? [] {
                 for block in message["content"]?.arrayValue ?? [] where block["type"]?.stringValue == "tool_call" && block["id"]?.stringValue == id {
+                    if block["name"]?.stringValue == ServerPreview.toolName, var fields = block.objectValue {
+                        fields["result"] = ServerPreview.keptResult(block["result"])
+                        return .object(fields)
+                    }
                     return block
                 }
             }
@@ -606,6 +643,15 @@ public final class AgentClient: Sendable {
         _ = try await send("POST", "/v0/agents/\(Self.escape(agentId))/read", json: .object([:]))
     }
 
+    /// Message images are returned whole. Attachments and tool media also support ranges.
+    public func media(_ agentId: String, item: Media, range: ClosedRange<Int>? = nil) async throws -> HTTP1Response {
+        if let blob = item.imageBlob {
+            return try await send("GET", "/v0/agents/\(Self.escape(agentId))/messages/\(Self.escape(item.toolCallId))/images/\(Self.escape(blob))", category: .file)
+        }
+        if let id = item.attachment { return try await attachment(agentId, id: id, range: range) }
+        return try await media(agentId, toolCallId: item.toolCallId, index: item.index, range: range)
+    }
+
     /// A media item's bytes, whole or one range of them.
     public func media(_ agentId: String, toolCallId: String, index: Int, range: ClosedRange<Int>? = nil) async throws -> HTTP1Response {
         let headers = range.map { ["Range": "bytes=\($0.lowerBound)-\($0.upperBound)"] } ?? [:]
@@ -736,9 +782,10 @@ public final class AgentClient: Sendable {
     /// `hello`; the stream ends when the connection does, or when nothing,
     /// not even a heartbeat, has come for `silence`.
     public func events(after cursor: String?, resetOnSilence: Bool = true) async throws -> AsyncThrowingStream<ServerSentEvent, Error> {
-        var headers: [String: String] = [:]
+        let path = "/v0/events/stream"
+        var headers = Self.messageHeaders(path, [:])
         if let cursor { headers["Last-Event-ID"] = cursor }
-        let response = try await transport.stream(path: "/v0/events/stream", credential: token, headers: headers)
+        let response = try await transport.stream(path: path, credential: token, headers: headers)
         if response.status == 401 { throw AgentClientError.revoked }
         guard response.status == 200 else { throw AgentClientError.status(response.status, code: nil, message: nil) }
         let body = response.body

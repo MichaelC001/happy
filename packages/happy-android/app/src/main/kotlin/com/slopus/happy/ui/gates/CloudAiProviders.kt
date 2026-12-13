@@ -133,6 +133,7 @@ object AiProviderTags {
     fun accounts(provider: AiProvider) = "cloudAi.accounts.${provider.name}"
     fun addAnother(provider: AiProvider) = "cloudAi.addAnother.${provider.name}"
     fun way(way: AiWay) = "cloudAi.way.${way.name}"
+    fun mark(provider: AiProvider) = "cloudAi.mark.${provider.name}"
     fun field(name: String) = "cloudAi.field.$name"
 }
 
@@ -265,21 +266,23 @@ private fun wayNote(provider: AiProvider, way: AiWay): String = when (way) {
 }
 
 /**
- * A provider's mark on a tile: ChatGPT's and Claude's own, xAI, Bedrock and a
- * custom endpoint a glyph, in the add chooser's colours (FamilyMark).
+ * A provider's mark on a tile, in the add chooser's colours (FamilyMark):
+ * the vendor's own where there is one, desktop's AssistantMark paths as
+ * vectors (OpenAI's for ChatGPT, Claude's, Grok's for xAI), all three at
+ * one size so none looks smaller; Bedrock and a custom endpoint a glyph.
  */
 @Composable
 internal fun AiMark(provider: AiProvider, size: Dp = AiProviderSpec.mark, radius: Dp = AiProviderSpec.markRadius, glyph: Dp = AiProviderSpec.markGlyph) {
     val (color, icon, drawable) = when (provider) {
-        AiProvider.ChatGpt -> Triple(SettingsTiles.green, null, R.drawable.icon_gpt)
-        AiProvider.Claude -> Triple(SettingsTiles.orange, null, R.drawable.icon_claude)
-        AiProvider.Xai -> Triple(SettingsTiles.gray, Ionicon.FlashOutline, null)
+        AiProvider.ChatGpt -> Triple(SettingsTiles.green, null, R.drawable.ai_mark_openai)
+        AiProvider.Claude -> Triple(SettingsTiles.orange, null, R.drawable.ai_mark_claude)
+        AiProvider.Xai -> Triple(SettingsTiles.gray, null, R.drawable.ai_mark_grok)
         AiProvider.Bedrock -> Triple(SettingsTiles.indigo, Ionicon.CloudOutline, null)
         AiProvider.Custom -> Triple(SettingsTiles.blue, Ionicon.CodeSlashOutline, null)
     }
     Box(Modifier.size(size).clip(RoundedCornerShape(radius)).background(color), contentAlignment = Alignment.Center) {
         if (drawable != null) {
-            Image(painterResource(drawable), null, contentScale = ContentScale.Fit, colorFilter = ColorFilter.tint(Color.White), modifier = Modifier.size(glyph * 0.9f))
+            Image(painterResource(drawable), null, contentScale = ContentScale.Fit, colorFilter = ColorFilter.tint(Color.White), modifier = Modifier.size(glyph * 0.9f).testTag(AiProviderTags.mark(provider)))
         } else if (icon != null) {
             Icon(icon, glyph, Color.White)
         }
@@ -398,7 +401,7 @@ internal fun AiProviderPanel(provider: AiProvider, host: InferenceHost, server: 
     var attempt by remember { mutableIntStateOf(0) }
     var way by remember(attempt) { mutableStateOf(ways.firstOrNull() ?: AiWay.Key) }
     val teamOnly = provider == AiProvider.Bedrock || provider == AiProvider.Custom
-    var to by remember { mutableStateOf(if (teamOnly || host.team) CloudDestination.Team else CloudDestination.Private) }
+    var to by remember(host.allowed) { mutableStateOf(if (teamOnly || host.team) CloudDestination.Team else CloudDestination.Private) }
     var done by remember(attempt) { mutableStateOf(false) }
     var busy by remember(attempt) { mutableStateOf(false) }
     LaunchedEffect(busy) { onBusy(busy) }
@@ -973,7 +976,7 @@ private fun CustomForm(host: InferenceHost, onBusy: (Boolean) -> Unit, onDone: (
             label = stringResource(R.string.cloud_custom_base_url), keyboard = KeyboardType.Uri, error = problem(CustomProvider.Problem.BaseUrl, R.string.cloud_custom_base_url_error),
         )
         SheetField(
-            models, { models = it }, "llama-4-70b, qwen-3", AiProviderTags.field("models"), !busy,
+            models, { models = it }, "moonshotai/Kimi-K3.1-Pro", AiProviderTags.field("models"), !busy,
             label = stringResource(R.string.cloud_custom_models), hint = stringResource(R.string.cloud_custom_models_help), error = problem(CustomProvider.Problem.Models, R.string.cloud_custom_models_error),
         )
         SheetField(

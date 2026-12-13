@@ -50,6 +50,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +85,7 @@ import androidx.compose.runtime.withFrameNanos
 import com.slopus.happy.conversation.MediaFlow
 import com.slopus.happy.conversation.MediaRef
 import com.slopus.happy.conversation.NoticeKind
+import com.slopus.happy.conversation.ServiceSaid
 import com.slopus.happy.conversation.ConfigurationChange
 import com.slopus.happy.conversation.HappyAgentPermission
 import com.slopus.happy.conversation.ToolUse
@@ -111,6 +114,7 @@ import com.slopus.happy.ui.theme.HappyTheme
 import com.slopus.happy.ui.theme.happyTextStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 object ConversationRowTags {
@@ -126,7 +130,11 @@ object ConversationRowTags {
     const val COLLABORATOR = "conversation.collaborator"
     const val FAILURE = "conversation.failure"
     const val FAILURE_RETRY = "conversation.failure.retry"
+    const val FAILURE_DETAILS = "conversation.failure.details"
+    const val FAILURE_COPY = "conversation.failure.copy"
     const val NOTICE = "conversation.notice"
+    /** A service message between people ([ServiceRow]). */
+    const val SERVICE = "conversation.service"
     const val CHANGE = "conversation.change"
     const val UNDISPLAYABLE = "conversation.undisplayable"
     const val UNDISPLAYABLE_REPORT = "conversation.undisplayable.report"
@@ -149,6 +157,9 @@ object ConversationRowSpec {
     val label = happyTextStyle(fontSize = 13, lineHeight = 18, weight = FontWeight.SemiBold)
     val body = happyTextStyle(fontSize = 14, lineHeight = 20)
     val notice = happyTextStyle(fontSize = 13, lineHeight = 18)
+    /** A service message: the notice's words in italics, 8 over it as over a run, 16 in. */
+    val service = notice.copy(fontStyle = FontStyle.Italic)
+    val serviceTop = 8.dp
     val changeIcon = 14.dp
     val changeGap = 6.dp
     val changeVertical = 3.dp
@@ -201,6 +212,10 @@ class ConversationRowActions(
     val onReportUndisplayable: ((ConversationRow.Undisplayable) -> Unit)? = null,
     val personFace: (@Composable (ConversationRow.Person) -> Unit)? = null,
     val personMenu: @Composable (ConversationRow.User) -> List<com.slopus.happy.ui.chat.CopyMenuAction> = { emptyList() },
+    /** Opens a person by user ID (an author's name or face, a joining or leaving's name); null where nothing opens one. */
+    val onOpenPerson: ((String) -> Unit)? = null,
+    /** What a held service message offers under Copy (an admin's Delete). */
+    val serviceMenu: @Composable (ConversationRow.Service) -> List<com.slopus.happy.ui.chat.CopyMenuAction> = { emptyList() },
     val fileDetail: @Composable (MediaRef) -> String? = { null },
     /** The page has a wallpaper under its messages (a channel, a DM): bubbles between people stand on it with depth and no outline. */
     val wallpaper: Boolean = false,
@@ -284,6 +299,7 @@ private fun ToolResult(tool: ToolUse?, actions: ConversationRowActions, modifier
  * Markdown. A failure: a surfaceHigh card with the reason in
  * textDestructive and Retry (13/18 semibold, link colour) while it can
  * help, "Retried" once acted on. A notice: 13/18 textSecondary, centred.
+ * A service message between people ([ServiceRow]): the same in italics.
  * A message that couldn't be shown ([UndisplayableRow]): one 13/18 italic
  * line in textSecondary, then Report bug (13/18 semibold, link colour).
  */
@@ -309,7 +325,13 @@ fun ConversationRowView(row: ConversationRow, bubble: BubblePalette, actions: Co
                 modifier = content.fillMaxWidth().padding(16.dp).testTag("channel.start"),
             )
             is ConversationRow.Text -> TextRow(row, actions, content)
-            is ConversationRow.Tool -> ToolLine(row.tool, content, onOpen = actions.opener(row.tool))
+            is ConversationRow.Tool -> {
+                val preview = row.tool.preview
+                val opener = if (preview != null) LocalPreviews.current else null
+                if (preview != null && opener != null) {
+                    ToolResult(row.tool, actions, content) { PreviewAction(row.key, preview, opener, it) }
+                } else ToolLine(row.tool, content, onOpen = actions.opener(row.tool))
+            }
             is ConversationRow.Section -> ToolSectionRow(row, actions, content)
             is ConversationRow.Reasoning -> ReasoningProse(row, content)
             is ConversationRow.Picture -> Box(content.fillMaxWidth().padding(horizontal = ConversationRowSpec.marginHorizontal, vertical = ConversationRowSpec.marginVertical)) {
@@ -347,8 +369,63 @@ fun ConversationRowView(row: ConversationRow, bubble: BubblePalette, actions: Co
                     .testTag(ConversationRowTags.NOTICE),
             )
             is ConversationRow.Change -> ChangeRow(row.change, content)
+            is ConversationRow.Service -> ServiceRow(row, actions, content)
         }
     }
+}
+
+/**
+ * A service message between people (someone joined, someone left): no
+ * bubble, name or face, never part of a run. One centred line, 13/18
+ * italic in textSecondary, 16 in at the sides and 8 under whatever is
+ * above it, as a run is. What the phone knows how to say ([ServiceSaid])
+ * it says with the person's name now, else the message's own words. The
+ * name, semibold, is a link that opens the person
+ * ([ConversationRowActions.onOpenPerson]); the rest of the line is plain. A
+ * hold offers Copy and whatever [ConversationRowActions.serviceMenu] adds;
+ * never Edit or Reply.
+ */
+@Composable
+private fun ServiceRow(row: ConversationRow.Service, actions: ConversationRowActions, modifier: Modifier) {
+    val said = row.said
+    // The sentence around a marker, so the name is found wherever the language puts it.
+    val sentence = when (said) {
+        is ServiceSaid.Joined -> stringResource(R.string.messaging_service_joined, SERVICE_NAME_MARK)
+        is ServiceSaid.Left -> stringResource(R.string.messaging_service_left, SERVICE_NAME_MARK)
+        null -> null
+    }
+    val open = actions.onOpenPerson
+    val text = remember(row.text, said, sentence, open) {
+        if (said == null || sentence == null) return@remember androidx.compose.ui.text.AnnotatedString(row.text)
+        val at = sentence.indexOf(SERVICE_NAME_MARK)
+        androidx.compose.ui.text.buildAnnotatedString {
+            append(sentence.substring(0, at))
+            val name = androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold)
+            if (open == null) withStyle(name) { append(said.name) }
+            else withLink(androidx.compose.ui.text.LinkAnnotation.Clickable(ServiceSpans.person(said.userId), androidx.compose.ui.text.TextLinkStyles(name)) { open(said.userId) }) { append(said.name) }
+            append(sentence.substring(at + SERVICE_NAME_MARK.length))
+        }
+    }
+    Box(modifier.fillMaxWidth().testTag("channel.message.${row.messageId}")) {
+        com.slopus.happy.ui.chat.LongPressCopyable(
+            text.text,
+            Modifier
+                .fillMaxWidth()
+                .padding(start = ConversationRowSpec.marginHorizontal, end = ConversationRowSpec.marginHorizontal, top = ConversationRowSpec.serviceTop)
+                .testTag(ConversationRowTags.SERVICE),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            actions = actions.serviceMenu(row),
+        ) {
+            Text(text, style = ConversationRowSpec.service, color = HappyTheme.colors.textSecondary, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+private const val SERVICE_NAME_MARK = "\uE000"
+
+/** A service line's person link, by its annotation's tag. */
+object ServiceSpans {
+    fun person(userId: String) = "service.person.$userId"
 }
 
 /**
@@ -500,6 +577,7 @@ private fun UserRow(row: ConversationRow.User, own: BubblePalette, actions: Conv
             edited = it.edited,
             deleted = it.deleted,
             mediaOnly = mediaOnly,
+            onOpen = if (it.own) null else actions.onOpenPerson?.let { open -> { open(it.id) } },
         )
     }
     // Past its first lines it is cut, and a tap on the bubble opens it or cuts it back ([UserFold]).
@@ -528,6 +606,7 @@ private fun UserRow(row: ConversationRow.User, own: BubblePalette, actions: Conv
                         PeerMediaBubble(
                             name = peer?.name,
                             nameColor = nameColor,
+                            onOpenName = peer?.onOpen,
                             bubble = bubble,
                             shape = peer?.shape ?: androidx.compose.foundation.shape.RoundedCornerShape(PeerSpec.radius),
                             modifier = Modifier.peerWidth(peer?.maxWidth ?: Int.MAX_VALUE),
@@ -973,6 +1052,54 @@ private fun UndisplayableRow(row: ConversationRow.Undisplayable, actions: Conver
     }
 }
 
+/**
+ * A failure card's Details (desktop's): what a team's own endpoint was sent
+ * and how it answered, each value as it was, and Copy, which turns to
+ * Copied for 2 s.
+ */
+@Composable
+private fun FailureDetails(request: com.slopus.happy.conversation.FailureRequest) {
+    val colors = HappyTheme.colors
+    val lines = listOfNotNull(
+        request.url?.let { stringResource(R.string.conversation_failure_endpoint_url) to it },
+        request.model?.let { stringResource(R.string.conversation_failure_model_sent) to it },
+        request.status?.let { stringResource(R.string.conversation_failure_http_status) to it.toString() },
+        request.code?.let { stringResource(R.string.conversation_failure_error_code) to it },
+    )
+    if (lines.isEmpty()) return
+    var copied by remember(request) { mutableStateOf(false) }
+    if (copied) LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(2_000)
+        copied = false
+    }
+    val clipboard = androidx.compose.ui.platform.LocalClipboard.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val text = lines.joinToString("\n") { (label, value) -> "$label: $value" }
+    Column(Modifier.fillMaxWidth().testTag(ConversationRowTags.FAILURE_DETAILS), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.conversation_failure_details), style = ConversationRowSpec.label, color = colors.textSecondary)
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                for ((label, value) in lines) {
+                    Text(label, style = ConversationRowSpec.label, color = colors.textSecondary)
+                    Text(value, style = ConversationRowSpec.body.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), color = colors.text)
+                }
+            }
+        }
+        Text(
+            stringResource(if (copied) R.string.conversation_failure_copied else R.string.conversation_failure_copy_details),
+            style = ConversationRowSpec.label,
+            color = if (copied) colors.textSecondary else colors.textLink,
+            modifier = Modifier
+                .testTag(ConversationRowTags.FAILURE_COPY)
+                .clickable(role = Role.Button) {
+                    scope.launch { clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(android.content.ClipData.newPlainText(text, text))) }
+                    copied = true
+                }
+                .padding(vertical = 4.dp),
+        )
+    }
+}
+
 @Composable
 private fun FailureRow(row: ConversationRow.Failure, actions: ConversationRowActions, modifier: Modifier) {
     val colors = HappyTheme.colors
@@ -992,6 +1119,7 @@ private fun FailureRow(row: ConversationRow.Failure, actions: ConversationRowAct
             Icon(Ionicon.AlertCircleOutline, 18.dp, colors.textDestructive)
             Text(failureText(row.reason), style = ConversationRowSpec.body, color = colors.textDestructive, modifier = Modifier.weight(1f))
         }
+        row.request?.let { FailureDetails(it) }
         when {
             row.resolved -> Text(stringResource(R.string.conversation_failure_resolved), style = ConversationRowSpec.label, color = colors.textSecondary)
             row.retryable -> Text(

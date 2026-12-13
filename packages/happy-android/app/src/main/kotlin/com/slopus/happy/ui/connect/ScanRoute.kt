@@ -1,6 +1,7 @@
 package com.slopus.happy.ui.connect
 
 import com.slopus.happy.connection.CloudInviteLink
+import com.slopus.happy.connection.DesktopCode
 import com.slopus.happy.connection.ServerInvite
 
 /**
@@ -31,13 +32,17 @@ sealed interface ScanRoute {
      */
     data class CloudInvite(val link: CloudInviteLink) : ScanRoute
 
+    /** Happy on a computer asking to be signed in to Happy Cloud; null for one that can't be read, which its screen says. */
+    class DesktopSignIn(val code: DesktopCode?) : ScanRoute
+
     /** Nothing to open: said in words. */
     data class Problem(val problem: ScanProblem) : ScanRoute
 
     companion object {
         /** Where [text], read at [kind]'s way in, goes; [pasted]: typed or pasted rather than scanned. */
         fun of(text: String, kind: ConnectKind, pasted: Boolean = false): ScanRoute {
-            // First: an invite is at a web address any other code would call not Happy.
+            // First: a desktop sign-in and an invite are at web addresses any other code would call not Happy.
+            if (text.trim().startsWith(DesktopCode.PREFIX)) return DesktopSignIn(DesktopCode.parse(text.trim()))
             CloudInviteLink.of(text.trim())?.let { return CloudInvite(it) }
             return when (val code = HappyCode.classify(text)) {
                 is HappyCode.AgentPairing -> Pair(code.text)

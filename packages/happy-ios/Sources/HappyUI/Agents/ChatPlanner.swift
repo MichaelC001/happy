@@ -234,7 +234,7 @@ actor ChatPlanner {
             return own(item, explanation: explanation, key: key, opened: opened, syntax: syntax)
         }
         switch item.role {
-        case .failure(let failure): return Self.failure(failure, id: item.id, key: key, syntax: syntax)
+        case .failure(let failure): return Self.failure(failure, id: item.id, key: key, syntax: syntax, copied: copied == Self.detailsCopy(item.id))
         case .unreadable(let unreadable): return Self.unreadable(unreadable, id: item.id, key: key, syntax: syntax)
         case .tool(let tool):
             if item.pieces.isEmpty { return Self.tool(tool, id: item.id, key: key) }
@@ -251,6 +251,7 @@ actor ChatPlanner {
         case .thinking: return Self.thinking(item, key: key, syntax: syntax)
         case .divider(let label): return Self.divider(label, id: item.id, key: key)
         case .configuration(let change): return Self.configuration(change, id: item.id, key: key)
+        case .service(let message): return Self.service(message, id: item.id, key: key)
         default: break
         }
         guard !item.pieces.isEmpty else { return ChatRowPlan(id: item.id, size: CGSize(width: width, height: 0), items: []) }
@@ -306,7 +307,7 @@ actor ChatPlanner {
                 switch piece {
                 case .picture(let id, _, let data): return [(id, Self.pictureSize(data), false, nil, nil)]
                 case .sentFile(let file) where file.isVisual: return [(file.id, Self.fileSize(file), file.isVideo, file.thumbhash, nil)]
-                case .gallery(let media, _): return media.filter { $0.attachment != nil }.map { ($0.key, Self.layoutItem($0).image, $0.isVideo, nil, $0) }
+                case .gallery(let media, _): return media.filter(\.isMessageMedia).map { ($0.key, Self.layoutItem($0).image, $0.isVideo, nil, $0) }
                 default: return []
                 }
             }
@@ -373,9 +374,20 @@ actor ChatPlanner {
                 // Copied exactly as written.
                 hits.append(ChatHit(frame: bubble, action: .copyMenu(item.text), hold: true))
             }
-            if let name, let frame = layout.name { items.append(.text(name.layout(for: frame), frame)) }
+            // In a channel or DM a person's name, face and mentions open
+            // their profile, ahead of the bubble's own tap.
+            let opensPeople = people?.messaging == true
+            if let name, let frame = layout.name {
+                let drawn = name.layout(for: frame)
+                items.append(.text(drawn, frame))
+                if opensPeople, let author = item.author {
+                    let words = CGRect(x: frame.minX, y: frame.minY, width: min(frame.width, drawn.size.width), height: frame.height)
+                    hits.insert(ChatHit(frame: words.insetBy(dx: -4, dy: -4), action: .openPerson(author)), at: 0)
+                }
+            }
             if let author = item.author, let frame = layout.face {
                 items.append(.face(ChatPersonFace(userId: author, mark: people?.marks[author] ?? .placeholder(seed: author)), frame: frame))
+                if opensPeople { hits.insert(ChatHit(frame: frame.insetBy(dx: -4, dy: -4), action: .openPerson(author)), at: 0) }
             }
             var selectable: [ChatSelectable.Text] = []
             if let body, let frame = layout.text {
@@ -383,6 +395,7 @@ actor ChatPlanner {
                 items.append(.text(drawn, frame))
                 items += ChatSheen.items(drawn, frame: frame, ground: ground)
                 selectable.append(.init(layout: drawn, frame: frame))
+                if opensPeople { hits.insert(contentsOf: Self.mentionHits(drawn, frame: frame, item: item, people: people), at: 0) }
             }
             if let frame = layout.foldControl { items.append(.text(control.layout(for: frame), frame)) }
             // In a channel a picture fills its tile to the edges, cropped
@@ -450,7 +463,7 @@ actor ChatPlanner {
                 selectable.isEmpty ? nil : ChatSelectable(texts: selectable, whole: item.text, frame: bubble, card: false)
             }
             return ChatRowPlan(id: item.id, size: layout.size, items: items, hits: hits, accessibilityLabel: label, toggles: layout.foldControl == nil ? nil : toggles, flight: flight, mine: true, selection: selection)
-        case .collaborator, .own, .failure, .unreadable, .tool, .turnEnd, .trace, .question, .section, .actionResult, .thinking, .divider, .configuration:
+        case .collaborator, .own, .failure, .unreadable, .tool, .turnEnd, .trace, .question, .section, .actionResult, .thinking, .divider, .configuration, .service:
             // Planned above.
             return ChatRowPlan(id: item.id, size: CGSize(width: width, height: 0), items: [])
         }
@@ -470,6 +483,33 @@ actor ChatPlanner {
             .text(words.layout(for: layout.label), layout.label),
         ]
         return ChatRowPlan(id: id, size: layout.size, items: items, accessibilityLabel: label)
+    }
+
+    /// A channel's service message: its words (a known type in this app's
+    /// own, with the person's name as it is now) centred, italic and
+    /// faded, with no bubble, name or face. The person's name is a little
+    /// stronger, and a tap on it opens them.
+    static func service(_ message: MessagingWire.Message, id: String, key: Key) -> ChatRowPlan {
+        let deleted = message.status == .deleted
+        let names = key.people?.names ?? [:]
+        let line = deleted ? Strings.Messaging.deleted : MessagingRules.serviceText(message, names: names)
+        let subject = deleted ? nil : MessagingRules.serviceSubject(message, names: names)
+        let style = ChatTextStyle(.figtreeOblique(.regular), size: MessagingMetrics.serviceTextSize, lineHeight: 18)
+        let string = NSMutableAttributedString(attributedString: style.string(line, color: Palette.textSecondary, alignment: .center, in: key.environment))
+        if let subject, NSMaxRange(subject.range) <= string.length {
+            string.addAttribute(.font, value: style.with(.figtreeOblique(.semibold)).font(in: key.environment), range: subject.range)
+        }
+        let words = MeasuredText(string)
+        let measured = words.layout(width: ServiceLineLayout.textWidth(width: key.width, maxWidth: key.maxContentWidth))
+        let layout = ServiceLineLayout(width: key.width, maxWidth: key.maxContentWidth, label: measured.size)
+        // Laid out at the label's own width, so the name's rects are where it is drawn.
+        let placed = words.layout(width: layout.label.width)
+        let hits = subject.map { subject in
+            placed.selectionRects(for: subject.range).map { rect in
+                ChatHit(frame: rect.offsetBy(dx: layout.label.minX, dy: layout.label.minY).insetBy(dx: -4, dy: -6), action: .openPerson(subject.userId))
+            }
+        } ?? []
+        return ChatRowPlan(id: id, size: layout.size, items: [.text(placed, layout.label)], hits: hits, accessibilityLabel: line)
     }
 
     /// A setting of the run changed: desktop's muted notice line, a gear
@@ -502,6 +542,16 @@ actor ChatPlanner {
             lit.removeAttribute(.backgroundColor, range: range)
         }
         return lit
+    }
+
+    /// A tap on each "@Name" `item` lights in `drawn` (placed at `frame`):
+    /// that person's profile. As `mentioning` finds them, so what is lit
+    /// is what opens.
+    static func mentionHits(_ drawn: ChatTextLayout, frame: CGRect, item: ChatItem, people: ChatPeople?) -> [ChatHit] {
+        guard let people, !item.deleted, !item.mentions.isEmpty else { return [] }
+        return MessagingRules.mentionRanges(in: drawn.string.string, mentions: item.mentions, names: people.names).flatMap { range, userId in
+            drawn.selectionRects(for: range).map { ChatHit(frame: $0.offsetBy(dx: frame.minX, dy: frame.minY).insetBy(dx: -2, dy: -2), action: .openPerson(userId)) }
+        }
     }
 
     static func mentioning(_ string: NSAttributedString, item: ChatItem, people: ChatPeople?, ink: ColorToken? = nil, in environment: TextEnvironment?) -> NSAttributedString {
@@ -716,16 +766,45 @@ actor ChatPlanner {
         return .retry
     }
 
+    /// The copy button of a failure card's Details, as `ChatBlockCopies` names a message's buttons.
+    static func detailsCopy(_ id: String) -> String { "\(id)#details" }
+
+    /// What a failure card's Details say, one line each, as copied: what
+    /// was sent to the team's own endpoint that refused it.
+    static func details(_ request: Failure.Request) -> [String] {
+        [
+            request.url.map { "\(Strings.endpointURL): \($0)" },
+            request.model.map { "\(Strings.modelSent): \($0)" },
+            request.status.map { "\(Strings.httpStatus): \($0)" },
+            request.code.map { "\(Strings.errorCode): \($0)" },
+        ].compactMap { $0 }
+    }
+
     /// desktop's failure card (`ConversationErrorCard`): "Failure", the
-    /// reason, the daemon's steps, and Retry or a switch, which becomes
-    /// what was done once it is.
-    static func failure(_ failure: Failure, id: String, key: Key, syntax: CodeSyntaxService) -> ChatRowPlan {
+    /// reason, the daemon's steps, what a team's own endpoint was sent
+    /// (Details, with Copy), and Retry or a switch, which becomes what was
+    /// done once it is. `copied`: its Details were copied a moment ago.
+    static func failure(_ failure: Failure, id: String, key: Key, syntax: CodeSyntaxService, copied: Bool = false) -> ChatRowPlan {
         let environment = key.environment
         func piece(_ text: String, _ color: ColorToken, selectable: Bool = false) -> MarkdownPiece {
             MarkdownPiece(text, color: color, selectable: selectable, diagrams: ChatMermaidHeights(row: id), syntax: syntax, in: environment, body: ChatTextStyles.text, header: ChatTextStyles.header)
         }
         var pieces: [MarkdownPiece] = [piece("**\(Strings.failure)**", Palette.statusError), piece(failure.reason, Palette.text, selectable: true)]
         pieces += failure.steps.map { piece($0, Palette.textSecondary) }
+        let details = failure.request.map(Self.details) ?? []
+        let copyIndex: Int?
+        if !details.isEmpty {
+            // Each value in code, so a model's exact name reads as it was sent.
+            let lines = details.map { line -> String in
+                guard let colon = line.range(of: ": ") else { return line }
+                return "- \(line[..<colon.lowerBound]): `\(line[colon.upperBound...])`"
+            }
+            pieces.append(piece("**\(Strings.failureDetails)**\n\n" + lines.joined(separator: "\n"), Palette.text, selectable: true))
+            copyIndex = pieces.count
+            pieces.append(piece(copied ? Strings.copiedDetails : Strings.copyDetails, copied ? Palette.textSecondary : Palette.textLink))
+        } else {
+            copyIndex = nil
+        }
         let action = key.actionable ? Self.action(failure, target: key.switchTarget) : nil
         let actionText: String? = switch action {
         case .retry?: Strings.retry
@@ -752,7 +831,12 @@ actor ChatPlanner {
         if action != nil, case .markdown(let markdown, let origin)? = layout.parts.last {
             hits.insert(ChatHit(frame: CGRect(origin: origin, size: markdown.size).insetBy(dx: 0, dy: -8), action: .retry(localId: failure.messageId)), at: 0)
         }
-        let spoken = [Strings.failure, failure.reason] + failure.steps + (actionText.map { [$0] } ?? [])
+        if let copyIndex, layout.parts.indices.contains(copyIndex), case .markdown(let markdown, let origin) = layout.parts[copyIndex] {
+            hits.insert(ChatHit(frame: CGRect(origin: origin, size: markdown.size).insetBy(dx: 0, dy: -8),
+                                action: .copyMessage(id: Self.detailsCopy(id), text: details.joined(separator: "\n"))), at: 0)
+        }
+        let spoken = [Strings.failure, failure.reason] + failure.steps + (details.isEmpty ? [] : [Strings.failureDetails] + details + [Strings.copyDetails])
+            + (actionText.map { [$0] } ?? [])
         return ChatRowPlan(id: id, size: layout.size, items: items, hits: hits, accessibilityLabel: spoken.joined(separator: "\n\n"))
     }
 

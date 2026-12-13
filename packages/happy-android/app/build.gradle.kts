@@ -550,8 +550,6 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.tailcat)
 
-    // The review ask (utils/requestReview.ts): expo-store-review's Play in-app review.
-    implementation(libs.play.review)
 
     // Push (AGENTS.md "Push"): FCM, configured from google-services.json when it is there.
     implementation(libs.firebase.messaging)
@@ -562,6 +560,7 @@ dependencies {
     // Animated covers in Feed posts (AnimatedImageDecoder, API 28+), asked for per request.
     implementation(libs.coil.gif)
     implementation(libs.play.billing)
+    implementation(libs.play.review)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

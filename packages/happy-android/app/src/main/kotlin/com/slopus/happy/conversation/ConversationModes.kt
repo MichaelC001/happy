@@ -23,6 +23,8 @@ data class ModelChoice(
     val serviceTiers: List<String>,
     /** The speed menu in the daemon's order (`serviceTierOptions`); empty from a daemon that sends none. */
     val serviceTierOptions: List<ServiceTierOption> = emptyList(),
+    /** The exact name sent to the endpoint, for a model of a team's own provider (`wire`); null for every other. */
+    val wire: String? = null,
 ) {
     /** [tier] is one of the speeds the menu offers (`null` is Regular when the menu has it). */
     fun offersTier(tier: String?): Boolean = serviceTierOptions.any { it.id == tier }
@@ -88,9 +90,16 @@ data class ModeCatalog(
         return current.copy(
             providerId = providerId,
             modelId = modelId,
-            effort = effort?.takeIf { it in choice.efforts || choice.efforts.isEmpty() } ?: choice.defaultEffort ?: choice.efforts.firstOrNull() ?: current.effort,
+            effort = effort?.takeIf { it in choice.efforts } ?: choice.defaultEffort ?: choice.efforts.firstOrNull() ?: ModelPreferences.DEFAULT_EFFORT,
             serviceTier = current.serviceTier?.takeIf(choice::offersTier),
         )
+    }
+
+    /** The computer can withdraw an effort for one account while a draft is open. */
+    fun reconcileEffort(mode: Mode): Mode {
+        val choice = model(mode.providerId, mode.modelId) ?: return mode
+        if (mode.effort in choice.efforts) return mode
+        return mode.copy(effort = choice.defaultEffort ?: choice.efforts.firstOrNull() ?: ModelPreferences.DEFAULT_EFFORT)
     }
 
     /**
@@ -132,6 +141,7 @@ data class ModeCatalog(
                             else -> null
                         }
                     },
+                    wire = field("wire").str,
                 )
             }
             val providers = root["providers"].obj?.mapNotNull { (providerId, value) ->

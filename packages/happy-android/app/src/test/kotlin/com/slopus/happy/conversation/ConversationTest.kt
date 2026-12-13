@@ -725,6 +725,29 @@ class ConversationTest {
         assertNull(MessageDelta("other", 0, 3, "d").applyTo(message))
     }
 
+    @Test fun `a join holds delivery in order and leaves the next draft alone`() = runTest {
+        val agent = FakeAgent()
+        val chat = conversation(agent)
+        advanceUntilIdle()
+        val joining = CompletableDeferred<Unit>()
+        chat.waitForTask(joining)
+        chat.send("one")
+        runCurrent()
+        val first = chat.state.value.rows.single().key
+        chat.send("two")
+        chat.setDraft("three")
+        runCurrent()
+        val rows = chat.state.value.rows.map { it.key }
+        assertEquals(2, rows.size)
+        assertFalse(agent.requests.any { it.second.endsWith("/send") })
+        joining.complete(Unit)
+        advanceUntilIdle()
+        val sends = agent.requests.filter { it.second.endsWith("/send") }
+        val second = rows.single { it != first }
+        assertEquals(listOf(first, second), sends.map { it.third!!["id"]!!.jsonPrimitive.content + ":user" })
+        assertEquals("three", chat.state.value.draft)
+    }
+
     @Test fun `a send shows at once, is delivered under its id and leaves when echoed`() = runTest {
         val agent = FakeAgent()
         agent.sendStatus = 202
@@ -1619,6 +1642,40 @@ class ConversationTest {
         assertTrue(chat.send("Just a picture", listOf(preview("a.jpg", "image/jpeg", 10))) { list -> list.map { Block.Image("image/jpeg", it.name) } })
         advanceUntilIdle()
         assertEquals(1, agent.requests.count { it.second.endsWith("/send") })
+    }
+
+    @Test fun `message images keep only a digest and fetch bytes through the message route`() = runTest {
+        for (type in listOf("image/png", "image/jpeg", "image/webp", "image/gif")) checkMessageImage(type)
+    }
+
+    private suspend fun checkMessageImage(mimeType: String) {
+        val digest = "ab01".repeat(16)
+        fun image(blob: String) = """{"type":"image","mimeType":"$mimeType","blob":"$blob"}"""
+        val value = Json.parseToJsonElement("""{"id":"m/1","role":"user","status":"pending","createdAt":1,"content":[${image(digest)}],"metadata":{},"delivery":"queue","mode":${FakeAgent.MODE},"runId":null}""")
+        val message = Message.decode(value, "fallback")
+        assertEquals(listOf(Block.ImageBlob(mimeType, digest)), message.content)
+        val kept = KeptConversation.messageJson(message)
+        assertEquals(value.jsonObject["content"], kept["content"])
+        assertEquals(message, Message.parse(kept))
+        val row = ConversationRowBuilder.build(message, "a1", null, false).single() as ConversationRow.User
+        val ref = row.files.single()
+        assertEquals(mimeType, ref.item.mimeType)
+        assertEquals(Delivery.Pending, row.delivery)
+        assertEquals(ref, ConversationViewing.entries(listOf(row), "Picture", "Video").single().presented)
+        val reply = ConversationRowBuilder.build(message.copy(role = "agent"), "a1", null, false).single() as ConversationRow.Media
+        assertEquals(ref, reply.items.single())
+        val bytes = byteArrayOf(-119, 80, 78, 71)
+        val api = ConversationApi { method, path, body, category ->
+            assertEquals("GET", method)
+            assertEquals("/v0/agents/a%20b/messages/m%2F1/images/$digest", path)
+            assertNull(body)
+            assertEquals(com.slopus.happy.connection.RequestCategory.File, category)
+            TransportResponse(200, body = bytes)
+        }
+        assertTrue(bytes.contentEquals(api.media("a b", ref)))
+        for (bad in listOf(digest.uppercase(), digest.dropLast(1), "../$digest")) {
+            assertEquals(Block.Unknown("image"), Block.parse(Json.parseToJsonElement(image(bad))))
+        }
     }
 
     @Test fun `a sent message's attachments read as media under its words`() {

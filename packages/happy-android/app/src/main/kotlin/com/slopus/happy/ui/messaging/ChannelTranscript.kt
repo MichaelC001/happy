@@ -33,6 +33,8 @@ import com.slopus.happy.messaging.ChannelMessage
 import com.slopus.happy.messaging.ChannelView
 import com.slopus.happy.messaging.MessagingFile
 import com.slopus.happy.messaging.MessagingFileKind
+import com.slopus.happy.messaging.ServiceMessage
+import com.slopus.happy.conversation.ServiceSaid
 import com.slopus.happy.ui.chat.BubblePalette
 import com.slopus.happy.ui.chat.CopyMenuAction
 import com.slopus.happy.ui.chat.MessageCallbacks
@@ -62,9 +64,16 @@ import com.slopus.happy.ui.conversation.SendFlight
 /** The shared transcript's rows and the channel's authenticated files, indexed by their shared media keys. */
 internal data class ChannelRows(val rows: List<ConversationRow>, val files: Map<MediaRef, MessagingFile>)
 
+/**
+ * [view]'s messages as the shared transcript's rows. A service message is
+ * a line of its own ([ConversationRow.Service]) and ends the run before it;
+ * a joining or leaving is said with the person's name now where [knownName]
+ * has one, else in the message's own words. A deleted one is gone.
+ */
 internal fun channelRows(
     view: ChannelView, me: String?, nameOf: (String) -> String, mediaPrefix: String = view.channel?.id.orEmpty(),
     zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    knownName: (String) -> String? = { null },
 ): ChannelRows {
     val rows = ArrayList<ConversationRow>()
     val files = LinkedHashMap<MediaRef, MessagingFile>()
@@ -88,6 +97,23 @@ internal fun channelRows(
     var previous: ChannelMessage? = null
     var divided = false
     for (message in view.messages) {
+        val service = message.service
+        if (service != null) {
+            if (message.deleted) continue
+            dayOf(message.createdAt, false)
+            val said = service.userId?.let { id ->
+                knownName(id)?.let { name ->
+                    when (service.type) {
+                        ServiceMessage.JOINED -> ServiceSaid.Joined(id, name)
+                        ServiceMessage.LEFT -> ServiceSaid.Left(id, name)
+                        else -> null
+                    }
+                }
+            }
+            rows += ConversationRow.Service("message:${message.id}", message.id, message.text, said, message.createdAt)
+            previous = null
+            continue
+        }
         val own = message.authorUserId == me
         val divider = !divided && !message.deleted && view.dividerSeq?.let { message.seq >= it } == true && !own
         val dawned = dayOf(message.createdAt, divider)
@@ -134,6 +160,7 @@ internal fun channelRows(
 internal fun channelMarkdown(text: String, ids: List<String>, me: String?, nameOf: (String) -> String): List<MarkdownBlock> {
     val blocks = parseMessageMarkdown(text)
     val names = ids.associate { "@${nameOf(it)}" to (if (it == me) SpanStyle.OwnMention else SpanStyle.Mention) }
+    val people = ids.associateBy { "@${nameOf(it)}" }
     if (names.isEmpty()) return blocks
     val pattern = Regex("(?<![\\p{L}\\p{N}_@])(?:${names.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }})(?![\\p{L}\\p{N}_])")
     fun spans(items: List<MarkdownSpan>) = items.flatMap { span ->
@@ -143,7 +170,8 @@ internal fun channelMarkdown(text: String, ids: List<String>, me: String?, nameO
             for (match in pattern.findAll(span.text)) {
                 val start = match.range.first
                 if (start > offset) add(span.copy(text = span.text.substring(offset, start)))
-                add(span.copy(text = match.value, styles = span.styles + names.getValue(match.value)))
+                // The person's own link: a tap opens them where the page opens people ([com.slopus.happy.ui.browser.LocalPersonOpener]).
+                add(span.copy(text = match.value, styles = span.styles + names.getValue(match.value), url = "happy://users/${people.getValue(match.value)}"))
                 offset = match.range.last + 1
             }
             if (offset < span.text.length) add(span.copy(text = span.text.substring(offset)))
@@ -181,7 +209,9 @@ internal fun ChannelTranscript(
     bar: Dp, dock: Dp,
     onEdit: (ChannelMessage) -> Unit,
 ) {
-    val projected = remember(view, me, people, media) { channelRows(view, me, nameOf, media?.namespace ?: view.channel?.id.orEmpty()) }
+    val projected = remember(view, me, people, media) {
+        channelRows(view, me, nameOf, media?.namespace ?: view.channel?.id.orEmpty(), knownName = { id -> people[id]?.name?.takeIf { it.isNotBlank() } })
+    }
     val folded = remember(listState) { FoldHold(listState) }
     var opened by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val rows = remember(projected, opened) { projected.rows.map { if (it is ConversationRow.User && it.key in opened) it.copy(opened = true) else it } }
@@ -230,6 +260,7 @@ internal fun ChannelTranscript(
         mediaOpening = { ref -> opener.state(ref.key) },
         fileDetail = { ref -> projected.files[ref]?.let { channelFileDetail(it) } },
         wallpaper = true,
+        onOpenPerson = actions.onOpenPerson,
         exports = media?.let {
             com.slopus.happy.ui.conversation.MediaExports(
                 exporter,
@@ -246,6 +277,13 @@ internal fun ChannelTranscript(
         personFace = { person ->
             androidx.compose.foundation.layout.Box(Modifier.testTag(ChannelTags.FACE)) { PersonFace(people[person.id], person.id, 28.dp) }
         },
+        // Nobody edits or answers the server's own lines; whoever may delete others' messages may delete them.
+        serviceMenu = { row ->
+            val message = messages[row.messageId]
+            if (message == null || !admin) emptyList() else listOf(
+                CopyMenuAction(resources.getString(R.string.messaging_delete), Ionicon.TrashOutline, ChannelTags.MENU_DELETE) { deleting = message },
+            )
+        },
         personMenu = { row ->
             val message = messages[row.messageId]
             if (message == null) emptyList() else buildList {
@@ -261,7 +299,7 @@ internal fun ChannelTranscript(
         },
     )
     val days = rememberStickyDays()
-    CompositionLocalProvider(LocalStuckDay provides days.stuck) {
+    CompositionLocalProvider(LocalStuckDay provides days.stuck, com.slopus.happy.ui.browser.LocalPersonOpener provides actions.onOpenPerson) {
         ConversationTranscript(
             rows, view.hasOlder && placed, view.loadingOlder, view.olderFailed, listState, bubble, rowActions,
             { actions.onLoadOlder() }, bar, dock, glass, keyboard, flight, folded, place = null,

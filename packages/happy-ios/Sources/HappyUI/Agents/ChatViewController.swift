@@ -5,6 +5,7 @@ import HappyCore
 import HappyLayout
 import HappyWire
 import QuickLook
+import SafariServices
 import UIKit
 import UniformTypeIdentifiers
 
@@ -186,6 +187,8 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     private var linkedAgents: Set<String> = []
     /// File links found not to open here, read as their words.
     private var closedFiles: Set<String> = []
+    /// Only one launch may reach Safari while this chat is visible.
+    private var openingPreview: Task<Void, Never>?
     /// File links being read, so a second tap waits for the first.
     private var openingFiles: Set<String> = []
     private var watch: Watch?
@@ -196,10 +199,20 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     private var accessWatch: Watch?
     private var homeGateWatch: Watch?
     /// In the composer's place where the person's role can't write here
-    /// (`RoleGate`): a cloud viewer.
+    /// (`RoleGate`): a cloud viewer; or where its task takes nothing
+    /// (`TaskAccess`): archived for good, or being archived.
     private let readOnlyNote = UILabel()
     /// Whether the composer shows: nil until the gate is first read.
     private var mayWrite: Bool?
+    /// What this conversation's task is to the person, as home last said;
+    /// nil for no task's.
+    private var taskAccess: TaskAccess?
+    /// Remember the opening even when already a member. Leaving this
+    /// conversation or a refusal must not trigger another join.
+    private var openedTask: TaskAccess?
+    private var readingTask: Task<Void, Never>?
+    /// The join or restore on its way: a send waits for it.
+    private var bringing: Task<Bool, Never>?
     private var headerState: Strings.HeaderStatus.State = .connecting
     private var copied: (id: String, until: Task<Void, Never>)?
     /// The newest row is in view: what arrives keeps it there.
@@ -312,6 +325,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(cancelOpeningPreview), name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(reportFailures), name: UIApplication.didBecomeActiveNotification, object: nil)
         view.backgroundColor = UIColor(Palette.surface)
         introView.accessibilityIdentifier = "intro"
@@ -461,8 +475,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         homeWatch = session.watchHome { [weak self] home in self?.follow(home) }
         if !previewing {
             accessWatch = session.watchAccess { [weak self] in self?.applyGate() }
-            homeGateWatch = session.watchHome { [weak self] _ in self?.applyGate() }
+            homeGateWatch = session.watchHome { [weak self] _ in self?.applyGate(); self?.followTask() }
             applyGate()
+            followTask()
         }
         headerWatch = session.watchHeader { [weak self] state in
             guard let self else { return }
@@ -492,7 +507,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             Task { await conversation.useDrafts(drafts) }
         }
         // A failure card names the models it offers from the catalog.
-        modelsWatch = session.models.watch { [weak self] in self?.reconcileSpeed(); self?.updateChips(); self?.replan() }
+        modelsWatch = session.models.watch { [weak self] in self?.reconcileMode(); self?.updateChips(); self?.replan() }
         session.models.load()
         updateChips()
     }
@@ -564,6 +579,10 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        cancelOpeningPreview()
+        if !previewing, ReviewRequests.isComplete(chat) {
+            ReviewRequests.shared.leaving(self)
+        }
         MessageLiftOverlay.putBack(from: self)
         #if DEBUG
         probe?.observePop()
@@ -1114,7 +1133,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             return updateMeter()
         }
         let wasSettled = settled(chat)
+        let modeChanged = chat.mode != snapshot.mode
         chat = snapshot
+        if modeChanged { reconcileMode() }
         updateToolScreens()
         applyTitle()
         if picked == snapshot.mode { picked = nil }
@@ -1230,13 +1251,12 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         card.focus()
     }
 
-    /// The catalog changed: a speed picked here, or new work's, that its
-    /// account no longer offers goes back to the default, as desktop's
-    /// draft drops it, so the chip and what is sent agree.
-    private func reconcileSpeed() {
-        guard picked != nil || (opensFocused && chat.items.isEmpty),
-              let catalog = session.models.catalog, let mode else { return }
-        let next = catalog.reconcileSpeed(mode)
+    /// Both the catalog and a restored draft can arrive last. Keep the next
+    /// send aligned with the effort shown on the chip in either order.
+    private func reconcileMode() {
+        guard let catalog = session.models.catalog, let mode else { return }
+        var next = catalog.reconcileEffort(mode)
+        if picked != nil || (opensFocused && chat.items.isEmpty) { next = catalog.reconcileSpeed(next) }
         guard next != mode else { return }
         picked = next
         let conversation = conversation
@@ -1744,8 +1764,10 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// Chief of Staff's conversation is the person's own, as any bot's.
     private func applyGate() {
         guard !previewing else { return }
-        let may = session.gate.allows(.contentWrite)
-        guard may != mayWrite else { return }
+        let role = session.gate.allows(.contentWrite)
+        let may = role && taskAccess?.writable != false
+        readOnlyNote.text = !role ? Strings.readOnlyConversation : taskAccess?.state == .archiving ? Strings.taskBeingArchived : Strings.taskArchivedLocked
+        guard may != mayWrite else { return view.setNeedsLayout() }
         mayWrite = may
         card.configuration.isEditable = may
         card.isHidden = !may
@@ -1754,6 +1776,39 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         showHeader(animated: false)
         replan()
         view.setNeedsLayout()
+    }
+
+    // MARK: Task
+
+    /// Opened from anywhere, the task this conversation is its or a
+    /// subtask's takes the person in (`TaskAccess`): one they left joins
+    /// them again, an archived one theirs to restore comes back and joins
+    /// them, and one still being archived is asked again once that ends.
+    /// It shows in their list meanwhile. New work is theirs already.
+    private func followTask() {
+        guard !previewing, newTask == nil, !media.agentId.isEmpty else { return }
+        let engine = session.engine
+        let agentId = media.agentId
+        readingTask?.cancel()
+        readingTask = Task { [weak self] in
+            let access = await engine.taskAccess(agentId: agentId)
+            guard !Task.isCancelled, let self, agentId == media.agentId else { return }
+            if access != taskAccess {
+                taskAccess = access
+                applyGate()
+            }
+            guard let access, access.opens(after: openedTask) else { return }
+            openedTask = access
+            // Install the wait before suspending to write the intent. A
+            // second home update can't cancel an enqueue already started.
+            bringing = Task {
+                let id: String
+                if let pending = access.pendingID { id = pending }
+                else if let intent = await engine.bringIn(access) { id = intent.id }
+                else { return false }
+                return await engine.settled(id, within: .seconds(15))
+            }
+        }
     }
 
     // MARK: Preview
@@ -2008,6 +2063,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         newWorkPanel?.isLocked = true
         Task {
             await store.attentionInput()
+            // Include the first home read if the person sent immediately.
+            await readingTask?.value
+            _ = await bringing?.value
             // New work's first message is drawn at once; the task is made
             // behind it, and a refusal leaves it failed, to retry.
             let accepted = if let skill {
@@ -2356,10 +2414,40 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// call runs (`apply`).
     private func openTool(_ itemId: String) {
         guard !previewing, let item = chat.items.first(where: { $0.id == itemId }), case .tool(let tool) = item.role else { return }
+        if let preview = tool.serverPreview {
+            openPreview(preview, itemId: itemId)
+            return
+        }
         card.blur()
         let screen = AgentToolViewController(session: session, conversation: conversation, agentId: media.agentId, tool: tool)
         toolScreens.add(screen)
         navigationController?.pushViewController(screen, animated: true)
+    }
+
+    @objc private func cancelOpeningPreview() {
+        openingPreview?.cancel()
+        openingPreview = nil
+    }
+
+    private func openPreview(_ preview: ServerPreview, itemId: String) {
+        guard openingPreview == nil else { return }
+        card.blur()
+        openingPreview = Task { [weak self, client = session.client] in
+            let result: Result<URL, ServerPreview.Failure>
+            do { result = .success(try await client.launchPreview(preview)) }
+            catch { result = .failure(error as? ServerPreview.Failure ?? .unavailable) }
+            guard !Task.isCancelled, let self else { return }
+            openingPreview = nil
+            guard viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+                  navigationController?.topViewController === self, presentedViewController == nil,
+                  navigationController?.presentedViewController == nil,
+                  case .tool(let tool)? = chat.items.first(where: { $0.id == itemId })?.role,
+                  tool.serverPreview == preview else { return }
+            switch result {
+            case .success(let url): present(SFSafariViewController(url: url), animated: true)
+            case .failure(let failure): Alerts.show(Strings.ServerPreview.failed, Strings.ServerPreview.message(failure), on: self)
+            }
+        }
     }
 
     /// What a long press on a row does, from either transcript.

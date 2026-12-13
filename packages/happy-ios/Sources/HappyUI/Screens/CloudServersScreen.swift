@@ -11,6 +11,7 @@ import UIKit
 /// The navigation Happy Cloud is presented in, full screen; the
 /// coordinator dismisses it over the account it opened.
 final class CloudNavigationController: UINavigationController, AccountAddingFlow {
+    var desktopSignIn: DesktopSignInViewController?
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { topOrientations }
 }
 
@@ -47,8 +48,8 @@ protocol CloudTyping: UIViewController {
 ///
 /// After the sign-in the screens are the state machine's (`CloudFlowDriver`).
 ///
-/// The account menu's and Settings' Connect start at the first screen's
-/// toggle between Happy Cloud and Self Hosted (`StartViewController`). Back from
+/// The account menu's and Settings' Connect start at the first screen,
+/// whose second button is Sign in to Happy Cloud (`StartViewController`). Back from
 /// Your servers signs the account out, so Continue can use another. A
 /// server shows as `@name`. Only the last sign-in's email and way are kept
 /// on the phone (`CloudLastSignIn`), never its session.
@@ -304,20 +305,21 @@ enum CloudScreens {
         let handle = HappyCloud.handle(server.name)
         let signedIn = try await inTime(handle) { try await flow.signedIn(access: access, grant: grant, installation: .recorded) }
         OnboardingCache.keepTitle(server.title, for: signedIn.origin.value)
-        // This member new to the phone, the server there under another account
-        // or not: a join, which ends where the server lands it (`OnboardingFlow.joined`),
-        // and whose onboarding's Exit goes back to what was open (`cameFrom`).
-        let connections = context.account.agentConnections
-        let member = signedIn.record.userId
-        if member == nil || !connections.accounts.contains(where: { $0.server == signedIn.origin.value && connections.userId(for: $0.id) == member }) {
-            OnboardingFlow.joined.insert(signedIn.origin.value)
-            OnboardingFlow.cameFrom[signedIn.origin.value] = context.account.showsAgentConnections ? connections.activeID.map { .connection($0) } ?? .nothing : .nothing
-        }
         let accounts = context.account
+        let connections = accounts.agentConnections
+        let previous = accounts.showsAgentConnections ? connections.activeID : nil
+        // Hand off only a successful join, keyed by member connection (two may share a server).
+        func keep(_ member: ServerSignInFlow.SignedIn) async throws -> (String, Bool) {
+            await flow.readOnboarding(for: member)
+            let (id, added) = try await inTime(handle) { try await accounts.addServer(member, open: false) }
+            if added || signedIn.needsProfile {
+                OnboardingPresenter.joins[id] = .init(joined: added, profiled: signedIn.needsProfile, previous: previous)
+            }
+            return (id, added)
+        }
         // Its onboarding read first: the server opens on its first step, never on an empty wait.
         guard signedIn.needsProfile else {
-            await flow.readOnboarding(for: signedIn)
-            let (id, added) = try await inTime(handle) { try await accounts.addServer(signedIn, open: false) }
+            let (id, added) = try await keep(signedIn)
             return (id, added, controller)
         }
         guard isShown(controller), let navigation = controller.navigationController else { throw NameNeeded() }
@@ -329,7 +331,6 @@ enum CloudScreens {
         ) { name, photo in
             let named = try await inTime(handle) { try await flow.saveProfile(name, for: signedIn) }
             saved.signedIn = named
-            OnboardingFlow.profiled.insert(named.origin.value)
             guard let photo else { return true }
             return (try? await inTime(handle) { try await flow.saveProfilePhoto(photo, for: named) }) != nil
         }
@@ -345,8 +346,7 @@ enum CloudScreens {
                 appleName = nil
                 if !photoSaved { photoNotePending = true }
                 do {
-                    await flow.readOnboarding(for: named)
-                    let (id, added) = try await inTime(handle) { try await accounts.addServer(named, open: false) }
+                    let (id, added) = try await keep(named)
                     resume(.success((id, added, screen)))
                     for _ in 0..<200 where isShown(screen) && accounts.agentConnections.activeID != id { try? await Task.sleep(for: .milliseconds(25)) }
                 } catch {
@@ -1960,7 +1960,7 @@ final class CloudServersViewController: CloudStageViewController {
 /// (`CloudFlowDriver`), which makes, connects and opens the server; the
 /// form spins meanwhile (`show(busy:)`) and says why a name wasn't taken
 /// (`say`). The picture waits on the phone until the profile is saved
-/// (`OnboardingFlow.serverPictures`).
+/// (`OnboardingPresenter.serverPictures`).
 final class CloudCreateViewController: CloudStageViewController, UITextFieldDelegate {
     override var onboardingStep: AnalyticsEvent.OnboardingStep? { .createServer }
     let picture = CloudPictureSlot(seed: UUID().uuidString, round: false, add: Strings.CloudConnect.setServerPicture,
@@ -2340,8 +2340,10 @@ final class CloudField: UIView {
 /// timeout), `empty` (none: Create your server takes the list's place),
 /// `live` (the account's, under the token),
 /// `create`, `email` and `code` (email's two steps,
-/// the address in `name`), and `invite` (the invite link in `name`, signed
-/// out; `inviteSignedIn` under the token). `http` is where the welcome's
+/// the address in `name`), `invite` (the invite link in `name`, signed
+/// out; `inviteSignedIn` under the token), `start`, `startInstall` and
+/// `startWelcome` (the first screen and what its two buttons open), and
+/// `desktopSignIn` (approving Happy Desktop's sign-in, its state in `name`). `http` is where the welcome's
 /// sign-ins and the invite's requests go. On
 /// `email`, `send` taps Send code once the address is in, and `code` is
 /// then typed into the code step, as a person would: the phone's run
@@ -2452,7 +2454,7 @@ public enum CloudScreensPreview {
         // The first screen, on each side of its toggle; Connect's, with Close;
         // and what each side's Start opens.
         case "start", "startComputer", "connect":
-            let start = StartViewController(context: context, way: screen == "startComputer" ? .computer : .cloud)
+            let start = StartViewController(context: context)
             if screen == "connect" { start.onClose = {} }
             navigation.setViewControllers([start], animated: false)
         case "startWelcome":
@@ -2487,7 +2489,13 @@ public enum CloudScreensPreview {
                 }
             }
         case "startInstall":
-            navigation.setViewControllers([StartViewController(context: context, way: .computer), InstallDesktopViewController(context: context)], animated: false)
+            navigation.setViewControllers([StartViewController(context: context), InstallDesktopViewController(context: context)], animated: false)
+        // Approving Happy Desktop's sign-in, in the state `name` says
+        // (`DesktopSignInViewController.preview`), asking no server.
+        case "desktopSignIn":
+            if let step = DesktopSignInViewController.preview(name ?? "confirm", context: context) {
+                navigation.setViewControllers([step], animated: false)
+            }
         default: break
         }
         AppCoordinator.applyAppearance(to: navigation.navigationBar)

@@ -10,6 +10,8 @@
     <string name="conversation_empty">Brak wiadomości.</string>
     <string name="conversation_read_only">Tą rozmową steruje inny agent i nie przyjmuje ona wiadomości.</string>
     <string name="conversation_archived">Ta rozmowa jest zarchiwizowana.</string>
+    <string name="conversation_task_archived">To zadanie jest zarchiwizowane. Przywrócić je może tylko jego właściciel lub właściciel zespołu.</string>
+    <string name="conversation_task_archiving">Archiwizowanie…</string>
     <string name="conversation_activity_awaiting_answer">Czeka na Twoją odpowiedź</string>
     <string name="conversation_activity_waiting_for_model">Oczekiwanie na model…</string>
     <string name="conversation_activity_thinking">Myśli…</string>
@@ -116,4 +118,16 @@
     <string name="conversation_change_speed">Szybkość %1$s → %2$s</string>
     <string name="conversation_speed_default">Domyślna</string>
     <string name="conversation_speed_fast">Szybka</string>
+    <string name="conversation_failure_details">Szczegóły</string>
+    <string name="conversation_failure_endpoint_url">URL endpointu</string>
+    <string name="conversation_failure_model_sent">Wysłany model</string>
+    <string name="conversation_failure_http_status">Status HTTP</string>
+    <string name="conversation_failure_error_code">Kod błędu</string>
+    <string name="conversation_failure_copy_details">Kopiuj szczegóły</string>
+    <string name="conversation_failure_copied">Skopiowano</string>
+    <string name="conversation_preview_open">Otwórz podgląd · %1$s</string>
+    <string name="conversation_preview_offline">Komputer jest offline.</string>
+    <string name="conversation_preview_upgrade">Aby otworzyć podgląd, zaktualizuj Happy na komputerze.</string>
+    <string name="conversation_preview_no_computer">Z tym czatem nie jest połączony żaden komputer.</string>
+    <string name="conversation_preview_unavailable">Nie udało się otworzyć podglądu. Spróbuj ponownie.</string>
 </resources>

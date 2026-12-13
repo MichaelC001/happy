@@ -12,7 +12,9 @@ import Foundation
 ///   (src/api/webAuth.ts:11), when pasted.
 /// - `happy:///account?<key>`: happy-app's restore screen
 ///   (app/(app)/restore/index.tsx:141) and happy-agent (src/auth.ts:38).
-/// - `happy://direct?<bundle>`: a computer's direct pairing code.
+/// - `happy://direct?<bundle>`: a computer's direct pairing code, and
+///   `https://link.happy.page/#1/direct?<bundle>`, the same code as Happy
+///   Desktop's app link (`PairingLink.appLinkPrefix`).
 public enum HappyCode: Equatable, Sendable {
     /// A computer asking to be connected to a Happy account.
     case terminal(publicKey: Data)
@@ -20,6 +22,8 @@ public enum HappyCode: Equatable, Sendable {
     case account(publicKey: Data)
     /// A computer to pair with directly.
     case agentConnection(PairingLink)
+    /// A desktop requesting a separate Happy Cloud session.
+    case desktopSignIn(DesktopSignInLink)
     /// A team server to sign in to, from Happy Desktop's code.
     case server(ServerLink)
     /// A Happy link whose content is broken, expired or from a newer app.
@@ -37,6 +41,10 @@ public enum HappyCode: Equatable, Sendable {
 
     public init(_ text: String, now: Date = Date()) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix(DesktopSignInLink.prefix) {
+            self = DesktopSignInLink(text).map(Self.desktopSignIn) ?? .notHappy
+            return
+        }
         if PairingLink.isAgentConnection(text) {
             do {
                 self = .agentConnection(try PairingLink(text, now: now))

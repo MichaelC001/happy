@@ -56,6 +56,12 @@ extension Strings {
     public static let forbidden = "You don’t have permission to do that."
     /// In the composer's place where the person's role can't write.
     public static let readOnlyConversation = "You can read this conversation, but you don’t have permission to send messages."
+    /// In the composer's place in an archived task the person may not
+    /// restore (`TaskAccess.locked`).
+    public static let taskArchivedLocked = "This task is archived. Only its owner or a team owner can bring it back."
+    /// In the composer's place while a task's agent cleans up before its
+    /// archive (`TaskAccess.archiving`); it is brought back once that ends.
+    public static let taskBeingArchived = "Being archived…"
     /// A Happy Cloud server's refusals to take a bot away
     /// (`409 system_bot_protected`, `409 last_admin_bot`), plainly; nil
     /// for any other error.
@@ -149,6 +155,14 @@ extension Strings {
     public static let handled = "Handled"
     public static func switchAndContinue(_ target: String) -> String { "Switch to \(target) and continue" }
     public static func switched(_ target: String) -> String { "Switched to \(target)" }
+    /// Its Details: what a team's own endpoint was sent, with Copy.
+    public static let failureDetails = "Details"
+    public static let endpointURL = "Endpoint URL"
+    public static let modelSent = "Model sent"
+    public static let httpStatus = "HTTP status"
+    public static let errorCode = "Error code"
+    public static let copyDetails = "Copy details"
+    public static let copiedDetails = "Copied"
     /// A message that doesn't match the protocol schema, in its place.
     public static let messageFailedToDisplay = "Hey, this message failed to display."
     public static let reportBug = "Report bug"
@@ -330,6 +344,8 @@ extension Strings {
     public static func chipLabel(_ kind: String, _ value: String) -> String { "\(kind): \(value)" }
     /// The lists' names, as desktop labels its panels.
     public static let selectModel = "Select model"
+    /// Under a team endpoint's model: the exact name it is sent as.
+    public static func sentAs(_ wire: String) -> String { "Sent as \(wire)" }
     public static let selectEffort = "Select effort"
     public static let selectSpeed = "Select speed"
     public static let selectEffortAndSpeed = "Select effort and speed"

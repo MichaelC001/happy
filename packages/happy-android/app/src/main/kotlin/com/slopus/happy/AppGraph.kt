@@ -35,6 +35,7 @@ import com.slopus.happy.analytics.AnalyticsSwitch
 import com.slopus.happy.analytics.AnalyticsTarget
 import com.slopus.happy.analytics.accountsOptedOut
 import com.slopus.happy.analytics.AnalyticsAccount
+import com.slopus.happy.analytics.LandsOn
 import com.slopus.happy.analytics.AnalyticsAccounts
 import com.slopus.happy.analytics.OnboardingSurface
 import com.slopus.happy.analytics.CloudJoinVia
@@ -156,6 +157,10 @@ class AppGraph(
     databaseName: String? = HappyDatabase.NAME,
     /** The open agent connection's tunnel, already on its way since the process started; its session takes it. */
     private val startup: StartupLink? = null,
+    /** Tests exercise the Cloud session, a server's sign-in checks and desktop approval against the same in-memory servers. */
+    cloudHttp: OkHttpClient? = null,
+    /** Tests' way to every agent and server, in place of the network. */
+    agentTransport: ((com.slopus.happy.connection.AgentConnectionCredentials) -> com.slopus.happy.connection.Transport)? = null,
 ) {
     private val appContext: Context = context.applicationContext ?: context
 
@@ -179,6 +184,7 @@ class AppGraph(
         context.getSharedPreferences(ServerConfig.PREFS_NAME, Context.MODE_PRIVATE),
         defaultServerUrl,
     )
+    internal val reviewStamps = PrefsReviewStamps(context.getSharedPreferences(PrefsReviewStamps.PREFS_NAME, Context.MODE_PRIVATE))
     val localSettings = LocalSettings(context.getSharedPreferences(LocalSettings.PREFS_NAME, Context.MODE_PRIVATE))
 
     /** Animated Avatars, kept on this phone for every account (not cleared with local settings). */
@@ -486,7 +492,8 @@ class AppGraph(
      * the relay account, kept through a relay sign-out.
      */
     /** Team server sign-in and token refresh (edge SSO): discovery, code exchange, refresh; never follows a redirect. */
-    val serverAuth = ServerAuthClient(okHttp)
+    val serverAuth = ServerAuthClient(cloudHttp ?: okHttp)
+    internal val desktopSignIn = com.slopus.happy.connection.DesktopSignInApi(cloudHttp ?: okHttp)
 
     val agentConnections = AgentConnections(
         serverAuth = serverAuth,
@@ -497,6 +504,7 @@ class AppGraph(
         ),
         registry = context.getSharedPreferences(AgentConnections.REGISTRY_PREFS, Context.MODE_PRIVATE),
         pictures = File(context.filesDir, "agent-avatars"),
+        makeTransport = agentTransport ?: { com.slopus.happy.connection.agentTransport(it.address, it.port, it.publicUrl, it.tailcatAvailable != false) },
     )
 
     /** The label of the last Happy Cloud sign-in on this phone (its email and way, never its session), until Forget. */
@@ -511,7 +519,7 @@ class AppGraph(
             origin = origin,
             api = HappyCloud.api ?: return@let null,
             auth = serverAuth,
-            http = okHttp,
+            http = cloudHttp ?: okHttp,
             report = cloudSignInReport(),
         )
     }?.also { account ->
@@ -837,6 +845,7 @@ class AppGraph(
 
     /** Each agent connection's live link and cached home (AgentSessions). */
     val agentSessions = AgentSessions(
+        onUserMessage = reviewStamps::messageSent,
         connections = agentConnections,
         scope = scope,
         cacheDir = File(appContext.noBackupFilesDir, "agent-connections"),
@@ -847,10 +856,14 @@ class AppGraph(
         chime = CompletionChime(appContext)::play,
         // In the background its notification is what is heard.
         humanSound = { if (messageSound.enabled.value && isForeground.value) humanSound.play() },
-        makeTransport = { startup?.take(it) ?: agentTransport(it.address, it.port, it.publicUrl, it.tailcatAvailable != false) },
+        makeTransport = agentTransport ?: { startup?.take(it) ?: com.slopus.happy.connection.agentTransport(it.address, it.port, it.publicUrl, it.tailcatAvailable != false) },
         toolCallsGrouped = toolCallsGrouped.enabled,
         thinkingShown = thinkingShown.enabled,
         onboardingCache = cloudOnboardingMarks,
+        // The server lands people only on their own Chief of Staff (`landOn: "chief"`).
+        onboardingCompleted = { connectionId, landing ->
+            onboardingWalks.completed(connectionId, if (landing != null) LandsOn.ChiefOfStaff else LandsOn.Home, System.currentTimeMillis())
+        },
         clearPushes = { connectionId, agentId, ids ->
             agentConnections.accounts.value.firstOrNull { it.id == connectionId }?.let { com.slopus.happy.push.clearCloudPushes(appContext, it, agentId, ids) }
         },
@@ -1239,6 +1252,7 @@ class AppGraph(
         val fileCache = accountId(state.credentials)?.let { SessionFileCache.directory(appContext.noBackupFilesDir, it) }
         fileCache?.let { withContext(Dispatchers.IO) { it.mkdirs() } }
         val account = AccountSync(
+            onUserMessage = reviewStamps::messageSent,
             fileCacheDirectory = fileCache,
             http = http,
             okHttp = okHttp,

@@ -62,7 +62,7 @@ actor ClusterServer: AgentTransport {
         let design = MessagingWire.Channel(id: "design", kind: .channel, name: "design", visibility: .private, createdBy: "steve", memberCount: 2, version: "preview")
         let launch = MessagingWire.Channel(id: "launch", kind: .channel, name: "launch", topic: "Friday’s release", visibility: .public, createdBy: "olga", lastSeq: 5, memberCount: 3, version: "preview")
         let direct = MessagingWire.Channel(id: "olga", kind: .dm, name: nil, visibility: .private, dmUserIds: ["olga", "steve"], createdBy: "steve", memberCount: 2, version: "preview")
-        let humans = MessagingWire.Channel(id: "humans", kind: .channel, name: "humans", visibility: .public, createdBy: "steve", lastSeq: 12, memberCount: 4, version: "preview")
+        let humans = MessagingWire.Channel(id: "humans", kind: .channel, name: "humans", visibility: .public, createdBy: "steve", lastSeq: 16, memberCount: 4, version: "preview")
         let spec = MessagingWire.Channel(id: "spec", kind: .dm, name: nil, visibility: .private, dmUserIds: ["olga", "steve"], createdBy: "steve", lastSeq: 18, memberCount: 2, version: "preview")
         let seven = MessagingWire.Channel(id: "seven", kind: .channel, name: "colours", visibility: .public, createdBy: "steve", lastSeq: 7, memberCount: 8, version: "preview")
         let specn = MessagingWire.Channel(id: "specn", kind: .channel, name: "names", visibility: .public, createdBy: "steve", lastSeq: 2, memberCount: 3, version: "preview")
@@ -76,7 +76,7 @@ actor ClusterServer: AgentTransport {
             .init(channel: design, membership: .init(role: .admin, notify: .mentions), read: .init(readSeq: 0, lastSeq: 0, markedUnread: true)),
             .init(channel: launch, membership: .init(notify: .all), read: .init(readSeq: 1, lastSeq: 5, unread: 4)),
             .init(channel: direct, membership: .init(notify: .all), read: .init(readSeq: 0, lastSeq: 0)),
-            .init(channel: humans, membership: .init(notify: .all), read: .init(readSeq: 12, lastSeq: 12)),
+            .init(channel: humans, membership: .init(notify: .all), read: .init(readSeq: 16, lastSeq: 16)),
             .init(channel: trio, membership: .init(notify: .all), read: .init(readSeq: 4, lastSeq: 4)),
             .init(channel: spec, membership: .init(notify: .all), read: .init(readSeq: 18, lastSeq: 18)),
             .init(channel: seven, membership: .init(notify: .all), read: .init(readSeq: 7, lastSeq: 7)),
@@ -102,7 +102,7 @@ actor ClusterServer: AgentTransport {
             guard parts.count >= 4, let item = items.first(where: { $0.id == parts[3] }) else { return nil }
             if parts.count == 4 { return json(item) }
             if parts[4] == "members" {
-                let members = (["general": ["steve", "olga", "sam"], "humans": ["steve", "kirill", "ada", "noor"], "trio": ["steve", "olga", "kirill"], "twin": ["steve", "olga", "kirill"]][item.id] ?? ["steve", "olga"])
+                let members = (["general": ["steve", "olga", "sam"], "humans": ["steve", "kirill", "ada", "noor", "member1"], "trio": ["steve", "olga", "kirill"], "twin": ["steve", "olga", "kirill"]][item.id] ?? ["steve", "olga"])
                     .map { MessagingWire.Member(userId: $0, role: $0 == "steve" ? .admin : .member) }
                 return #"{"members":\#(json(members))}"#
             }
@@ -155,11 +155,19 @@ actor ClusterServer: AgentTransport {
     /// #humans, as the person's phone showed it: a run of three by one
     /// person the day before, the reader's own two short messages and a
     /// screenshot sent alone, another person's picture sent alone and the
-    /// edited line after it, and a long message by one more voice.
+    /// edited line after it, and a long message by one more voice. Service
+    /// lines: the owner joining first; then someone joining (their live
+    /// name over the server's words) and writing, someone the phone
+    /// doesn't know leaving (the server's words), and a generic one.
     private static func humans(_ channelId: String) -> [MessagingWire.Message] {
         let start: Double = 1_796_413_500_000
         func at(_ minutes: Double) -> Double { start + minutes * 60_000 }
+        func service(_ seq: Int, _ type: String, _ userId: String?, _ text: String, at time: Double) -> MessagingWire.Message {
+            .init(id: "hservice\(seq)", channelId: channelId, seq: seq, authorUserId: userId ?? "system", kind: .service, service: .init(type: type, userId: userId),
+                  text: text, createdAt: time, version: "preview")
+        }
         return [
+            service(0, "member.joined", "steve", "Steve joined the server.", at: at(-1441)),
             .init(id: "hone", channelId: channelId, seq: 1, authorUserId: "kirill", text: "Morning! Did the TestFlight build go out?", createdAt: at(-1440), version: "preview"),
             .init(id: "htwo", channelId: channelId, seq: 2, authorUserId: "kirill", text: "I can take the release notes if nobody has.", createdAt: at(-1439), version: "preview"),
             .init(id: "hthree", channelId: channelId, seq: 3, authorUserId: "kirill", text: "Screenshots are in the shared folder.", createdAt: at(-1438), version: "preview"),
@@ -172,6 +180,10 @@ actor ClusterServer: AgentTransport {
             .init(id: "hten", channelId: channelId, seq: 10, authorUserId: "steve", text: "Shipping after lunch. @Noor Haddad will check the notes.", mentions: ["noor"], createdAt: at(31), version: "preview"),
             .init(id: "heleven", channelId: channelId, seq: 11, authorUserId: "kirill", text: "", attachments: [previewFile("strip")], createdAt: at(40), version: "preview"),
             .init(id: "htwelve", channelId: channelId, seq: 12, authorUserId: "kirill", text: "👍", createdAt: at(40.5), version: "preview"),
+            service(13, "member.joined", "member1", "Ines joined the server.", at: at(45)),
+            .init(id: "hfourteen", channelId: channelId, seq: 14, authorUserId: "member1", text: "Hi all, glad to be here!", createdAt: at(45.5), version: "preview"),
+            service(15, "member.left", "jordan", "Jordan Lee left the server.", at: at(50)),
+            service(16, "server.renamed", nil, "The server is now called Happy Team.", at: at(51)),
         ]
     }
 
@@ -1107,10 +1119,8 @@ final class ClusterHarness {
         if alone {
             say("start")
             await pause()
-            (find("start-toggle-cloud", in: window) as? UIControl)?.sendActions(for: .touchUpInside)
-            await pause(1)
-            say("sign up")
-            (find("start-button", in: window) as? UIControl)?.sendActions(for: .touchUpInside)
+            say("sign in to Happy Cloud")
+            (find("start-cloud", in: window) as? UIControl)?.sendActions(for: .touchUpInside)
             await pause(4)
             say("sign in")
             await pause()
@@ -1157,7 +1167,8 @@ final class ClusterHarness {
     /// at its foot with `-bottom`, this far up from it with `-up 400`, an
     /// attachment opened with `-media attachment/sha256:photo`, its settings with `-settings`, its
     /// composer with "@" typed and two files uploading in the transcript with `-compose`;
-    /// a new channel (`-open createchannel`). `show` sets them over home.
+    /// a new channel (`-open createchannel`). `-tapname hservice13` taps a
+    /// service line's person's name; `-tapname hnine -tapindex 1` a message's. `show` sets them over home.
     private func openMessaging(_ open: String, session: Session, arguments: [String], show: ([UIViewController]) -> Void) async {
         guard open.hasPrefix("channel:") else {
             if open == "createchannel" { show([CreateChannelViewController(session: session)]) }
@@ -1184,6 +1195,20 @@ final class ClusterHarness {
         if let up = value("-up", in: arguments).flatMap(Double.init) {
             try? await Task.sleep(for: .seconds(1.5))
             channel.transcript.scroll(toDistanceFromNewest: up)
+        }
+        if let id = value("-tapname", in: arguments) {
+            // A person in row `id` tapped where they are drawn (a service
+            // line's name, or a message's mention, face or name, the
+            // `-tapindex`th of them), as a finger's tap is told
+            // (`ChatPlanView.action(at:)`); each one's answer is logged.
+            try? await Task.sleep(for: .seconds(3))
+            func canvas(in view: UIView) -> ChatPlanView? { view as? ChatPlanView ?? view.subviews.lazy.compactMap { canvas(in: $0) }.first }
+            guard let row = channel.transcript.list.loadedItemViews.compactMap({ $0 as? AgentChatRowView }).first(where: { $0.row.plan.id == id }),
+                  let plan = canvas(in: row), let hits = plan.plan?.hits else { return print("TAPNAME none") }
+            let people = hits.filter { if case .openPerson = $0.action { true } else { false } }.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+            for point in people { print("TAPNAME at=\(point) \(String(describing: plan.action(at: point)))") }
+            let index = value("-tapindex", in: arguments).flatMap(Int.init) ?? 0
+            if people.indices.contains(index), let action = plan.action(at: people[index]) { channel.transcriptTapped(action) }
         }
         if arguments.contains("-measure") {
             // Each own bubble's, picture's and card's trailing edge, from the

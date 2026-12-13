@@ -47,6 +47,7 @@ import com.slopus.happy.agent.AgentApiException
 import com.slopus.happy.agent.AgentEvent
 import com.slopus.happy.agent.AgentLinkStatus
 import com.slopus.happy.agent.AgentSession
+import com.slopus.happy.agent.TaskAccess
 import com.slopus.happy.agent.string
 import com.slopus.happy.agent.chiefOfStaffName
 import com.slopus.happy.chat.obj
@@ -315,7 +316,10 @@ internal fun AgentSession.makeConversation(
     grouped = toolCallsGrouped,
     thinking = thinkingShown,
     partials = { client.messagePartials },
-    sent = { clearPushes(agentId, emptyList()) },
+    sent = {
+        onUserMessage()
+        clearPushes(agentId, emptyList())
+    },
 )
 
 /** Which settings pages this connection has ([com.slopus.happy.ui.connection.SettingsLinks]): a link to any other reads as its words. */
@@ -363,6 +367,13 @@ internal class ConversationHolder(
     val hold: HeldConversations.Hold
     val conversation: Conversation get() = hold.conversation
     private val task: NewTask?
+    private var opened: TaskAccess? = null
+
+    fun followTask(access: TaskAccess) {
+        if (task != null || !access.opensAfter(opened)) return
+        opened = access
+        session.bringIn(access)?.let(conversation::waitForTask)
+    }
 
     init {
         // A new chat that is not this entry's own yet takes the work left unsent, if any.
@@ -527,6 +538,16 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
         LinkOpener.agent(context, computer, app = references::open, opens = references::opens) { url -> nav.openBrowser(route.connectionId, url, conversation.agentId) }
     }
     val kept = rememberKeptMedia(graph, session, conversation.agentId)
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val dark = HappyTheme.colors.dark
+    val previews = remember(session, conversation, lifecycle, context, dark) {
+        if (session.client.cloud) PreviewOpener(
+            scope, session.conversationRequest(conversation.agentId),
+            current = { lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED && graph.openAgentId.value == route.connectionId },
+            browse = { openPreviewTab(context, it, dark) },
+        ) else null
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(previews) { onPauseOrDispose { previews?.pause() } }
     // An older computer's pictures for artifact cards without a still, read whole as the artifact lists do.
     val thumbnails = remember(session) { ArtifactThumbnails(ArtifactClient(session.client), scope) }
     // A team's role writes content; the Chief of Staff too, each member's own conversation with it.
@@ -540,8 +561,13 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
         .collectAsStateWithLifecycle(session.catalog.value.isDraft(conversation.agentId))
     // Pipelines uninstalled for the account: a run's card is only read, opening nothing.
     val pipelinesOff by session.pipelinesTurnedOff.collectAsStateWithLifecycle()
+    // Opened from anywhere, its task takes the person in (TaskAccess): one they left joins them again, an
+    // archived one theirs to restore comes back and joins them, one being archived is asked again once that ends.
+    // Each is asked for once, so one the server refuses isn't asked again whenever the catalog moves.
+    val task by remember(session, conversation) { session.taskAccess(conversation.agentId) }.collectAsStateWithLifecycle(null)
+    LaunchedEffect(holder, task) { task?.let(holder::followTask) }
     // A command's artwork is read and kept as the agent's other pictures are.
-    ProvideLinks(links) { androidx.compose.runtime.CompositionLocalProvider(com.slopus.happy.ui.connection.LocalAgentPictures provides session.pictures) { com.slopus.happy.ui.references.ProvideBusyLinks(references, session.references) {
+    ProvideLinks(links) { androidx.compose.runtime.CompositionLocalProvider(LocalPreviews provides previews, com.slopus.happy.ui.connection.LocalAgentPictures provides session.pictures) { com.slopus.happy.ui.references.ProvideBusyLinks(references, session.references) {
         ConversationScreen(
             state = state,
             opensAttach = route.attach,
@@ -552,6 +578,7 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
             people = people,
             self = self,
             draft = draft,
+            task = task,
             link = link,
             usage = usage,
             onRefreshUsage = session.usage::refresh,
@@ -691,7 +718,7 @@ internal fun rememberKeptMedia(graph: AppGraph, session: AgentSession, agentId: 
                     session.client.send(
                         "GET",
                         ConversationApi.mediaPath(agentId, ref),
-                        headers = mapOf("Range" to MediaPiece.header(span)),
+                        headers = if (ref.imageBlob != null) emptyMap() else mapOf("Range" to MediaPiece.header(span)),
                         category = RequestCategory.File,
                     )
                 },

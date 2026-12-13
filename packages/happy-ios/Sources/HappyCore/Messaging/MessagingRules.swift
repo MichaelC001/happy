@@ -172,7 +172,7 @@ public enum MessagingRules {
                 joined.read.unread = 0
                 joined.read.mentions = 0
                 joined.read.markedUnread = false
-            } else if message.status == .active, message.seq > joined.read.readSeq {
+            } else if message.status == .active, !message.isService, message.seq > joined.read.readSeq {
                 joined.read.unread = min(100, joined.read.unread + 1)
                 if let me, message.mentions.contains(me) { joined.read.mentions = min(100, joined.read.mentions + 1) }
             }
@@ -183,7 +183,7 @@ public enum MessagingRules {
             guard let joined = next.first(where: { $0.id == message.channelId }) else { return .none }
             // An unread message deleted, or a mention edited in or out:
             // the counts are the server's to say.
-            if message.seq > joined.read.readSeq, message.authorUserId != me { return .readChannel(message.channelId) }
+            if message.seq > joined.read.readSeq, message.authorUserId != me, !message.isService { return .readChannel(message.channelId) }
             return .none
         case "messaging.read.updated":
             guard let channelId = payload["channelId"]?.stringValue, let read = decode(payload["read"], MessagingWire.ReadState.self) else { return .reread }
@@ -206,7 +206,7 @@ public enum MessagingRules {
         guard envelope["type"]?.stringValue == "messaging.message.created", let me,
               let value = envelope["payload"]?["message"], let data = try? JSONEncoder().encode(value),
               let message = try? JSONDecoder().decode(MessagingWire.Message.self, from: data),
-              message.authorUserId != me, message.status == .active, now - message.createdAt <= 60_000,
+              message.authorUserId != me, message.status == .active, !message.isService, now - message.createdAt <= 60_000,
               let joined = list.first(where: { $0.id == message.channelId }),
               message.seq > joined.read.lastSeq, message.seq > joined.read.readSeq else { return nil }
         switch joined.membership.notify {
@@ -298,15 +298,45 @@ public enum MessagingRules {
         return found.sorted { $0.0.location < $1.0.location }
     }
 
+    // MARK: Service messages
+
+    /// What a service message says: a type this client knows about a
+    /// person it knows, in its own words with their name as it is now
+    /// ("Ann Lee joined the server."); anything else, the server's `text`.
+    public static func serviceText(_ message: MessagingWire.Message, names: [String: String]) -> String {
+        guard let (_, name, rest) = known(message, names: names) else { return message.text }
+        return name + rest
+    }
+
+    /// The person a service line names and where their name is in its
+    /// words (`serviceText`), which a tap opens; nil for a line in the
+    /// server's words.
+    public static func serviceSubject(_ message: MessagingWire.Message, names: [String: String]) -> (userId: String, range: NSRange)? {
+        guard let (userId, name, _) = known(message, names: names) else { return nil }
+        return (userId, NSRange(location: 0, length: (name as NSString).length))
+    }
+
+    /// A service message this client says its own way: its person, their
+    /// name, and what follows it.
+    private static func known(_ message: MessagingWire.Message, names: [String: String]) -> (userId: String, name: String, rest: String)? {
+        guard let service = message.service, let userId = service.userId, let name = names[userId], !name.isEmpty else { return nil }
+        switch service.type {
+        case "member.joined": return (userId, name, " joined the server.")
+        case "member.left": return (userId, name, " left the server.")
+        default: return nil
+        }
+    }
+
     /// Messages by the same author within five minutes are one run: the
     /// author's name on the first, their face beside the last.
     public static let groupWindow: Double = 5 * 60 * 1000
 
     /// Whether `message` starts a run of its own after `previous`: another
-    /// author's, or one more than five minutes later. ("New messages"
-    /// breaks a run too, where the transcript puts it.)
+    /// author's, one more than five minutes later, or either a service
+    /// message, which never joins a run. ("New messages" breaks a run too,
+    /// where the transcript puts it.)
     public static func startsGroup(_ message: MessagingWire.Message, after previous: MessagingWire.Message?) -> Bool {
-        guard let previous else { return true }
+        guard let previous, !previous.isService, !message.isService else { return true }
         return previous.authorUserId != message.authorUserId || message.createdAt - previous.createdAt > groupWindow
     }
 
@@ -365,8 +395,8 @@ public enum MessagingRules {
     }
 
     /// The first message the person hadn't read when the channel opened:
-    /// someone else's, after `readSeq`. Nil when everything was read.
+    /// someone else's, not a service message, after `readSeq`. Nil when everything was read.
     public static func firstUnread(_ messages: [MessagingWire.Message], readSeq: Int, me: String?) -> String? {
-        messages.first { $0.seq > readSeq && $0.authorUserId != me && $0.status == .active }?.id
+        messages.first { $0.seq > readSeq && $0.authorUserId != me && $0.status == .active && !$0.isService }?.id
     }
 }

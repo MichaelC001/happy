@@ -10,6 +10,8 @@
     <string name="conversation_empty">まだメッセージはありません。</string>
     <string name="conversation_read_only">この会話は別のエージェントが進めているため、メッセージを送れません。</string>
     <string name="conversation_archived">この会話はアーカイブされています。</string>
+    <string name="conversation_task_archived">このタスクはアーカイブされています。復元できるのは所有者またはチームのオーナーだけです。</string>
+    <string name="conversation_task_archiving">アーカイブ中…</string>
     <string name="conversation_activity_awaiting_answer">回答を待っています</string>
     <string name="conversation_activity_waiting_for_model">モデルを待っています…</string>
     <string name="conversation_activity_thinking">思考中…</string>
@@ -116,4 +118,16 @@
     <string name="conversation_change_speed">速度 %1$s → %2$s</string>
     <string name="conversation_speed_default">デフォルト</string>
     <string name="conversation_speed_fast">高速</string>
+    <string name="conversation_failure_details">詳細</string>
+    <string name="conversation_failure_endpoint_url">エンドポイント URL</string>
+    <string name="conversation_failure_model_sent">送信したモデル</string>
+    <string name="conversation_failure_http_status">HTTP ステータス</string>
+    <string name="conversation_failure_error_code">エラーコード</string>
+    <string name="conversation_failure_copy_details">詳細をコピー</string>
+    <string name="conversation_failure_copied">コピーしました</string>
+    <string name="conversation_preview_open">プレビューを開く · %1$s</string>
+    <string name="conversation_preview_offline">コンピュータがオフラインです。</string>
+    <string name="conversation_preview_upgrade">プレビューを開くには、コンピュータで Happy を更新してください。</string>
+    <string name="conversation_preview_no_computer">このチャットに接続されているコンピュータはありません。</string>
+    <string name="conversation_preview_unavailable">プレビューを開けませんでした。もう一度お試しください。</string>
 </resources>
