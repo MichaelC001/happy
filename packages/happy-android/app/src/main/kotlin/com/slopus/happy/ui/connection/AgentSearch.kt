@@ -377,6 +377,7 @@ class AgentSearchWords(
     val people: String = "People",
     /** A found Surface the person isn't in (desktop's "not joined"). */
     val notJoined: String = "not joined",
+    val space: String = "Space",
     /** A found task the person isn't in (desktop's "Task you have not joined"). */
     val taskNotJoined: String = "Task you have not joined",
     /** A day as a row's line says it, "Nov 8", with its time when [time]; an all-day event's ([utc]) is a date the same anywhere. */
@@ -634,6 +635,7 @@ private class SearchNames(feed: AgentFeed, label: (AgentFeedRow) -> String?, sou
                 hit.createdAt.takeIf { it > 0 }?.let { words.day(it, false, false) },
             )
             is SearchHit.Artifact -> words.artifactType(hit.artifactType)
+            is SearchHit.Space -> joined(words.space, words.notJoined.takeIf { !hit.joined })
             is SearchHit.Surface -> (surfaces[hit.surfaceId]?.type ?: hit.surfaceType).takeIf { it in AgentSearchSources.KINDS }?.let(words.surfaceType) ?: words.shared
             is SearchHit.Agent -> joined(
                 when (hit.kind) {
@@ -878,6 +880,7 @@ internal fun searchHitTitle(hit: SearchHit): String = when (hit) {
     is SearchHit.Todo -> hit.text
     is SearchHit.CalendarEvent -> hit.title
     is SearchHit.Artifact -> hit.title
+    is SearchHit.Space -> hit.title
     is SearchHit.Surface -> hit.name
     is SearchHit.Agent -> hit.title
     is SearchHit.Project -> hit.name
@@ -910,6 +913,7 @@ private fun searchHitGlyph(hit: SearchHit): Ionicon = when (hit) {
     is SearchHit.Todo -> Ionicon.CheckmarkCircleOutline
     is SearchHit.CalendarEvent -> Ionicon.CalendarOutline
     is SearchHit.Artifact -> artifactGlyph(hit.artifactType)
+    is SearchHit.Space -> Ionicon.LayersOutline
     is SearchHit.Surface -> RowTile.surface(hit.surfaceType).first
     is SearchHit.Agent -> if (hit.kind == "bot") Ionicon.PersonCircleOutline else Ionicon.ChatbubbleEllipsesOutline
     is SearchHit.Project, is SearchHit.Workspace -> Ionicon.FolderOutline

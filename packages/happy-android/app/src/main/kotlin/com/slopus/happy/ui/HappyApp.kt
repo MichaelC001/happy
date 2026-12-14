@@ -1,5 +1,6 @@
 package com.slopus.happy.ui
 
+import com.slopus.happy.ui.spaces.openSpace
 import androidx.annotation.StringRes
 import com.slopus.happy.analytics.AnalyticsReasons
 import com.slopus.happy.connection.PairingStart
@@ -175,7 +176,10 @@ fun HappyApp(graph: AppGraph, onNavigationReady: (NavHostController) -> Unit = {
             // Happy URLs (edge SSO §7): external ones only on their own installation's connection.
             val happyLinks = rememberHappyLinks(graph, nav, agent)
             // Every scanner, signed in or out, sends happy://direct? codes here.
-            CompositionLocalProvider(LocalAgentPairing provides connectAgent, LocalServerSignIn provides signInToServer, LocalHappyLinks provides happyLinks) {
+            val connections by graph.agentConnections.accounts.collectAsStateWithLifecycle()
+            val openSpaces = com.slopus.happy.ui.spaces.rememberOpenedSpaces(graph, nav, connections.firstOrNull { it.id == agent })
+            CompositionLocalProvider(LocalAgentPairing provides connectAgent, LocalServerSignIn provides signInToServer, LocalHappyLinks provides happyLinks,
+                com.slopus.happy.ui.spaces.LocalOpenedSpaces provides openSpaces) {
               // Happy Cloud's sign-in or servers (the first screen's Start on Happy Cloud).
               val cloud = rememberCloudConnect(graph, nav)
               // Add (the first screen's Connect, the account menu's Add): scan, then route the code.
@@ -192,7 +196,6 @@ fun HappyApp(graph: AppGraph, onNavigationReady: (NavHostController) -> Unit = {
               CompositionLocalProvider(LocalAddFlow provides add, LocalCloudConnect provides cloud, com.slopus.happy.ui.connection.LocalConnect provides connect, com.slopus.happy.ui.connection.LocalCloudWaitlist provides openWaitlist) {
                 // Links: through the open agent connection in its browser, or as ever on a Happy account.
                 ProvideLinks(rememberLinks(graph, nav, agent)) {
-                val connections by graph.agentConnections.accounts.collectAsStateWithLifecycle()
                 val announcements = connections.filter { it.waitlistNotice && it.access == ServerAccess.Active && !it.sessionEnded }.mapNotNull { account ->
                     val handle = HappyCloud.handle(account.server) ?: return@mapNotNull null
                     waitlistAnnouncement(account.id, handle, open = { nav.continueCloudWaitlist(graph, account) }, dismiss = {
@@ -229,6 +232,7 @@ fun HappyApp(graph: AppGraph, onNavigationReady: (NavHostController) -> Unit = {
                                 onSettings = { go.open(MainPanelKey.SETTINGS) { nav.navigate(SettingsRoute()) } },
                                 onSettingsRow = { row -> go.open(null) { nav.openAgentSettingsRow(account.id, row) } },
                                 onOpenArtifacts = { go.open(MainPanelKey.ARTIFACTS) { nav.navigate(AgentArtifactsRoute(account.id)) } },
+                                onOpenSpace = { id, preview -> nav.openSpace(com.slopus.happy.ui.spaces.SpaceRoute(account.id, id, preview)) },
                                 onOpenSurface = { go.open(MainPanelKey.surface(it.id)) { nav.openSurface(graph, account.id, it.id) } },
                                 onOpenPlugins = { go.open(MainPanelKey.PLUGINS) { nav.navigate(com.slopus.happy.ui.plugins.PluginsRoute(account.id)) } },
                                 onOpenPipelines = { go.open(MainPanelKey.PIPELINES) { nav.navigate(com.slopus.happy.ui.pipelines.PipelinesRoute(account.id)) } },
@@ -270,7 +274,9 @@ fun HappyApp(graph: AppGraph, onNavigationReady: (NavHostController) -> Unit = {
                 } else {
                     null
                 }
-                val onboarding = com.slopus.happy.ui.gates.rememberCloudOnboarding(graph, agent.takeUnless { needsProfile })
+                // A server whose home waits for a computer's setup (AgentSession.awaitComputerSetup) has no onboarding here
+                // meanwhile: no steps over home, no cover, and nothing completed from this phone. It comes with home.
+                val onboarding = com.slopus.happy.ui.gates.rememberCloudOnboarding(graph, agent.takeUnless { needsProfile || opened?.awaitsSetup == true })
                 TabletShell(graph, nav, hasHome = open != OpenAccount.None, sidebar = home, drawer = drawer) {
                     // Inside the shell: on the split, what the call opens is the main panel's new root.
                     CallScreenEffect(graph.calls, nav, open)
@@ -342,6 +348,7 @@ fun HappyApp(graph: AppGraph, onNavigationReady: (NavHostController) -> Unit = {
 private fun agentPlaceRoute(connectionId: String, row: AgentFeedRow): Any? = when (row) {
     is AgentFeedRow.Feed -> AgentFeedRoute(connectionId)
     AgentFeedRow.Artifacts -> AgentArtifactsRoute(connectionId)
+    is AgentFeedRow.OpenSpace -> com.slopus.happy.ui.spaces.SpaceRoute(connectionId, row.id, row.preview)
     AgentFeedRow.Plugins -> com.slopus.happy.ui.plugins.PluginsRoute(connectionId)
     AgentFeedRow.Pipelines -> com.slopus.happy.ui.pipelines.PipelinesRoute(connectionId)
     else -> null
@@ -390,7 +397,7 @@ private fun rememberLinks(graph: AppGraph, nav: NavHostController, agent: String
         val dark = HappyTheme.colors.dark
         // A share link opens on its own agent connection, or says it isn't one of this phone's.
         return remember(system, dark, happy) {
-            LinkOpener.legacy(context, system, dark) { url -> com.slopus.happy.agent.HappyShareLinks.parse(url) != null && happy?.open(url, "") == true }
+            LinkOpener.legacy(context, system, dark) { url -> (com.slopus.happy.agent.HappyShareLinks.parse(url) != null || com.slopus.happy.agent.CloudWebLinks.parse(url) != null) && happy?.open(url, "") == true }
         }
     }
     val computer = computerName(graph, agent)

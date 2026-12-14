@@ -109,10 +109,12 @@ import com.slopus.happy.chat.AgentState
 import com.slopus.happy.sync.SendOptions
 import com.slopus.happy.sync.SendResult
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -493,7 +495,6 @@ class AppGraph(
      */
     /** Team server sign-in and token refresh (edge SSO): discovery, code exchange, refresh; never follows a redirect. */
     val serverAuth = ServerAuthClient(cloudHttp ?: okHttp)
-    internal val desktopSignIn = com.slopus.happy.connection.DesktopSignInApi(cloudHttp ?: okHttp)
 
     val agentConnections = AgentConnections(
         serverAuth = serverAuth,
@@ -539,6 +540,9 @@ class AppGraph(
             }
         }
     }
+
+    /** A computer signing this phone in to its Happy Cloud server ([com.slopus.happy.connection.PhoneCode]), asked of the configured API only. */
+    internal val phoneSignIn = cloudAccount?.let { com.slopus.happy.connection.PhoneSignInApi(cloudHttp ?: okHttp, it.api) }
 
     /**
      * The open agent connection's id, or null when a Happy account (or
@@ -659,7 +663,35 @@ class AppGraph(
     /** Starts connecting the agent behind a `happy://direct?` code, replacing any unfinished pairing. */
     fun startAgentPairing(code: String, start: PairingStart) {
         agentPairingState.value?.close()
-        agentPairingState.value = PairingFlow(scope, agentConnections, deviceName, start, surface = signInSurface()).also { it.start(code) }
+        // Confirmed on both sides, it opens: no Done, and never back to the screen the code was scanned from.
+        lateinit var flow: PairingFlow
+        flow = PairingFlow(scope, agentConnections, deviceName, start, surface = signInSurface(), open = { openPaired(flow, it.id) })
+        agentPairingState.value = flow
+        flow.start(code)
+    }
+
+    /**
+     * Opens the connection [flow] just kept, only while [flow] is still the
+     * pairing on screen, and says whether it is the open account once that
+     * settles: an open that is refused, or takes longer than
+     * [PAIRED_OPEN_MILLIS], is not.
+     */
+    private suspend fun openPaired(flow: PairingFlow, id: String): Boolean {
+        if (agentPairingState.value !== flow) return false
+        withTimeoutOrNull(PAIRED_OPEN_MILLIS) { open(id).join() }
+        return (openState.value as? OpenAccount.Agent)?.id == id
+    }
+
+    /**
+     * Opens the Happy Cloud server [id] a computer just signed this phone in
+     * to ([com.slopus.happy.connection.PhoneCode]), in place of a page
+     * saying so. Not the screen's own work, so leaving that screen meanwhile
+     * doesn't stop it. The answer is whether it is the open account once
+     * that settles, as [openPaired]'s.
+     */
+    fun openSignedIn(id: String): Deferred<Boolean> = scope.async {
+        withTimeoutOrNull(PAIRED_OPEN_MILLIS) { open(id).join() }
+        (openState.value as? OpenAccount.Agent)?.id == id
     }
 
     /** The pairing screen left. */
@@ -1302,6 +1334,9 @@ private const val TAG = "AppGraph"
 
 /** How long a switch may take to show before its `account_switched` is let go. */
 private const val SWITCH_SETTLE_MILLIS = 5_000L
+
+/** How long a connection paired just now may take to open before its page stops spinning and offers Done. */
+private const val PAIRED_OPEN_MILLIS = 10_000L
 
 /** Where older builds kept Happy Cloud's offer (its switch, the first screen's taps); deleted at start. */
 private const val RETIRED_HAPPY_CLOUD_PREFS_NAME = "happy-cloud"

@@ -41,6 +41,21 @@ final class SidebarList: UIView {
     var onIntent: ((Row) -> Void)?
     /// What a hold on the row offers, in groups; nil for a row that has nothing.
     var menu: ((Row) -> [[MenuItem]]?)?
+    /// One action behind the shortcut’s swipe, its menu and VoiceOver.
+    var spaceRemoval: ((Row) -> MenuItem?)?
+
+    private func menuGroups(_ row: Row) -> [[MenuItem]] {
+        if row.openSpace != nil {
+            guard !inactive(row), let remove = spaceRemoval?(row) else { return [] }
+            return [[MenuItem(title: remove.title, icon: remove.icon) { [weak self] in
+                guard let self, !inactive(row) else { return }
+                removing.insert(row.id)
+                closeSwipe()
+                remove.run()
+            }]]
+        }
+        return menu?(row) ?? []
+    }
     /// What a hold shows of the row over its menu: its conversation, read
     /// only, or nothing for a row that has none.
     var preview: ((Row) -> UIViewController?)?
@@ -109,6 +124,13 @@ final class SidebarList: UIView {
     private var waiters: [CheckedContinuation<Void, Never>] = []
     /// The row standing swiped open, if one is.
     private weak var swiped: SidebarItemView?
+    /// The swipe closes before the exit animation finishes. A second tap,
+    /// hold or accessibility activation must not reopen a departing Space.
+    private var removing = Set<String>()
+
+    private func inactive(_ row: Row) -> Bool {
+        row.openSpace != nil && (removing.contains(row.id) || !(heldRows ?? rows).contains { $0.id == row.id })
+    }
     /// The row a finger carries, and the one being set down after it.
     private var carry: Carry?
     private var landing: String?
@@ -264,6 +286,9 @@ final class SidebarList: UIView {
     /// list takes them in one apply, touching only the rows that changed.
     func apply(_ rows: [Row]) {
         dispatchPrecondition(condition: .onQueue(.main))
+        // Even when the visible list is frozen for a carry, acknowledge
+        // removals now. The landing applies heldRows without calling apply.
+        if !removing.isEmpty { removing.formIntersection(rows.map(\.id)) }
         // A row in a finger's hand stays where the finger put it: what came
         // meanwhile shows once it is set down.
         guard carry == nil, landing == nil else {
@@ -632,24 +657,24 @@ final class SidebarList: UIView {
 
     /// A press began on `view`'s row.
     func pressed(_ view: SidebarItemView) {
-        guard onSelect != nil, hold == nil, swiped == nil, carry == nil else { return }
+        guard onSelect != nil, hold == nil, swiped == nil, carry == nil, !inactive(view.row) else { return }
         onIntent?(view.row)
     }
 
     /// Whether a press lights `row`: it opens something.
     func lightsOnPress(_ row: Row) -> Bool {
-        guard hold == nil, swiped == nil, carry == nil else { return false }
+        guard hold == nil, swiped == nil, carry == nil, !inactive(row) else { return false }
         return row.kind == .section ? false : onSelect != nil
     }
 
     /// A tap on `view` at `point`, in the view.
     func tap(_ view: SidebarItemView, at point: CGPoint) {
         // The touch that opened a hold, let go: the hold stays and that is all.
-        guard hold == nil, carry == nil, CACurrentMediaTime() - carriedAt > 0.3 else { return }
+        guard hold == nil, carry == nil, !inactive(view.row), CACurrentMediaTime() - carriedAt > 0.3 else { return }
         // A row stands swiped open: a tap on its action does it, any other
         // tap only puts it back.
         if let open = swiped {
-            if open === view, view.isOnAction(point) { archive(view) } else { closeSwipe() }
+            if open === view, view.isOnAction(point) { performSwipeAction(view) } else { closeSwipe() }
             return
         }
         let row = view.row
@@ -672,7 +697,7 @@ final class SidebarList: UIView {
     /// under the finger at `point`, in this view.
     func openHold(_ view: SidebarItemView, at point: CGPoint? = nil) {
         closeSwipe()
-        guard hold == nil, carry == nil, let window else { return }
+        guard hold == nil, carry == nil, !inactive(view.row), let window else { return }
         let row = view.row
         // A pinned task or a group shows its menu first: moving the held
         // finger lifts it then.
@@ -680,7 +705,7 @@ final class SidebarList: UIView {
             lift(view, at: point ?? view.convert(CGPoint(x: view.box.midX, y: view.box.midY), to: self))
             return
         }
-        let items = menu?(row) ?? []
+        let items = menuGroups(row)
         let preview = preview?(row)
         guard !items.isEmpty || preview != nil else { return }
         Haptics.play(.hold)
@@ -706,14 +731,14 @@ final class SidebarList: UIView {
     /// What VoiceOver offers on `row`: its hold's menu, and Archive where
     /// it swipes.
     func actions(for view: SidebarItemView) -> [UIAccessibilityCustomAction] {
-        var actions = (menu?(view.row) ?? []).joined().map { item in
+        var actions = menuGroups(view.row).joined().map { item in
             UIAccessibilityCustomAction(name: item.title, image: Glyphs.image(item.icon)) { _ in
                 item.run()
                 return true
             }
         }
         let row = view.row
-        if swipes(row) {
+        if row.openSpace == nil, swipes(row) {
             actions.append(UIAccessibilityCustomAction(name: Strings.archive) { [weak self] _ in
                 self?.onArchive?(row)
                 return true
@@ -724,10 +749,12 @@ final class SidebarList: UIView {
 
     // MARK: Swipe
 
-    /// Whether `row` swipes to Archive: a bot or task the person may archive,
-    /// on a list that archives.
+    /// A Space only exposes local shortcut removal. Archive belongs to
+    /// tasks and bots on a list with permission to archive them.
     func swipes(_ row: Row) -> Bool {
-        onArchive != nil && row.canArchive && SidebarReorder.archivable(row) && hold == nil && carry == nil
+        guard hold == nil, carry == nil else { return false }
+        if row.openSpace != nil { return !inactive(row) && spaceRemoval != nil }
+        return onArchive != nil && row.canArchive && SidebarReorder.archivable(row)
     }
 
     /// A swipe began on `view`: any other row standing open closes.
@@ -738,7 +765,7 @@ final class SidebarList: UIView {
 
     /// The finger let go of `view`'s swipe.
     func swipeEnded(_ view: SidebarItemView, outcome: SidebarSwipeLayout.Outcome) {
-        switch outcome {
+        switch view.row.openSpace != nil && outcome == .full ? .open : outcome {
         case .closed:
             view.setReveal(0, full: false, animated: true)
             if swiped === view { swiped = nil }
@@ -746,17 +773,33 @@ final class SidebarList: UIView {
             view.setReveal(SidebarSwipeLayout.reveal(.open, width: view.box.width), full: false, animated: true)
             swiped = view
         case .full:
-            archive(view)
+            performSwipeAction(view)
         }
     }
 
-    /// Archives `view`'s row: its action fills it, then it goes as the
+    /// Acts on `view`'s row: its action fills it, then it goes as the
     /// list loses it. One the list still has a moment later (the phone
     /// could not keep the archive) closes again.
-    private func archive(_ view: SidebarItemView) {
+    private func performSwipeAction(_ view: SidebarItemView) {
         let row = view.row
+        let remove = row.openSpace == nil ? nil : spaceRemoval?(row)
+        if row.openSpace != nil {
+            guard remove != nil, !inactive(row) else { return closeSwipe() }
+            removing.insert(row.id)
+        }
         if swiped === view { swiped = nil }
         Haptics.play(.putAway)
+        if let remove {
+            // The action belongs to the original shortcut even if scrolling
+            // reuses its view during the animation. A recycled view must not
+            // hold that shortcut's interaction lock.
+            view.setReveal(view.box.width, full: true, animated: true) { [weak self, view] in
+                guard let self, removing.contains(row.id) else { return }
+                if view.row.id != row.id { removing.remove(row.id) }
+                remove.run()
+            }
+            return
+        }
         view.setReveal(view.box.width, full: true, animated: true) { [weak self, weak view] in
             self?.onArchive?(row)
             Task { @MainActor [weak self, weak view] in
@@ -771,6 +814,11 @@ final class SidebarList: UIView {
     func closeSwipe(animated: Bool = true) {
         swiped?.setReveal(0, full: false, animated: animated)
         swiped = nil
+    }
+
+    func recycled(_ view: SidebarItemView) {
+        if swiped === view { swiped = nil }
+        view.setReveal(0, full: false, animated: false)
     }
 
     // MARK: Carry

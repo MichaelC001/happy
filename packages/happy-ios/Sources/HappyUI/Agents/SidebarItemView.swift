@@ -15,7 +15,7 @@ import UltraView
 /// rounded where the row ends the card, iOS's grey highlight under a
 /// finger and while its screen comes in, a new row's tint and pulse.
 ///
-/// A row that can be archived swipes toward its leading edge
+/// A shortcut or a row that can be archived swipes toward its leading edge
 /// (`SidebarSwipeLayout`): what it draws slides inside its card, over the
 /// red action the swipe uncovers, both clipped to the card while it moves.
 @MainActor
@@ -152,6 +152,7 @@ final class SidebarItemView: ListRowView, UIGestureRecognizerDelegate {
 
     func apply(_ next: SidebarItem, transition: ListTransition) {
         let previous = item.entry.row
+        if previous.id != next.entry.row.id, reveal > 0 { item.owner?.recycled(self) }
         // The view was made from `item`'s node: only another one draws
         // anew. A row that changed only what isn't drawn keeps it.
         let fresh = next.node !== item.node
@@ -161,6 +162,7 @@ final class SidebarItemView: ListRowView, UIGestureRecognizerDelegate {
         applyTitleBand(next.entry, fresh: fresh)
         selected = next.entry.drawing.selected
         let row = next.entry.row
+        action.configure(removesShortcut: row.openSpace != nil)
         let tint = Self.tint(row)
         if shownMark.map({ $0.mark != row.mark || $0.tint != tint?.key }) ?? true {
             applyMark(row, tint: tint)
@@ -382,12 +384,16 @@ final class SidebarItemView: ListRowView, UIGestureRecognizerDelegate {
             swipeStart = reveal
             pressed = false
         case .changed:
-            let shown = SidebarSwipeLayout.shown(swipeStart - gesture.translation(in: self).x, width: width)
+            let shown = SidebarSwipeLayout.shown(swipeStart - gesture.translation(in: self).x, width: width, revealOnly: row.openSpace != nil)
             let full = SidebarSwipeLayout.isFull(shown, width: width)
             if full, !revealFull { Haptics.play(.armed) }
             // The label crosses to the content's edge on a spring; the rest follows the finger.
             setReveal(shown, full: full, animated: full != revealFull)
         case .ended, .cancelled, .failed:
+            if row.openSpace != nil, gesture.state != .ended {
+                owner.swipeEnded(self, outcome: swipeStart > 0 ? .open : .closed)
+                return
+            }
             let velocity = gesture.state == .ended ? -gesture.velocity(in: self).x : 0
             let outcome = SidebarSwipeLayout.release(reveal: reveal, velocity: velocity, width: width)
             owner.swipeEnded(self, outcome: outcome)

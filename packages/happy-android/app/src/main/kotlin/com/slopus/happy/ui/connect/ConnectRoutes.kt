@@ -1,6 +1,6 @@
 package com.slopus.happy.ui.connect
 
-import com.slopus.happy.ui.connection.openDesktopSignIn
+import com.slopus.happy.ui.connection.openPhoneSignIn
 import com.slopus.happy.ui.connection.CloudInviteRoute
 import com.slopus.happy.ui.connection.CloudInviteWatch
 import com.slopus.happy.ui.connection.CloudInvites
@@ -127,12 +127,12 @@ fun DeepLinkEffect(
         // Left waiting for the account that opens: its stack takes it.
         if (link is DeepLink.Terminal && link.publicKey != null && !signedIn && openHappyAccount()) return@LaunchedEffect
         if (!DeepLinks.consume(link)) return@LaunchedEffect
-        if (link is DeepLink.Instance || link is DeepLink.OnConnection) {
+        if (link is DeepLink.Instance || link is DeepLink.OnCloudServer || link is DeepLink.OnConnection) {
             onHappyLink?.invoke(link)
             return@LaunchedEffect
         }
-        if (link is DeepLink.DesktopSignIn) {
-            if (cloudInvites) nav.openDesktopSignIn(link.code)
+        if (link is DeepLink.PhoneSignIn) {
+            if (cloudInvites) nav.openPhoneSignIn(link.code)
             return@LaunchedEffect
         }
         if (link is DeepLink.AgentPairing) {
@@ -177,7 +177,7 @@ fun DeepLinkEffect(
             is DeepLink.Session -> onOpenSession?.invoke(link.id)
             is DeepLink.Screen -> nav.navigate(link.route)
             DeepLink.Home -> nav.popBackStack(HomeRoute, inclusive = false)
-            is DeepLink.DesktopSignIn, is DeepLink.AgentPairing, is DeepLink.Instance, is DeepLink.OnConnection, is DeepLink.GuestInvite, is DeepLink.CloudServerInvite, is DeepLink.CloudServer, DeepLink.CloudServers -> Unit
+            is DeepLink.PhoneSignIn, is DeepLink.AgentPairing, is DeepLink.Instance, is DeepLink.OnCloudServer, is DeepLink.OnConnection, is DeepLink.GuestInvite, is DeepLink.CloudServerInvite, is DeepLink.CloudServer, DeepLink.CloudServers -> Unit
         }
     }
 }

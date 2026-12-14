@@ -34,6 +34,11 @@ sealed interface AgentFeedRow {
         override val key get() = "artifacts"
     }
 
+    /** One Space opened in the current account, regardless of version or preview mode. */
+    data class OpenSpace(val id: String, val title: String, val preview: Boolean) : AgentFeedRow {
+        override val key get() = "space-$id"
+    }
+
     /** Desktop's Plugins row under Artifacts, where the connection has plugins: those installed and the rest it offers. */
     data object Plugins : AgentFeedRow {
         override val key get() = "plugins"
@@ -159,7 +164,7 @@ sealed interface AgentFeedRow {
 
 /** One of home's fixed places, a page of the phone's own: Activity, Artifacts, Plugins or Pipelines. */
 val AgentFeedRow.homePage: Boolean
-    get() = this is AgentFeedRow.Feed || this == AgentFeedRow.Artifacts || this == AgentFeedRow.Plugins ||
+    get() = this is AgentFeedRow.Feed || this == AgentFeedRow.Artifacts || this is AgentFeedRow.OpenSpace || this == AgentFeedRow.Plugins ||
         this == AgentFeedRow.Pipelines
 
 enum class ConversationKind { Bot, Task, Project, Subtask }
@@ -197,12 +202,12 @@ sealed interface FolderMark {
 
 /** Home's sections; [Tasks] is Recent, and each pin group is a [Pinned] section of its own. */
 enum class AgentFeedSection(val key: String) {
-    Places("places"), Bots("bots"), Pinned("pinned"), Tasks("tasks"), Projects("projects"),
+    Spaces("spaces"), Places("places"), Bots("bots"), Pinned("pinned"), Tasks("tasks"), Projects("projects"),
     /** Happy Messaging's, each under its title: the person's channels, then their DMs. */
     Channels("channels"), DirectMessages("dms");
 
-    /** A section with its title over it (the messaging ones); the rest have none, as on iOS. */
-    val titled: Boolean get() = this == Channels || this == DirectMessages
+    /** A section with its title over it (opened Spaces and messaging); the rest have none, as on iOS. */
+    val titled: Boolean get() = this == Spaces || this == Channels || this == DirectMessages
 }
 
 /** What home shows for an agent connection. [loaded] is false until a snapshot (cached or read) is in. */
@@ -212,6 +217,8 @@ data class AgentFeed(
     val rows: List<AgentFeedRow> = emptyList(),
     /** The person's pins as shown, changes made here included; null where the server has none (no Pin to offer). */
     val pins: TaskPins? = null,
+    /** Enables remote Space search results even when no Space is open. */
+    val spaces: Boolean = false,
 ) {
     val conversations: List<AgentFeedRow.Conversation> get() = rows.filterIsInstance<AgentFeedRow.Conversation>()
 
@@ -268,6 +275,7 @@ data class AgentFeed(
             returned: Map<String, Long> = emptyMap(),
             /** Happy Messaging's channels and DMs, where the server has it: their sections after everything else. */
             messaging: com.slopus.happy.messaging.MessagingList? = null,
+            spaces: Boolean = false,
         ): AgentFeed {
             if (!catalog.loaded) return Empty
             val removed = intents.removed
@@ -457,7 +465,7 @@ data class AgentFeed(
                 }
                 rows += AgentFeedRow.MessagingAdd(AgentFeedSection.DirectMessages)
             }
-            return AgentFeed(loaded = true, rows = rows, pins = pins)
+            return AgentFeed(loaded = true, rows = rows, pins = pins, spaces = spaces)
         }
 
         /**

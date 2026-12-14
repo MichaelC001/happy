@@ -114,8 +114,9 @@ class ConnectFlow internal constructor(
     /**
      * A scanned code, where [ScanRoute] sends it, the table every scanner
      * shares: this flow's own is approved, a pairing code pairs, a server's
-     * code signs in to it, a Happy Cloud invite opens on its invite as the
-     * same link from anywhere else does, and anything else is an alert
+     * code signs in to it, a Happy Cloud invite opens on its invite and a
+     * link to what a server holds on that server, as the same link from
+     * anywhere else does, and anything else is an alert
      * naming where it belongs.
      */
     internal suspend fun route(text: String, start: PairingStart) = open(ScanRoute.of(text, kind), start)
@@ -146,13 +147,17 @@ class ConnectFlow internal constructor(
                 }
             }
             // Neither is a pairing: its own screen opens, and onboarding's steps are told again.
-            is ScanRoute.DesktopSignIn -> {
+            is ScanRoute.PhoneSignIn -> {
                 OnboardingSteps.pairClosed()
-                DeepLinks.offer(DeepLink.DesktopSignIn(route.code))
+                DeepLinks.offer(DeepLink.PhoneSignIn(route.code))
             }
             is ScanRoute.CloudInvite -> {
                 OnboardingSteps.pairClosed()
                 DeepLinks.offer(DeepLink.CloudServerInvite(route.link))
+            }
+            is ScanRoute.Open -> {
+                OnboardingSteps.pairClosed()
+                DeepLinks.offer(route.link)
             }
             is ScanRoute.Problem -> alert = when (route.problem) {
                 ScanProblem.AccountNeedsPhone -> Alert(messages.accountSignedOutTitle, messages.accountSignedOut, listOf(AlertButton(okTitle)))
@@ -162,6 +167,7 @@ class ConnectFlow internal constructor(
                 ScanProblem.AccountElsewhere -> errorAlert(messages.accountElsewhere)
                 ScanProblem.ServerInvalid -> errorAlert(messages.serverInvalid)
                 ScanProblem.ServerScanOnly -> errorAlert(messages.serverScanOnly)
+                ScanProblem.Retired -> errorAlert(messages.retired)
             }
         }
     }
@@ -203,6 +209,7 @@ internal data class ScanMessages(
     val serverInvalid: String = "",
     val serverAtPath: String = "",
     val serverScanOnly: String = "",
+    val retired: String = "",
 ) {
     /** What a scan that couldn't run says, by [reason]. */
     fun failure(reason: ScanFailure) = when (reason) {
@@ -325,6 +332,7 @@ private fun rememberConnectFlow(
         serverInvalid = stringResource(R.string.team_server_code_invalid),
         serverAtPath = stringResource(R.string.team_server_code_path),
         serverScanOnly = stringResource(R.string.team_server_code_scan_only),
+        retired = stringResource(R.string.scan_retired_sign_in),
     )
     flow.scanner = rememberQrScanner()
     flow.connectAgent = LocalAgentPairing.current

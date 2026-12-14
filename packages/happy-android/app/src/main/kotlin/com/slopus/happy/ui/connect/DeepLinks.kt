@@ -4,7 +4,7 @@ import android.content.Intent
 import com.slopus.happy.agent.HappyLink
 import com.slopus.happy.agent.HappyUrls
 import com.slopus.happy.connection.CloudInviteLink
-import com.slopus.happy.connection.DesktopCode
+import com.slopus.happy.connection.PhoneCode
 import com.slopus.happy.connection.PairingLink
 import com.slopus.happy.guest.GuestInvitation
 import com.slopus.happy.push.ACTION_OPEN_PUSH
@@ -75,7 +75,14 @@ sealed interface DeepLink {
      */
     data class Instance(val instanceId: String, val link: HappyLink, val pushUserId: String? = null) : DeepLink
 
-    /** [link] on [connectionId], taken by that connection's back stack once it is open (an [Instance] link's, after switching to it). */
+    /**
+     * `https://<server>.<WEB>/<path>`, a Happy Cloud server's web app link
+     * ([com.slopus.happy.agent.CloudWebLinks]): [link] on this person's
+     * connection to the server named [server], and on no other.
+     */
+    data class OnCloudServer(val server: String, val link: HappyLink) : DeepLink
+
+    /** [link] on [connectionId], taken by that connection's back stack once it is open (an [Instance] or [OnCloudServer] link's, after switching to it). */
     data class OnConnection(val connectionId: String, val link: HappyLink) : DeepLink
 
     /**
@@ -105,8 +112,8 @@ sealed interface DeepLink {
      */
     data object CloudServers : DeepLink
 
-    /** The request waits in memory. A broken fragment opens the invalid-code message. */
-    class DesktopSignIn(val code: DesktopCode?) : DeepLink
+    /** A computer signing this phone in ([PhoneCode]); the code waits in memory. A broken fragment opens the invalid-code message. */
+    class PhoneSignIn(val code: PhoneCode?) : DeepLink
 
     /** A named Happy Cloud server, on either its App Link or app-scheme URL. */
     data class CloudServer(val name: String) : DeepLink
@@ -123,13 +130,16 @@ sealed interface DeepLink {
  * filter) is the same path. Every app path maps to its screen; a path
  * Android has no screen for opens Home. Null for links that aren't the
  * app's (another scheme or host, or not a URL), and for Happy URLs
- * ([HappyUrls]) not locked to an instance: from outside the app, only an
- * external `happy://<instanceId>/…` link, or the link.happy.page share link
- * carrying one, opens, and a malformed one never.
+ * ([HappyUrls]) not locked to a server: from outside the app, only an
+ * external `happy://<instanceId>/…` link, the link.happy.page share link
+ * carrying one, or a Happy Cloud server's web app link to one
+ * (`https://<server>.<WEB>/…`), opens, and a malformed one never.
  */
 fun parseDeepLink(link: String): DeepLink? {
     if (HappyCode.isAgentPairing(link)) return DeepLink.AgentPairing(PairingLink.canonical(link.trim()))
-    if (link.trim().startsWith(DesktopCode.PREFIX)) return DeepLink.DesktopSignIn(DesktopCode.parse(link.trim()))
+    if (link.trim().startsWith(PhoneCode.PREFIX)) return DeepLink.PhoneSignIn(PhoneCode.parse(link.trim()))
+    // A computer's sign-in for the phone to approve is retired: it opens nothing.
+    if (PhoneCode.isRetired(link.trim())) return null
     GuestInvitation.parse(link)?.let { return DeepLink.GuestInvite(it.url) }
     CloudInviteLink.of(link)?.let { return DeepLink.CloudServerInvite(it) }
     if (isCloudServersLink(link)) return DeepLink.CloudServers
@@ -137,6 +147,8 @@ fun parseDeepLink(link: String): DeepLink? {
     com.slopus.happy.agent.HappyShareLinks.parse(link.trim())?.let { share ->
         return HappyUrls.parse(share.url)?.let { url -> url.instanceId?.let { DeepLink.Instance(it, url.link) } }
     }
+    // A Happy Cloud server's web app link opens on that server, by name.
+    com.slopus.happy.agent.CloudWebLinks.parse(link.trim())?.let { url -> return DeepLink.OnCloudServer(url.server!!, url.link) }
     // happy-app's own `happy://settings/…` paths keep their screens: from outside, a settings link opens only in its instance form.
     if (HappyUrls.owns(link.trim()) && !APP_SETTINGS.containsMatchIn(link.trim())) {
         val url = HappyUrls.parse(link.trim()) ?: return null
@@ -306,7 +318,7 @@ object DeepLinks {
         }
         if (intent?.action != Intent.ACTION_VIEW) return false
         val link = intent.dataString?.let(::parseDeepLink) ?: return false
-        if (link is DeepLink.DesktopSignIn || link is DeepLink.AgentPairing) {
+        if (link is DeepLink.PhoneSignIn || link is DeepLink.AgentPairing) {
             // A one-time code the system kept with the task: opening the app from Recents is not that link again.
             if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
             intent.data = null

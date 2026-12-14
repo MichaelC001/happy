@@ -63,7 +63,7 @@ val happyCloudApi = providers.environmentVariable("HAPPY_CLOUD_API").orNull?.tak
     ?: "https://api.$happyCloudBase"
 
 // Happy Cloud's web app, where a server's settings the phone has no page for
-// are (<name>.WEB/#/settings/<page>), and whose /join is where invite links
+// are (<name>.WEB/settings/<page>), and whose /join is where invite links
 // live (https://WEB/join#<token>), which every build claims (the main
 // manifest's MainActivity). HAPPY_CLOUD_WEB or -Phappy.cloudWeb points a build
 // at another one.
@@ -104,7 +104,7 @@ val postHogKey = providers.environmentVariable("EXPO_PUBLIC_POSTHOG_API_KEY").or
 // release time by scripts/native-version.cjs (see AGENTS.md, "Versions and
 // signing"). Store builds must provide a versionCode above the last published
 // build; local builds default to 1.
-val defaultVersionName = "2026.12.4"
+val defaultVersionName = "2026.12.5"
 val versionNameValue = providers.environmentVariable("HAPPY_VERSION_NAME").orNull
     ?: providers.gradleProperty("happy.versionName").orNull
     ?: defaultVersionName
@@ -525,7 +525,6 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
-    implementation(libs.androidx.swiperefreshlayout)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

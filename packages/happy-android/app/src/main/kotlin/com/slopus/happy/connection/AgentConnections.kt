@@ -65,6 +65,17 @@ data class AgentConnection(
     val waitlistNotice: Boolean = false,
     /** This installation has dismissed the notice or already continued into onboarding. */
     val waitlistNoticeSeen: Boolean = false,
+    /**
+     * Its home waits on a computer ("Continue setup on your computer",
+     * [com.slopus.happy.agent.AgentSession.setupCompleted]). Paired on this
+     * phone ([PairingFlow]), until the computer says its own setup is done;
+     * or a Happy Cloud server whose setup was handed to a computer
+     * ([com.slopus.happy.agent.AgentSession.awaitComputerSetup]),
+     * until the server says this person's onboarding is finished. Cleared
+     * by any answer but an explicit "not done", and by the person's Open
+     * anyway; never set for a connection kept another way.
+     */
+    val awaitsSetup: Boolean = false,
 ) {
     /**
      * A team server's session ended (not just a name owed): the phone shows
@@ -184,7 +195,7 @@ class AgentConnections(
      * updates its entry; a fresh pairing has its own device ID and account.
      * An agent that refuses the new token is not kept.
      */
-    suspend fun add(credentials: AgentConnectionCredentials, fallbackName: String): AgentConnection = lock.withLock {
+    suspend fun add(credentials: AgentConnectionCredentials, fallbackName: String, fresh: Boolean = false): AgentConnection = lock.withLock {
         withContext(Dispatchers.IO) {
             val id = state.value.firstOrNull { existing ->
                 read(existing.id)?.let { it.address == credentials.address && it.deviceId == credentials.deviceId && it.deviceToken == credentials.deviceToken } == true
@@ -223,6 +234,7 @@ class AgentConnections(
                     protocol = agent?.protocol ?: previous?.protocol,
                     pushRegistrations = agent?.pushRegistrations ?: previous?.pushRegistrations ?: false,
                     memberRead = previous?.memberRead ?: false,
+                    awaitsSetup = previous?.awaitsSetup ?: fresh,
                 ),
                 agent?.avatar ?: NodeAvatar.Unchanged,
             )

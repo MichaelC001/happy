@@ -37,6 +37,7 @@ import com.slopus.happy.connection.ServerSignInFlow
 import com.slopus.happy.connection.ServerSignInState
 import com.slopus.happy.connection.server
 import com.slopus.happy.ui.artifacts.artifactRoutes
+import com.slopus.happy.ui.spaces.spaceRoutes
 import com.slopus.happy.ui.feed.feedRoutes
 import com.slopus.happy.ui.monitor.systemMonitorRoutes
 import com.slopus.happy.ui.pipelines.pipelineRoutes
@@ -82,6 +83,7 @@ fun NavGraphBuilder.agentConnectionRoutes(graph: AppGraph, nav: NavHostControlle
     page<CloudWaitlistRoute> { entry -> CloudWaitlistPage(graph, nav, entry.toRoute<CloudWaitlistRoute>()) }
     cloudRoutes(graph, nav)
     artifactRoutes(graph, nav)
+    spaceRoutes(graph, nav)
     pluginRoutes(graph, nav)
     pipelineRoutes(graph, nav)
     messagingRoutes(graph, nav)
@@ -158,17 +160,22 @@ private fun Pairing(graph: AppGraph, nav: NavHostController) {
         onConfirm = { flow?.confirm() },
         onReject = { flow?.reject() },
         onBack = { nav.popBackStack() },
-        onDone = {
-            // A new connection opens, as on iOS; a failed pairing just leaves.
-            (state as? PairingState.Paired)?.let { graph.open(it.account.id) } ?: nav.popBackStack()
-        },
+        // A failed pairing's Done just leaves. A kept one opens by itself (AppGraph.startAgentPairing) and its home
+        // replaces this stack; one that didn't has Done, which opens it.
+        onDone = { if (state is PairingState.Paired) flow?.reopen() else nav.popBackStack() },
     )
+    // Kept and already the open account, so its stack isn't replaced: its home, not this page.
+    val open by graph.openAccount.collectAsStateWithLifecycle()
+    val paired = (state as? PairingState.Paired)?.account?.id
+    LaunchedEffect(paired, open) {
+        if (paired != null && (open as? com.slopus.happy.OpenAccount.Agent)?.id == paired) nav.popBackStack<com.slopus.happy.ui.HomeRoute>(inclusive = false)
+    }
 }
 
 /**
  * The pairing this screen shows, kept by its back stack entry: popping the
- * screen, by Back, Done or the system, rejects a pairing that hadn't
- * finished. Recomposition and configuration changes don't.
+ * screen, by Back, a failed one's Done or the system, rejects a pairing
+ * that hadn't finished. Recomposition and configuration changes don't.
  */
 private class PairingHolder(private val graph: AppGraph) : ViewModel() {
     var flow: PairingFlow? = graph.agentPairing.value

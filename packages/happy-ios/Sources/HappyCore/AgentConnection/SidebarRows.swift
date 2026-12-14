@@ -23,7 +23,7 @@ public enum SidebarRows {
     /// have said yet, with when (`Recent`). `brought`: tasks opened here
     /// and being joined or restored (`TaskAccess`), with when: listed, live
     /// and first in Recent, until the server says.
-    public static func make(_ desktop: DesktopSnapshot, settings: [String: JSONValue], users: [String: TeamUser] = [:], feed: FeedRow? = nil, plugins: Bool = false, pipelines: Bool = false,
+    public static func make(_ desktop: DesktopSnapshot, settings: [String: JSONValue], users: [String: TeamUser] = [:], feed: FeedRow? = nil, openedSpaces: [SpaceApp.Opened] = [], plugins: Bool = false, pipelines: Bool = false,
                             returned: [String: Double] = [:], messaging: [Row] = [], brought: [String: Double] = [:]) -> [Row] {
         var rows: [Row] = []
         var descendants = Set<String>()
@@ -108,6 +108,11 @@ public enum SidebarRows {
         rows += messaging
         separator("direct:bots")
         for bot in bots { botRow(bot) }
+        // After all bots (and their sessions), before any pinned tasks.
+        if !openedSpaces.isEmpty {
+            if rows.last?.id == "direct:bots" { rows.removeLast() }
+            rows += Drawer.openedSection(openedSpaces.map(\.row))
+        }
         if desktop.tasks != nil {
             // Each group a card of its own under its heading, after the bots.
             for (group, members) in groups {

@@ -290,7 +290,7 @@ public final class AppCoordinator {
         // sign-in, which usually takes it in its own session first.
         if CloudGoogle.handle(url) { return true }
         // A Happy Cloud link: an invite, in either form
-        // (`https://<web>/join#…`, `happy://cloud/join#…`), opens on its
+        // (`https://<name>.<web>/join#…`, `https://<join>/#…`, `https://<web>/join#…`, `happy://cloud/join#…`), opens on its
         // invite; `happy://cloud/servers` on the account's servers. Both
         // stay in the app, Settings' Happy Cloud switch on or off; a newer
         // one takes the place of one still waiting or on screen.
@@ -373,7 +373,17 @@ public final class AppCoordinator {
             Alerts.show(Strings.InstanceLinks.notOpenedTitle, Strings.InstanceLinks.notOpened, on: top)
         case .unknownInstance:
             Alerts.show(Strings.InstanceLinks.unknownTitle, Strings.InstanceLinks.unknown, on: top)
+        case .unknownServer(let name):
+            // Never on another server: Happy Cloud's flow, to sign in or join.
+            let context = context
+            Task { @MainActor in
+                guard await Alerts.confirm(Strings.InstanceLinks.unknownTitle, Strings.InstanceLinks.unknownServer(HappyCloud.handle(name)),
+                                           confirmTitle: Strings.InstanceLinks.signIn, on: top) else { return }
+                AccountAdding.connectToCloud(context: context, from: top)
+            }
         case .open(let id, let link):
+            // A waitlisted server opens nothing yet: its waitlist, or once let in, its next step.
+            if let name = link.server, connections.isWaitlisted(id) { return openCloudServer(name, from: top) }
             open(link, onConnection: id)
         }
     }
@@ -416,6 +426,8 @@ public final class AppCoordinator {
         }
         guard case .reference(let reference) = target.link.target, let navigation = shell.topViewController?.navigationController else { return }
         switch reference.kind {
+        case .space:
+            navigation.present(SpaceViewController(session: session, id: reference.id, preview: reference.preview), animated: true)
         case .artifact:
             var artifact = Artifact(id: reference.id, version: reference.version ?? 1, type: "", title: "", followsLatest: reference.version == nil)
             artifact.pinned = reference.version != nil
@@ -445,7 +457,7 @@ public final class AppCoordinator {
                     confirmTitle: Strings.Common.continueAction,
                     on: top
                 ) else { return }
-            case .connectAgent, .desktopSignIn, .signInToServer, .problem:
+            case .connectAgent, .phonePairing, .signInToServer, .problem:
                 break
             }
             await HappyScan.open(text, intent: .connect, context: context, on: top, start: .openedLink)

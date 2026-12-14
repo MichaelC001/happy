@@ -5,6 +5,12 @@ import HappyLayout
 import UIKit
 
 /// Projects this connection's walk over home. A new home adopts the same driver.
+/// A pairing whose computer is still being set up walks its one step here
+/// too (`SetupWait`): Continue setup on your computer, until it says so.
+/// So does a Happy Cloud server the person chose to set up on their
+/// computer (Connect your AI's Set up AI on your computer), until the
+/// server's onboarding is finished there or the person chooses Continue on
+/// this phone, which brings the server's own steps back.
 @MainActor
 final class OnboardingPresenter {
     private let session: Session
@@ -50,7 +56,14 @@ final class OnboardingPresenter {
         if let join { driver.previous = join.previous }
         driver.send(.opened(joined: join?.joined == true, profiled: join?.profiled == true))
         driver.presenter = self
-        guard driver.flow.covered, let host = home.view.window ?? home.navigationController?.view ?? home.view else { return }
+        coverHome()
+    }
+
+    /// Covers home while a step is about to come up over it, so home is
+    /// never glimpsed first; for no longer than 3 seconds.
+    func coverHome() {
+        guard cover == nil, driver.presenter === self, driver.flow.covered, let home,
+              let host = home.view.window ?? home.navigationController?.view ?? home.view else { return }
         let cover = GrainGradientView(palette: StartViewController.Colors.grain)
         cover.frame = host.bounds
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -70,6 +83,7 @@ final class OnboardingPresenter {
             window.addSubview(cover)
         }
         driver.send(.shown(.home))
+        driver.followSetup()
     }
 
     func homeDisappearing() {
@@ -80,7 +94,8 @@ final class OnboardingPresenter {
         let flow = driver.flow
         if !flow.covered { cover?.removeFromSuperview(); cover = nil }
         guard let home, flow.top != .other else { return }
-        if let onboarding = flow.onboarding {
+        // A held server's walk is the wait's, made here: nothing of the server's to report.
+        if let onboarding = flow.onboarding, session.isCloud, !driver.holds {
             Analytics.shared.onboardingRead(onboarding, connection: id)
             givePicture(onboarding)
         }
@@ -131,7 +146,7 @@ final class OnboardingPresenter {
                     driver.send(.settled)
                 }
             }
-            Analytics.shared.gateShown(gate, stance: stance, connection: id)
+            if session.isCloud, gate.kind != .setup { Analytics.shared.gateShown(gate, stance: stance, connection: id) }
         }
         navigation?.progress.set(plan.sequence.count > 1 ? plan.progress : nil, animated: true)
     }
@@ -147,6 +162,10 @@ final class OnboardingPresenter {
             back.accessibilityIdentifier = "onboarding-back"
             bar.leftBarButtonItem = back
         }
+        // The wait has its way past it in its own words, under them (Open
+        // anyway; Continue on this phone): the bar keeps ⋯ and Get help,
+        // as a step with nothing to save does.
+        if plan.current?.kind == .setup { return screen }
         if bar.rightBarButtonItem?.accessibilityIdentifier == (plan.blocked ? "onboarding-leave" : "onboarding-exit") { return screen }
         let exit = UIBarButtonItem(image: UIImage(systemName: "xmark"), primaryAction: UIAction { [weak self] _ in self?.driver.send(.exit) })
         exit.accessibilityLabel = plan.blocked ? Strings.CloudOnboarding.leave : Strings.CloudOnboarding.exit
@@ -193,6 +212,10 @@ final class OnboardingPresenter {
             step = OnboardingNotificationsViewController(context: context, session: session, appStore: Self.appStore(onboarding), optional: optional)
         case .teammates:
             step = OnboardingTeammatesViewController(context: context, session: session, handle: serverName, optional: optional, web: web)
+        case .setup:
+            let screen = OnboardingNoticeViewController.setupWait(context: context, server: session.server == nil ? nil : HappyCloud.handle(server: session.server) ?? serverName)
+            screen.secondary?.action = { [driver] in driver.send(.exit) }
+            return screen
         case .computer, .paymentMethod, .payment, .unknown:
             let screen = OnboardingNoticeViewController(context: context, notice: notice(for: gate, plan: plan))
             screen.onPrimary = { [weak screen, driver] in
@@ -407,15 +430,24 @@ final class OnboardingNoticeViewController: CloudStageViewController, Onboarding
     }
 
     var onPrimary: (() async -> Void)?
+    /// Where Open Happy on your computer has its TV and title, for a step
+    /// that puts its own there (`setupWait`); nil: under the bar.
+    private var anchor: InstallDesktopViewController.Anchor?
 
-    init(context: AppContext, notice: Notice) {
-        super.init(context: context, scene: notice.scene, title: notice.title, body: notice.body, primary: notice.primary, secondary: notice.secondary)
+    override var letterAnchors: (art: CGRect, title: CGFloat)? {
+        anchor?.place(in: view, bar: navigationController?.navigationBar)
+    }
+    override var artSide: CGFloat { anchor == nil ? super.artSide : letterAnchors?.art.width ?? super.artSide }
+
+    init(context: AppContext, notice: Notice, play: StateSceneView.Play = .onAppear) {
+        super.init(context: context, scene: notice.scene, title: notice.title, body: notice.body, primary: notice.primary, secondary: notice.secondary, play: play)
         raisesHeader = true
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.accessibilityIdentifier = "onboarding-notice"
+        anchor?.attach(to: view)
         primary.accessibilityIdentifier = "onboarding-primary"
         secondary?.accessibilityIdentifier = "onboarding-secondary"
         primary.action = { [weak self] in await self?.onPrimary?() }
@@ -429,5 +461,24 @@ final class OnboardingNoticeViewController: CloudStageViewController, Onboarding
     }
 
     func say(_ problem: String?) { warn(problem) }
+
+    /// Continue setup on your computer (`SetupWait`): nothing to do here
+    /// but wait, so no action of its own, only the way past it: Open
+    /// anyway for a pairing; for a `server` (its handle), where to finish
+    /// it on the computer, and Continue on this phone, which brings its
+    /// steps back here.
+    static func setupWait(context: AppContext, server: String? = nil) -> OnboardingNoticeViewController {
+        typealias Text = Strings.SetupWait
+        let screen = OnboardingNoticeViewController(context: context, notice: .init(scene: .tv, title: Text.title, body: server.map(Text.serverBody) ?? Text.body, primary: "",
+                                                                                    secondary: server == nil ? Text.openAnyway : Text.onThisPhone), play: .still)
+        screen.keepsActionRoom = false
+        screen.primary.isHidden = true
+        // The TV and title where the pairing and Open Happy on your
+        // computer have theirs, so the three read as one; the TV still.
+        let anchor = InstallDesktopViewController.Anchor()
+        screen.anchor = anchor
+        screen.header = .letter
+        return screen
+    }
 }
 #endif

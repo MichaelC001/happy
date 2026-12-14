@@ -7,6 +7,7 @@ import com.slopus.happy.connection.AgentIdentity
 import com.slopus.happy.connection.RequestCategory
 import com.slopus.happy.connection.agentTransport
 import com.slopus.happy.connection.Transport
+import com.slopus.happy.conversation.AccountUsage
 import com.slopus.happy.conversation.HeldConversations
 import com.slopus.happy.conversation.Mode
 import com.slopus.happy.conversation.ModelPreferences
@@ -390,6 +391,10 @@ class AgentSession internal constructor(
         keep = { value -> withContext(Dispatchers.IO) { keepResource(FeedLibrary.RESOURCE, value) } },
     )
 
+    /** Only the explicit health flag enables Spaces. Never probe a server that did not offer them. */
+    private val spacesAvailability = keptCapability("spaces-available")
+    val spacesAvailable: StateFlow<Boolean> get() = spacesAvailability.available
+
     /** Whether home lists Plugins: bootstrap health's `capabilities.plugins`. */
     private val pluginsAvailability = keptCapability(com.slopus.happy.plugins.PluginsAvailability.RESOURCE)
     val pluginsAvailable: StateFlow<Boolean> get() = pluginsAvailability.available
@@ -471,6 +476,117 @@ class AgentSession internal constructor(
         scope = scope,
     )
 
+    private val setupState = MutableStateFlow<Boolean?>(null)
+
+    /**
+     * What a connection whose home waits on a computer
+     * ([com.slopus.happy.connection.AgentConnection.awaitsSetup]) last
+     * heard of the setup under way there: false while it is, null until
+     * something says. A freshly paired computer says it of its own setup
+     * (`completed`), which has nothing to do with a Happy Cloud server's
+     * [onboarding]; a Happy Cloud server whose setup was handed to a
+     * computer ([awaitComputerSetup]) says it of this person's
+     * onboarding (`finished`), which the computer is walking them through.
+     * The phone completes neither while it waits.
+     */
+    val setupCompleted: StateFlow<Boolean?> = setupState.asStateFlow()
+
+    private fun awaitsSetup() = connections.accounts.value.any { it.id == connectionId && it.awaitsSetup }
+
+    /**
+     * The computer's word on its setup, [said] (`completed`): home waits
+     * only on an explicit false. Anything else (done, or a computer that
+     * doesn't say: an older one, or one set up long ago) ends the wait for
+     * good.
+     */
+    private suspend fun setupSaid(said: Boolean?) {
+        if (!awaitsSetup()) return
+        if (said == false) {
+            setupState.value = false
+        } else {
+            setupState.value = true
+            connections.update(connectionId) { it.copy(awaitsSetup = false) }
+        }
+    }
+
+    /**
+     * A Happy Cloud server's word on this person's onboarding, while home
+     * waits for the computer's ([awaitComputerSetup]): [finished] opens
+     * home. A walk begun on this phone before the wait has nothing left to
+     * show then, so it is put away, as its own Save and exit would
+     * (nothing is completed or skipped by that).
+     */
+    private suspend fun cloudSetupSaid(driver: com.slopus.happy.onboarding.OnboardingDriver, finished: Boolean) {
+        if (!awaitsSetup()) return
+        if (finished && driver.flow.value.plan?.blocked != true) driver.send(com.slopus.happy.onboarding.Event.Exit)
+        setupSaid(finished)
+    }
+
+    /**
+     * Asks a freshly paired computer whether its setup is done
+     * (`GET /v0/onboarding`): nothing tells the phone when it is, so the
+     * waiting home asks while it shows. A computer without the route has
+     * nothing to wait for; one that couldn't be asked just now is asked again.
+     */
+    suspend fun checkSetup() {
+        if (!awaitsSetup()) return
+        val driver = onboarding
+        if (driver != null) {
+            // Happy Cloud: the onboarding's own read, which every screen of it then has too. One that couldn't be read is read again.
+            try {
+                driver.check()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return
+            }
+            // Said here as well as by the collector: an answer equal to the last one is not told twice.
+            driver.answered.value?.let { cloudSetupSaid(driver, it.finished) }
+            return
+        }
+        val answer = try {
+            client.decode<JsonObject>("GET", "/v0/onboarding")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AgentApiException) {
+            if (e.status != 404) return
+            null
+        } catch (_: Exception) {
+            return
+        }
+        setupSaid(answer.setupCompleted())
+    }
+
+    /**
+     * The person's Open anyway: home opens, whatever is said of the setup.
+     * On a Happy Cloud server that is the phone's own onboarding again, over
+     * home, for whatever is still open: the way on when the computer's was
+     * abandoned.
+     */
+    suspend fun openWithoutSetup() {
+        connections.update(connectionId) { it.copy(awaitsSetup = false) }
+    }
+
+    /**
+     * The person handed the rest of this Happy Cloud server's onboarding to
+     * a computer (the AI step's Set up AI on your computer): the computer
+     * walks them through what is left, so home here waits for that
+     * ("Continue setup on your computer") rather than asking the same steps
+     * on the phone, and opens by itself once the server says they are
+     * finished. Nothing is completed or skipped meanwhile. Not at all where
+     * it last said nothing is left, and never on a server that is not Happy
+     * Cloud's.
+     */
+    suspend fun awaitComputerSetup() {
+        val driver = onboarding ?: return
+        if ((driver.answered.value ?: driver.flow.value.onboarding)?.finished == true) return
+        connections.update(connectionId) { it.copy(awaitsSetup = true) }
+        // Waiting at once on what it has said while this ran (read after the wait began: an answer that lands now is
+        // heard by the collector); what was kept from an earlier run only says it is connecting.
+        val heard = driver.answered.value
+        if (heard != null) cloudSetupSaid(driver, heard.finished) else setupState.value = null
+    }
+
     /**
      * A Happy Cloud server's onboarding for this person, the flow over its
      * home, from what it last answered on this phone until read; null on
@@ -484,13 +600,19 @@ class AgentSession internal constructor(
                     server?.let { onboardingCache?.keepOnboarding(it, answer) }
                     com.slopus.happy.onboarding.CloudOnboarding.parse(answer)
                 },
-                complete = { com.slopus.happy.onboarding.OnboardingApi.complete(client).also(onboardingCompleted) },
+                // Never from a phone that waits for the computer's setup ([awaitComputerSetup]): the computer completes it.
+                complete = { if (awaitsSetup()) null else com.slopus.happy.onboarding.OnboardingApi.complete(client).also(onboardingCompleted) },
                 events = events, active = active, scope = scope,
                 initial = server?.let { onboardingCache?.onboarding(it) },
             )
         } else {
             null
         }
+
+    init {
+        // A wait for the computer's setup ([awaitComputerSetup]) follows the server: each answer its onboarding gives ends it or keeps it.
+        onboarding?.let { driver -> scope.launch { driver.answered.collect { answer -> answer?.let { cloudSetupSaid(driver, it.finished) } } } }
+    }
 
     /** What Feed entries name that the catalog doesn't hold: artifacts, and the todos they made. */
     val feedLookups: FeedLookups by lazy {
@@ -551,12 +673,14 @@ class AgentSession internal constructor(
     val feed: StateFlow<AgentFeed> = combine(
         combine(catalogState, pinChanges, ::Pair), intents.pending, combine(gitSnapshots, taskChanges, ::Pair),
         feedLibrary.state.map { if (it.available == true) it.unread else null }.distinctUntilChanged(),
-        combine(team.users, pluginsAvailable, pipelinesAvailable, messaging?.list ?: MutableStateFlow(null)) { users, plugins, pipelines, channels -> FeedExtras(users, plugins, pipelines, channels) },
+        combine(team.users, pluginsAvailable, pipelinesAvailable, messaging?.list ?: MutableStateFlow(null), spacesAvailable) { users, plugins, pipelines, channels, spaces ->
+            FeedExtras(users, plugins, pipelines, channels, spaces)
+        },
     ) { (catalog, changes), pending, (git, tasks), feedUnread, extras ->
         val (pins, returned) = shownPins(catalog, changes)
         AgentFeed.derive(
             catalog.withSurfaceIntents(pending).withTaskIntents(pending), git = git, taskChanges = tasks, intents = IntentOverlay.of(pending), feedUnread = feedUnread, users = extras.users,
-            plugins = extras.plugins, pipelines = extras.pipelines, pins = pins, returned = returned, messaging = extras.channels,
+            plugins = extras.plugins, pipelines = extras.pipelines, pins = pins, returned = returned, messaging = extras.channels, spaces = extras.spaces,
         )
     }
         .distinctUntilChanged()
@@ -654,13 +778,37 @@ class AgentSession internal constructor(
 
     /** The computer's accounts' plan usage, followed while a composer shows ([AgentUsageSource.follow]). */
     val usage: AgentUsageSource by lazy {
-        AgentUsageSource({ awaitBootstrap(); client.decode<JsonObject>("GET", "/v0/usage") }, events, scope) { accounts ->
-            client.send("POST", "/v0/usage/refresh", buildJsonObject { put("providerIds", JsonArray(accounts.map(::JsonPrimitive))) })
-        }
+        AgentUsageSource(
+            { awaitBootstrap(); client.decode<JsonObject>("GET", "/v0/usage") },
+            events,
+            scope,
+            askAgain = { accounts ->
+                client.send("POST", "/v0/usage/refresh", buildJsonObject { put("providerIds", JsonArray(accounts.map(::JsonPrimitive))) })
+            },
+            // Happy Cloud: each connection's accounts and their pool, as desktop's picker reads them.
+            readCloud = if (!client.cloud) null else ({
+                awaitBootstrap()
+                val connections = CloudProviders.list(client).filter { !it.included && it.credentialsListed && it.credentials.isNotEmpty() }
+                val usage = CloudAccountUsage.readAll(client, connections)
+                val now = System.currentTimeMillis()
+                connections.associate { it.id to AccountUsage.cloud(it, usage[it.id], now) }
+            }),
+        )
     }
 
-    /** Whether [instanceId] is this connection's installation, as its health last said: its share links read as its own. */
-    fun isHere(instanceId: String): Boolean = connections.accounts.value.firstOrNull { it.id == connectionId }?.instanceId == instanceId
+    /**
+     * Whether the server [url] is locked to is this connection: its
+     * installation, as its health last said, or its Happy Cloud server by
+     * name. Its share and web app links read as its own.
+     */
+    fun isHere(url: HappyUrl): Boolean {
+        val connection = connection ?: return false
+        return when {
+            url.instanceId != null -> connection.instanceId == url.instanceId
+            url.server != null -> com.slopus.happy.connection.HappyCloud.serverName(connection.server) == url.server
+            else -> true
+        }
+    }
 
     /** The connection as it is kept now; null once it is gone from the phone. */
     val connection: com.slopus.happy.connection.AgentConnection? get() = connections.accounts.value.firstOrNull { it.id == connectionId }
@@ -1340,6 +1488,7 @@ class AgentSession internal constructor(
         val info = AgentIdentity.bootstrap(bootstrap.health, bootstrap.config, known?.name.orEmpty())
         bootstrapConfig = bootstrap.config ?: JsonObject(emptyMap())
         client.noteHealth(bootstrap.health ?: JsonObject(emptyMap()))
+        spacesAvailability.noteHealth(info.spaces)
         pluginsAvailability.noteHealth(info.plugins)
         pipelinesAvailability.noteHealth(info.pipelines)
         featuresAvailability.noteHealth(info.features)
@@ -1381,6 +1530,12 @@ class AgentSession internal constructor(
                 throw AgentConnectionException(AgentConnectionException.Reason.SignInRequired)
             }
             bootstrapIdentity(bootstrap)
+            // A Happy Cloud server's word is its onboarding's (`finished`), read by its driver on every hello, never this `completed`.
+            if (awaitsSetup() && onboarding == null) {
+                // Its own word decides; a bootstrap that says nothing of it is asked outright before the wait is given up.
+                val said = bootstrap.onboarding.setupCompleted()
+                if (said != null) setupSaid(said) else scope.launch { checkSetup() }
+            }
             team.bootstrap(bootstrap.teammates, bootstrap.profile)
             catalogLock.withLock {
                 snapshotWindows.removeAll { it === window }
@@ -1784,4 +1939,9 @@ private data class FeedExtras(
     val plugins: Boolean,
     val pipelines: Boolean,
     val channels: com.slopus.happy.messaging.MessagingList?,
+    val spaces: Boolean,
 )
+
+/** `completed` of a computer's onboarding answer when it is a JSON boolean; null when it isn't there or is anything else. */
+internal fun JsonObject?.setupCompleted(): Boolean? =
+    (this?.get("completed") as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toBooleanStrictOrNull()

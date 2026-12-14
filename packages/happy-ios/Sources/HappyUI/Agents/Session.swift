@@ -24,7 +24,11 @@ final class Session {
     /// What it set up for, kept so a screen inside a conversation can
     /// open Settings.
     private(set) weak var context: AppContext?
-    lazy var onboarding = OnboardingDriver(client: client, id: accountID, server: server)
+    lazy var onboarding = OnboardingDriver(client: client, id: accountID, server: server, setup: setup)
+    /// The connection's wait for its computer's setup (`SetupWait`): a
+    /// pairing's, or a server's whose setup the person took to their
+    /// computer (Set up AI on your computer). Otherwise a server is never marked.
+    private let setup: OnboardingDriver.Setup?
     private var cloudFollowing: Task<Void, Never>?
     /// What the person's teams let them do on a cloud server; nil until
     /// read, and kept nil if the read fails, so `gate` shows nothing it
@@ -165,6 +169,12 @@ final class Session {
     func stop() {
         following?.cancel()
         following = nil
+        // An isolated app might still be on screen during the transition
+        // away from this account. Revoke its browser and controls at once.
+        if snapshot.references.servesSpaces {
+            snapshot.references.servesSpaces = false
+            for watcher in watchers.values { watcher(snapshot) }
+        }
         cloudFollowing?.cancel()
         cloudFollowing = nil
         connectionFollowing?.cancel()
@@ -184,6 +194,12 @@ final class Session {
         placeholderSeed = account.agentConnections.placeholderSeed(for: accountID) ?? accountID
         server = account.agentConnections.server(for: accountID)
         isCloud = HappyCloud.isCloud(server)
+        setup = OnboardingDriver.Setup(
+            wait: { [weak account] in account?.agentConnections.accounts.first { $0.id == accountID }?.setup },
+            heard: { [weak account] in account?.agentConnections.heardSetup($0, for: accountID) },
+            end: { [weak account] in account?.agentConnections.endSetupWait(accountID) },
+            begin: { [weak account] in account?.agentConnections.awaitSetup(accountID) }
+        )
         self.engine = engine
         self.localSettings = account.localSettings
         let client = engine.client

@@ -1,5 +1,6 @@
 package com.slopus.happy.ui.connection
 
+import com.slopus.happy.ui.spaces.openSpace
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.slopus.happy.ui.spaces.guardRemovedSpace
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -64,9 +66,9 @@ object AgentDrawerTags {
 }
 
 /**
- * What an agent connection's drawer lists (Steve, every phone): Home, then
- * home's places in a fixed order (Activity, Artifacts, Plugins,
- * Pipelines, each where the connection has it). Each is keyed as the
+ * What an agent connection's drawer lists (Steve, every phone): Home, then home's places
+ * in a fixed order (Activity, Artifacts, Plugins, Pipelines, each where
+ * the connection has it), then shortcuts to the opened Spaces. Each is keyed as the
  * stack names its root ([MainPanelKey]); Home is [HOME].
  */
 @Immutable
@@ -78,7 +80,8 @@ data class AgentDrawerItems(val places: List<AgentFeedRow>) {
 
         fun of(feed: AgentFeed): AgentDrawerItems {
             val places = feed.places()
-            return AgentDrawerItems(places.filter { it.homePage }.sortedBy { order.indexOf(it.panelKey()) })
+            val shortcuts = feed.rows.filterIsInstance<AgentFeedRow.OpenSpace>()
+            return AgentDrawerItems(places.filter { it.homePage }.sortedBy { order.indexOf(it.panelKey()) } + shortcuts)
         }
 
         /**
@@ -113,7 +116,7 @@ fun AgentFeed.withoutPlaces(): AgentFeed {
     var section: AgentFeedSection? = null
     for (row in rows) {
         if (row is AgentFeedRow.Section) section = row.section
-        if (section == AgentFeedSection.Places) continue
+        if (section == AgentFeedSection.Places || section == AgentFeedSection.Spaces) continue
         out += row
     }
     // A heading with nothing under it goes.
@@ -149,11 +152,27 @@ fun AgentDrawer(
     ) {
         Column(Modifier.fillMaxHeight()) {
             AgentDrawerHeader(name, accounts, onSwitchAccount, onConnect)
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = AgentDrawerSpec.inset)) {
+            val scroll = rememberScrollState()
+            val spaces = com.slopus.happy.ui.spaces.LocalOpenedSpaces.current
+            androidx.compose.runtime.LaunchedEffect(scroll.isScrollInProgress) {
+                if (scroll.isScrollInProgress) spaces?.revealed = null
+            }
+            Column(Modifier.weight(1f).guardRemovedSpace(spaces).verticalScroll(scroll).padding(horizontal = AgentDrawerSpec.inset)) {
                 DrawerItem(stringResource(R.string.common_home), { TileMark(Ionicon.HomeOutline, RowTile.Gray) }, selected == AgentDrawerItems.HOME, AgentDrawerItems.HOME, onHome)
                 for (row in items.places) {
+                    if (row is AgentFeedRow.OpenSpace) continue
                     val key = row.panelKey() ?: continue
                     DrawerItem(placeName(row), { PlaceMark(row) }, selected == key, key, { onPlace(row) }, count = (row as? AgentFeedRow.Feed)?.unread?.takeIf { it > 0 })
+                }
+                val shortcuts = items.places.filterIsInstance<AgentFeedRow.OpenSpace>()
+                if (shortcuts.isNotEmpty()) {
+                    com.slopus.happy.ui.messaging.MessagingSectionTitle(AgentFeedSection.Spaces, Modifier.padding(top = AgentHomeSpec.cardGap))
+                }
+                for (row in shortcuts) androidx.compose.runtime.key(row.id) {
+                    val key = MainPanelKey.space(row.id)
+                    com.slopus.happy.ui.spaces.SpaceShortcut(row, { onPlace(row) }) { modifier, tap ->
+                        DrawerItem(row.title, { PlaceMark(row) }, selected == key, key, tap, modifier = modifier)
+                    }
                 }
             }
             HorizontalDivider(color = colors.divider)
@@ -222,6 +241,7 @@ private fun DrawerItem(
     onClick: () -> Unit,
     count: Int? = null,
     tag: String = AgentDrawerTags.item(key),
+    modifier: Modifier = Modifier,
 ) {
     val colors = HappyTheme.colors
     NavigationDrawerItem(
@@ -232,7 +252,7 @@ private fun DrawerItem(
         onClick = onClick,
         shape = AgentDrawerSpec.itemShape,
         colors = NavigationDrawerItemDefaults.colors(selectedContainerColor = colors.surfaceSelected, unselectedContainerColor = colors.surface),
-        modifier = Modifier.testTag(tag),
+        modifier = modifier.testTag(tag),
     )
 }
 
@@ -270,9 +290,9 @@ fun AgentDrawerHost(
     val session = remember(id, ended) { graph.agentSessions.session(id) }
     val open = connection != null && !ended && connection.access == com.slopus.happy.connection.ServerAccess.Active
     val live = session?.feed?.collectAsStateWithLifecycle()?.value
-    val feed = live?.takeIf { open } ?: AgentFeed.Empty
+    val feed = com.slopus.happy.ui.spaces.withOpenedSpaces(live?.takeIf { open } ?: AgentFeed.Empty, id)
     val stack by nav.backStackEntries.collectAsState()
-    val root = MainPanel.root(stack.filter { it.destination !is NavGraph })?.let(MainPanelKey::of)
+    val root = MainPanel.selected(stack.filter { it.destination !is NavGraph })
     val items = remember(feed) { AgentDrawerItems.of(feed) }
     val connect = rememberConnectAction()
     val switchAccount = rememberHomeAccountSwitch(graph)
@@ -286,7 +306,9 @@ fun AgentDrawerHost(
         onHome = { close(); panel.showHome() },
         onPlace = { row ->
             close()
-            panel.drawerOpener.open(row.panelKey()) { route(row)?.let { nav.navigate(it) } }
+            // A full-screen Space keeps the exact surface under it for Back.
+            if (row is AgentFeedRow.OpenSpace) nav.openSpace(com.slopus.happy.ui.spaces.SpaceRoute(id, row.id, row.preview))
+            else panel.drawerOpener.open(row.panelKey()) { route(row)?.let { nav.navigate(it) } }
         },
         onSettings = { close(); panel.drawerOpener.open(MainPanelKey.SETTINGS, onSettings) },
     )
@@ -307,7 +329,7 @@ fun HappyDrawerHost(
     onSettings: () -> Unit,
 ) {
     val stack by nav.backStackEntries.collectAsState()
-    val root = MainPanel.root(stack.filter { it.destination !is NavGraph })?.let(MainPanelKey::of)
+    val root = MainPanel.selected(stack.filter { it.destination !is NavGraph })
     val accounts = rememberAccountMenu(graph)
     val connect = rememberConnectAction()
     val switchAccount = rememberHomeAccountSwitch(graph)

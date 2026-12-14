@@ -6,8 +6,8 @@ The rules for every platform are in [docs/full-screen-steps.md](../../../docs/fu
 
 | Screens | View controller | Layout (`Sources/HappyLayout`) | Template it should be |
 |---|---|---|---|
-| First screen (Connect with desktop over Sign in to Happy Cloud) | `StartViewController` | `StartLayout` | Hero |
-| Desktop setup (Scan QR code over Paste a link) | `InstallDesktopViewController` | `InstallDesktopLayout` (on `StartLayout`) | Hero |
+| First screen (Self Hosted / Happy Cloud toggle, Start, or, Scan QR code) | `StartViewController` | `StartLayout` | Hero |
+| Desktop setup (two numbered steps, the first the download link; Scan QR code, then "No computer handy?" over Continue on this phone where the first screen's "or" and Scan QR code are; its TV is still, `StateSceneView.Play.still`; two fillers, the robot upper left at −12° and the sparkles lower right at +11°, as still, untouchable and hidden from accessibility, one size for the pair, 64 pt shrinking to 44 with the tighter room (about 52 on an iPhone SE), 12 pt clear of the bar, the link and Scan QR code and 6 of the art, each left out when its room can't hold 44) | `InstallDesktopViewController` | `InstallDesktopLayout` (on `StartLayout`; the steps one centred block, numbers and words in columns) | Hero |
 | Happy Cloud welcome | `CloudWelcomeViewController` | `StartLayout`, measured off a hidden first screen, + `CloudProviderButtonLayout` | Hero |
 | Desktop migration | `DesktopMigrationViewController` | `MigrationScreenLayout` | Hero |
 | Sign in with email, Check your email | `CloudEmailViewController`, `CloudEmailCodeViewController` | `CloudStageLayout` (centered) | Form |
@@ -15,11 +15,11 @@ The rules for every platform are in [docs/full-screen-steps.md](../../../docs/fu
 | Reserve server handle | `CloudWaitlistViewController` | `CloudStageLayout` (`letter`, `keepsArt`) + `CloudWaitlistLayout` | Form, Letter variant |
 | Create your server, Create your profile | `CloudCreateViewController`, `CloudProfileViewController` | `CloudStageLayout` (centered) | Form |
 | Connecting, Invite, Server access | `CloudConnectingViewController`, `CloudInviteViewController`, `CloudServerAccessViewController` | `CloudStageLayout` (centered) | Status |
-| Approve sign-in (Happy Desktop's Cloud code) | `DesktopSignInViewController` | `CloudStageLayout` (centered, `steadyBody`) + `DesktopSignInCardLayout` | Status |
+| Confirm on your computer (Happy Desktop's Cloud code for this phone) | `PhonePairingViewController` | `CloudStageLayout` (centered, hero-anchored) | Status |
 | Your servers | `CloudServersViewController` | `CloudStageLayout` (`pinsActions`, compact header) | List |
 | Onboarding: AI, Plugins, Teammates | `Onboarding*ViewController` | `CloudStageLayout` (raised, `pinsActions`) | List (Teammates: Form) |
-| Onboarding: notifications, notices | `OnboardingNotificationsViewController`, `OnboardingNoticeViewController` | `CloudStageLayout` (raised) | Status |
-| Agent pairing (connecting, emoji, pairing, paired, ended) | `AgentPairingScreens` | `AgentPairingLayout` | Status |
+| Onboarding: notifications, notices; Continue setup on your computer (`SetupWait`, a pairing's or a Cloud server's) | `OnboardingNotificationsViewController`, `OnboardingNoticeViewController` | `CloudStageLayout` (raised; the wait is `letter`, its still TV and title where Open Happy on your computer has them, `InstallDesktopViewController.Anchor`) | Status |
+| Agent pairing (connecting, emoji, waiting, ended) | `AgentPairingScreens` | `AgentPairingLayout` with a `Hero` (on the gradient: Open Happy on your computer's still TV and title place, Link your computer in its type, the computer's name 4 under it, then the question, emoji, answers and status, scrolling when they don't fit; no bar title) | Status |
 
 `CloudStageViewController` (in `Sources/HappyUI/Screens/CloudServersScreen.swift`) is the base class of every Cloud and onboarding step. It owns the scroll view, the art, title, body, actions and footnote, keyboard following (`keyboardWillChange`, interactive dismissal through the keyboard layout guide), the scroll fade (`placeFade`), toasts (`warn`), the shared pill width (`pill`) and the default ⋯ with Get help (only when the step has no right bar item of its own).
 
@@ -77,15 +77,16 @@ xcrun simctl launch <udid> com.slopus.happy.chat-harness -screen cloud -cloudScr
 #   start | startInstall | startWelcome | welcome | email | code | test
 #   waitlist | waitlistTyped | waitlistKeyboard | waitlistReserve | waitlistJoined
 #   create | servers | serversMany | connecting | profile | invite
-# Approve sign-in, in one state, asking no server
-xcrun simctl launch <udid> com.slopus.happy.chat-harness -screen cloud -cloudScreen desktopSignIn -cloudName <state>
-#   loading | confirm | long | approving | approved | expired | invalid | forbidden | offline | busy
+# Continue setup on your computer, a pairing's wait, alone (-cloudName acme: a server's)
+xcrun simctl launch <udid> com.slopus.happy.chat-harness -screen cloud -cloudScreen setupWait
+# A Cloud server approved from Happy Desktop's code: Continue on this phone
+xcrun simctl launch <udid> com.slopus.happy.chat-harness -screen cloud -cloudScreen setupWait -cloudName cloud
 # onboarding's steps over a stand-in server
 xcrun simctl launch <udid> com.slopus.happy.chat-harness -screen cluster -gates <gate>
 #   profile:required | inference | teammates | mobileApp (shows notifications)
 # Connect Agent's pairing screen, with nothing started
 xcrun simctl launch <udid> com.slopus.happy.chat-harness -screen pairing -pairingStage <stage>
-#   connecting | asking | pairing | paired | failed | expired | rejected | used
+#   connecting | asking | pairing | failed | expired | rejected | used
 ```
 
 Build it with `xcodebuild -project Happy.xcodeproj -target HappyChatHarness -sdk iphonesimulator` after `xcodegen`. Turn the hardware keyboard off for the simulator (`DevicePreferences:<udid>:ConnectHardwareKeyboard` false in `com.apple.iphonesimulator.plist`) so the software keyboard shows. Capture with `xcrun simctl io <udid> screenshot` or `recordVideo`. A pass over every step on an iPhone 17 Pro and an iPhone SE takes about four minutes.

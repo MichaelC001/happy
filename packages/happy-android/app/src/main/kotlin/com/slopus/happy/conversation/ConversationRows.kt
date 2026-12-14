@@ -59,12 +59,13 @@ data class ToolUse(
     /** Short builtin label, projected before raw arguments leave the row state; never MCP input. */
     val summary: String? = null,
     val preview: DevPreview? = null,
+    val space: com.slopus.happy.spaces.SpaceResult? = null,
 ) {
     val running: Boolean get() = status == "running"
     val failed: Boolean get() = status == "failed"
 
     /** A file edit, presented media or an artifact is a result to open: it stays when its turn folds. */
-    val isResult: Boolean get() = preview != null || presentation is Presentation.FileDiff || presentation is Presentation.Media || presentation is Presentation.GenUi
+    val isResult: Boolean get() = preview != null || space != null || presentation is Presentation.FileDiff || presentation is Presentation.Media || presentation is Presentation.GenUi
 }
 
 /**
@@ -388,8 +389,8 @@ class ConversationRowBuilder(
     /** The computer's models, which name what a configuration record changed; null leaves their IDs. */
     var catalog: ModeCatalog? = null
 
-    /** Whether an installation is the conversation's connection's: its share links read as its Happy links. Null leaves them web addresses. */
-    var here: ((String) -> Boolean)? = null
+    /** Whether the server a locked link names is the conversation's connection: its share and web app links read as its Happy links. Null leaves them web addresses. */
+    var here: ((com.slopus.happy.agent.HappyUrl) -> Boolean)? = null
 
     /** Told the words of each message built that may name references, so their titles and names are read. */
     var named: ((String) -> Unit)? = null
@@ -488,7 +489,7 @@ class ConversationRowBuilder(
             /** [ConversationRowBuilder.hasPage]. */
             hasPage: ((String) -> Boolean)? = null,
             /** [ConversationRowBuilder.here]. */
-            here: ((String) -> Boolean)? = null,
+            here: ((com.slopus.happy.agent.HappyUrl) -> Boolean)? = null,
             /** [ConversationRowBuilder.catalog]. */
             catalog: ModeCatalog? = null,
         ): List<ConversationRow> {
@@ -581,7 +582,10 @@ class ConversationRowBuilder(
                 if (answered != null) return listOf(ConversationRow.Ask(askKey(call.id), answered, AskPhase.Answered))
             }
             val skill = if (call.name == Conversation.READ_SKILL) (call.arguments as? JsonObject)?.get("name").str else null
-            val tool = ToolUse(call.name, call.status, call.presentation, skill, call.id, ToolHint.of(call), ToolSummary.of(call.name, call.arguments), DevPreview.of(call, agentId))
+            val tool = ToolUse(
+                call.name, call.status, call.presentation, skill, call.id, ToolHint.of(call), ToolSummary.of(call.name, call.arguments),
+                DevPreview.of(call, agentId), com.slopus.happy.spaces.SpaceResult.of(call),
+            )
             return when (val p = call.presentation) {
                 is Presentation.GenUi -> listOf(
                     ConversationRow.GenUi(
@@ -611,7 +615,7 @@ class ConversationRowBuilder(
          * [text]'s Markdown with its tags and Happy links (share links among them) by the live names [references]
          * reads, the links still to the addresses written; still [streaming], a tag only partly come is held back.
          */
-        internal fun resolved(text: String, references: References?, streaming: Boolean, here: ((String) -> Boolean)? = null): String = when {
+        internal fun resolved(text: String, references: References?, streaming: Boolean, here: ((com.slopus.happy.agent.HappyUrl) -> Boolean)? = null): String = when {
             references == null -> text
             streaming || References.mayHold(text) -> HappyReferences.markdown(text, references, streaming, here)
             else -> text

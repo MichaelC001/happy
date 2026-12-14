@@ -158,6 +158,7 @@ final class HomeViewController: UIViewController {
         sidebar.onReorder = { [weak self] move in self?.reorder(move) }
         sidebar.onArchive = { [weak self] row in self?.archive(row) }
         sidebar.menu = { [weak self] row in self?.pinMenu(for: row) }
+        sidebar.spaceRemoval = { [weak self] row in self?.spaceRemoval(row) }
         sidebar.onFold = { [weak self] row in self?.fold(row) }
         sidebar.onWillBeginDragging = { [weak self] in self?.listWillBeginDragging() }
         sidebar.onScroll = { [weak self] in self?.listDidScroll() }
@@ -479,7 +480,8 @@ final class HomeViewController: UIViewController {
     private func foundResults(for query: String, remote answer: [HappyCore.Search.Result]?) -> (rows: [Row], runs: [String: () -> Void], best: Int) {
         let local = Array(HappyCore.Search.local(rows: searchRows, unjoined: agentHome.unjoinedTasks, surfaces: surfaces, artifacts: artifacts, query: query).prefix(HappyCore.Search.foundLimit))
         let names = searchNames()
-        let remote = (answer ?? []).compactMap { result in HappyCore.Search.shown(result, names: names).map { (result: result, shown: $0) } }
+        let servesSpaces = session?.snapshot.references.servesSpaces == true
+        let remote = (answer ?? []).filter { $0.type != "space" || servesSpaces }.compactMap { result in HappyCore.Search.shown(result, names: names).map { (result: result, shown: $0) } }
         let fused = HappyCore.Search.found(local: local.map(\.key), remote: remote.map { ($0.result.key, $0.result.rank) })
         var rows: [Row] = []
         var runs: [String: () -> Void] = [:]
@@ -587,6 +589,8 @@ final class HomeViewController: UIViewController {
             show(ChatViewController(session: session, agentId: agentId, title: title.isEmpty ? Strings.untitledSession : title, spaceId: nil, intro: nil), for: row)
         case .surface(let id, let type, let name):
             openSurface(AgentWire.Surface(id: id, type: type, name: name), row: row)
+        case .space(let id, let preview, let title):
+            present(SpaceViewController(session: session, id: id, preview: preview, title: title), animated: true)
         case .artifact(let id, let type, let title):
             openArtifact(id: id, type: type, title: title, row: row)
         case .vaultItem(let surfaceId, let id, let folder, let vaultName):
@@ -794,6 +798,9 @@ final class HomeViewController: UIViewController {
                 guard let controller = await self?.surfaceScreen(row), let self else { return }
                 show(controller, for: row, animated: animated)
             }
+        case .space where row.openSpace != nil:
+            guard let viewer = place(row) else { return }
+            present(viewer, animated: animated)
         case .space where Drawer.placeKinds.contains(row.targetKind ?? ""):
             guard let controller = place(row) else { return }
             sidebar.selectedRowId = row.id
@@ -910,12 +917,24 @@ final class HomeViewController: UIViewController {
     /// sidebar, the phone's drawer (`PhoneDrawer`).
     func place(_ row: Row) -> UIViewController? {
         guard let session else { return nil }
+        if let item = row.openSpace {
+            guard session.snapshot.references.servesSpaces, rows.contains(where: { $0.openSpace == item }) else { return nil }
+            return SpaceViewController(session: session, id: item.id, preview: item.preview, title: item.title)
+        }
         switch row.targetKind {
         case "artifacts": return ArtifactsViewController(session: session)
         case "plugins": return PluginsViewController(session: session)
         case "pipelines": return PipelinesViewController(session: session)
         case "feed": return FeedViewController(session: session)
         default: return nil
+        }
+    }
+
+    func spaceRemoval(_ row: Row) -> MenuItem? {
+        guard let item = row.openSpace, let session else { return nil }
+        return MenuItem(title: Strings.Spaces.removeFromSidebar, icon: "remove-circle-outline") { [weak self, weak session] in
+            guard let self, let session, self.session === session else { return }
+            Task { await session.engine.closeSpace(item.id) }
         }
     }
 

@@ -81,6 +81,7 @@ final class HarnessSceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var waitlist: WaitlistHarness?
     private var people: PeopleHarness?
     private var members: MembersHarness?
+    private var usageParity: UsageParityHarness?
     private var viewers: ViewersHarness?
     private var mentions: MentionsHarness?
     private var providerSignIn: ProviderSignInHarness?
@@ -193,7 +194,7 @@ final class HarnessSceneDelegate: UIResponder, UIWindowSceneDelegate {
             window.rootViewController = UsagePreview.make(history: history ?? .year, tapsDay: arguments.contains("-usageTapsDay"))
             return
         }
-        // Connect Agent's pairing screen in one state (`-pairingStage connecting|asking|pairing|paired|failed|expired|rejected|used`).
+        // Connect Agent's pairing screen in one state (`-pairingStage connecting|asking|pairing|failed|expired|rejected|used`).
         if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "pairing" {
             let stage = arguments.firstIndex(of: "-pairingStage").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
             let account = AccountController(
@@ -222,6 +223,10 @@ final class HarnessSceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "members" {
             members = MembersHarness(window: window, arguments: arguments)
+            return
+        }
+        if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "usageParity" {
+            usageParity = UsageParityHarness(window: window, arguments: arguments)
             return
         }
         if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "viewers" {

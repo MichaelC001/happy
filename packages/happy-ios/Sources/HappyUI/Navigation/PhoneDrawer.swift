@@ -133,6 +133,7 @@ final class PhoneDrawer: NSObject {
         list.images = images
         list.accessibilityIdentifier = "drawer-list"
         list.onSelect = { [weak self] row in self?.select(row) }
+        list.spaceRemoval = { [weak self] row in self?.agentHome?.spaceRemoval(row) }
         foot.images = images
         foot.accessibilityIdentifier = "drawer-foot"
         foot.onSelect = { [weak self] row in self?.select(row) }
@@ -268,6 +269,7 @@ final class PhoneDrawer: NSObject {
     }
 
     private func settle(open: Bool, animated: Bool, velocity: CGFloat) {
+        if !open { list.closeSwipe(animated: false) }
         let target: CGFloat = open ? 1 : 0
         let done = { [weak self] (_: Bool) in
             guard let self, progress == target else { return }
@@ -324,6 +326,12 @@ final class PhoneDrawer: NSObject {
     // MARK: Picking
 
     func select(_ row: Row) {
+        if row.openSpace != nil {
+            guard let viewer = agentHome?.place(row) else { return }
+            close(animated: false)
+            navigation?.present(viewer, animated: true)
+            return
+        }
         switch row.id {
         case shownId where (navigation?.viewControllers.count ?? 1) == 1:
             close()
@@ -337,6 +345,9 @@ final class PhoneDrawer: NSObject {
             let settings = SettingsViewController(context: context, computer: id)
             settings.navigationItem.leftBarButtonItem = menuItem()
             show(settings, rowId: row.id)
+        case _ where row.targetKind == "bot":
+            show(home, rowId: Drawer.homeId)
+            agentHome?.open(row)
         case _ where row.targetKind == "surface":
             open(surface: row)
         default:
@@ -428,6 +439,9 @@ extension PhoneDrawer: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
         guard let navigation, let under = other.view, other !== pan, other !== edge, other !== inside else { return false }
         if gesture === pan {
+            // The nearer swipe on a Space owns a horizontal drag. The
+            // drawer still closes by dragging anywhere else in the panel.
+            if let shortcut = under as? SidebarItemView, shortcut.row.openSpace != nil { return false }
             // The list's own pan would take a sideways swipe across the
             // panel: it waits, and goes on at once when the swipe is up or
             // down (the drawer's fails to begin).
