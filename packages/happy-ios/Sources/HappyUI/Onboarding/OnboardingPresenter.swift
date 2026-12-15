@@ -7,10 +7,8 @@ import UIKit
 /// Projects this connection's walk over home. A new home adopts the same driver.
 /// A pairing whose computer is still being set up walks its one step here
 /// too (`SetupWait`): Continue setup on your computer, until it says so.
-/// So does a Happy Cloud server the person chose to set up on their
-/// computer (Connect your AI's Set up AI on your computer), until the
-/// server's onboarding is finished there or the person chooses Continue on
-/// this phone, which brings the server's own steps back.
+/// A Cloud walk can hand inference off at its final computer step and
+/// use the same waiting screen until the desktop finishes.
 @MainActor
 final class OnboardingPresenter {
     private let session: Session
@@ -20,6 +18,7 @@ final class OnboardingPresenter {
     private weak var home: UIViewController?
     private weak var navigation: OnboardingNavigationController?
     private var cover: UIView?
+    private var foreground: NSObjectProtocol?
     private var shown: Shown?
     private struct Shown {
         let gate: String
@@ -30,7 +29,8 @@ final class OnboardingPresenter {
 
     struct Join {
         let joined, profiled: Bool
-        let previous: String?
+        var onboarding: Onboarding?
+        var revision: UUID?
     }
     static var joins: [String: Join] = [:]
     static var serverPictures: [String: Data] = [:]
@@ -41,9 +41,18 @@ final class OnboardingPresenter {
         self.context = context
         self.id = id
         self.home = home
+        // Closed over a step that blocks: back in front, so are its steps.
+        foreground = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.driver.presenter === self else { return }
+                if self.driver.flow.closed { self.driver.send(.opened()) }
+                if self.session.isCloud { Task { try? await self.driver.read() } }
+            }
+        }
     }
 
     isolated deinit {
+        foreground.map(NotificationCenter.default.removeObserver)
         cover?.removeFromSuperview()
         if driver.presenter == nil { driver.send(.shown(.other)) }
     }
@@ -52,8 +61,8 @@ final class OnboardingPresenter {
         guard driver.presenter !== self, let home else { return }
         driver.presenter = nil
         driver.send(.shown(.other))
-        let join = Self.joins.removeValue(forKey: id)
-        if let join { driver.previous = join.previous }
+        let join = Self.joins.removeValue(forKey: id).flatMap { $0.revision == driver.revision ? $0 : nil }
+        if let onboarding = join?.onboarding { driver.seed(onboarding) }
         driver.send(.opened(joined: join?.joined == true, profiled: join?.profiled == true))
         driver.presenter = self
         coverHome()
@@ -94,12 +103,10 @@ final class OnboardingPresenter {
         let flow = driver.flow
         if !flow.covered { cover?.removeFromSuperview(); cover = nil }
         guard let home, flow.top != .other else { return }
-        // A held server's walk is the wait's, made here: nothing of the server's to report.
-        if let onboarding = flow.onboarding, session.isCloud, !driver.holds {
+        if let onboarding = flow.onboarding, session.isCloud {
             Analytics.shared.onboardingRead(onboarding, connection: id)
             givePicture(onboarding)
         }
-        if flow.screen == .leaving { return leaveServer() }
         guard home.presentedViewController === navigation, let stack = home.navigationController, stack.topViewController === home else { return }
         if case .landing(let agent) = flow.screen {
             let row = session.snapshot.allRows.first { $0.agentId == agent } ?? session.home.allRows.first { $0.agentId == agent }
@@ -119,22 +126,14 @@ final class OnboardingPresenter {
            next.optional == shown?.optional, next.done || shown?.done == false {
             if let screen = top as? OnboardingNoticeViewController, stance != .act { screen.show(notice(for: gate, plan: plan)) }
             if next.done != shown?.done, next.done, let step = top as? any OnboardingStepScreen { step.showDone { [weak self] in self?.driver.send(.leave(gate.id)) } }
-            dressed(top, plan: plan)
+            dressed(top)
             shown = next
         } else {
-            let screen = dressed(screen(for: gate, plan: plan, onboarding: onboarding), plan: plan)
-            let order = plan.gates.map(\.id)
-            let back = shown.flatMap { order.firstIndex(of: $0.gate) }.map { (order.firstIndex(of: gate.id) ?? .max) < $0 } ?? false
+            let screen = dressed(screen(for: gate, plan: plan, onboarding: onboarding))
             shown = next
             if let navigation {
                 navigation.view.endEditing(true)
-                // Back to an earlier step pops, so it slides in from the left; anything else pushes.
-                if back, let top = navigation.viewControllers.last {
-                    navigation.setViewControllers([screen, top], animated: false)
-                    navigation.popViewController(animated: true)
-                } else {
-                    navigation.setViewControllers([screen], animated: true)
-                }
+                navigation.setViewControllers([screen], animated: true)
             } else {
                 let navigation = OnboardingNavigationController(rootViewController: screen)
                 navigation.modalPresentationStyle = .fullScreen
@@ -146,55 +145,29 @@ final class OnboardingPresenter {
                     driver.send(.settled)
                 }
             }
-            if session.isCloud, gate.kind != .setup { Analytics.shared.gateShown(gate, stance: stance, connection: id) }
+            // The phone's own step is no gate of the server's.
+            if session.isCloud, gate.id != Onboarding.computerGate { Analytics.shared.gateShown(gate, stance: stance, connection: id) }
         }
         navigation?.progress.set(plan.sequence.count > 1 ? plan.progress : nil, animated: true)
     }
 
     @discardableResult
-    private func dressed(_ screen: UIViewController, plan: OnboardingPlan) -> UIViewController {
-        let bar = screen.navigationItem
-        bar.hidesBackButton = true
-        if plan.previous == nil { bar.leftBarButtonItem = nil }
-        else if bar.leftBarButtonItem == nil {
-            let back = UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction { [weak self] _ in self?.driver.send(.back) })
-            back.accessibilityLabel = Strings.CloudOnboarding.back
-            back.accessibilityIdentifier = "onboarding-back"
-            bar.leftBarButtonItem = back
-        }
-        // The wait has its way past it in its own words, under them (Open
-        // anyway; Continue on this phone): the bar keeps ⋯ and Get help,
-        // as a step with nothing to save does.
-        if plan.current?.kind == .setup { return screen }
-        if bar.rightBarButtonItem?.accessibilityIdentifier == (plan.blocked ? "onboarding-leave" : "onboarding-exit") { return screen }
-        let exit = UIBarButtonItem(image: UIImage(systemName: "xmark"), primaryAction: UIAction { [weak self] _ in self?.driver.send(.exit) })
-        exit.accessibilityLabel = plan.blocked ? Strings.CloudOnboarding.leave : Strings.CloudOnboarding.exit
-        exit.accessibilityIdentifier = plan.blocked ? "onboarding-leave" : "onboarding-exit"
-        bar.rightBarButtonItem = exit
+    private func dressed(_ screen: UIViewController) -> UIViewController {
+        // No way back to an earlier step, and no way out (Steve, 2026-12-14):
+        // the bar keeps only ⋯ with Get help. The wait has its way past it
+        // in its own words, under them (Open anyway).
+        screen.navigationItem.hidesBackButton = true
         return screen
-    }
-
-    private func leaveServer() {
-        let accounts = context.account
-        let connections = accounts.agentConnections
-        let others = connections.usable.filter { $0.id != id && !$0.revoked && !connections.signedOut($0.id) && connections.refusals[$0.id] == nil }
-        let next = others.first { $0.id == driver.previous } ?? others.first
-        driver.send(.shown(.other))
-        Task { [navigation] in
-            if let next { try? await accounts.switchAccount(to: next.id) }
-            else {
-                await accounts.setShowsAgentConnections(false)
-                try? await connections.select(nil, leaving: true)
-            }
-            if let navigation, navigation.presentingViewController != nil, !navigation.isBeingDismissed { navigation.dismiss(animated: true) }
-        }
     }
 
     private func close() {
         guard let navigation else { return }
         self.navigation = nil
         shown = nil
-        navigation.dismiss(animated: true)
+        // A redeemed optional grant can finish with a relay error still
+        // over the walk. Dismiss the whole walk from its presenting home.
+        if let home, home.presentedViewController === navigation { home.dismiss(animated: true) }
+        else { navigation.dismiss(animated: true) }
     }
 
     // MARK: Screens
@@ -205,7 +178,10 @@ final class OnboardingPresenter {
         switch plan.stance == .act ? gate.kind : .unknown {
         case .profile: return profileScreen()
         case .inference:
-            step = OnboardingInferenceViewController(context: context, session: session, handle: serverName, optional: optional)
+            // Its one action is Skip until something is connected: no Skip for now under it.
+            step = OnboardingInferenceViewController(context: context, session: session, handle: serverName, skip: plan.skippable ? { [driver] in
+                try await driver.read(skipping: gate)
+            } : nil)
         case .plugins(let plugins):
             step = OnboardingPluginsViewController(context: context, session: session, plugins: plugins, optional: optional)
         case .mobileApp:
@@ -213,9 +189,16 @@ final class OnboardingPresenter {
         case .teammates:
             step = OnboardingTeammatesViewController(context: context, session: session, handle: serverName, optional: optional, web: web)
         case .setup:
-            let screen = OnboardingNoticeViewController.setupWait(context: context, server: session.server == nil ? nil : HappyCloud.handle(server: session.server) ?? serverName)
+            let screen = OnboardingNoticeViewController.setupWait(context: context)
             screen.secondary?.action = { [driver] in driver.send(.exit) }
             return screen
+        case .computerSignIn(let linked):
+            let step = OnboardingComputerViewController(context: context, session: session, required: !linked)
+            // Only a required inference handoff prevents Skip for now.
+            step.secondary?.isHidden = !plan.skippable
+            step.secondary?.action = { [driver] in driver.skipComputer() }
+            if plan.currentDone { step.showDone { [driver] in driver.send(.leave(gate.id)) } }
+            return step
         case .computer, .paymentMethod, .payment, .unknown:
             let screen = OnboardingNoticeViewController(context: context, notice: notice(for: gate, plan: plan))
             screen.onPrimary = { [weak screen, driver] in
@@ -462,15 +445,13 @@ final class OnboardingNoticeViewController: CloudStageViewController, Onboarding
 
     func say(_ problem: String?) { warn(problem) }
 
-    /// Continue setup on your computer (`SetupWait`): nothing to do here
-    /// but wait, so no action of its own, only the way past it: Open
-    /// anyway for a pairing; for a `server` (its handle), where to finish
-    /// it on the computer, and Continue on this phone, which brings its
-    /// steps back here.
-    static func setupWait(context: AppContext, server: String? = nil) -> OnboardingNoticeViewController {
+    /// Continue setup on your computer (`SetupWait`), a pairing's: nothing
+    /// to do here but wait, so no action of its own, only the way past it,
+    /// Open anyway.
+    static func setupWait(context: AppContext) -> OnboardingNoticeViewController {
         typealias Text = Strings.SetupWait
-        let screen = OnboardingNoticeViewController(context: context, notice: .init(scene: .tv, title: Text.title, body: server.map(Text.serverBody) ?? Text.body, primary: "",
-                                                                                    secondary: server == nil ? Text.openAnyway : Text.onThisPhone), play: .still)
+        let screen = OnboardingNoticeViewController(context: context, notice: .init(scene: .tv, title: Text.title, body: Text.body, primary: "",
+                                                                                    secondary: Text.openAnyway), play: .still)
         screen.keepsActionRoom = false
         screen.primary.isHidden = true
         // The TV and title where the pairing and Open Happy on your

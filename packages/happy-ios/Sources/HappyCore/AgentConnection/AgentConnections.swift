@@ -26,6 +26,10 @@ public final class AgentConnections {
     private var endpoints: [String: AgentEndpoint] = [:]
     /// Each signed-in server's bearer, shared by every transport to it.
     private var authorizations: [String: ServerAuthorization] = [:]
+    /// New sign-ins can replace the authorization under the same account
+    /// ID. Token rotation leaves this process-local revision alone.
+    private var signIns: [String: UUID] = [:]
+    public func signInRevision(for id: String) -> UUID? { signIns[id] }
     /// What the token endpoint, and a Happy Cloud server's access, is
     /// reached through; tests and the harness replace it.
     public var tokens = OAuthTokenClient()
@@ -100,21 +104,41 @@ public final class AgentConnections {
     /// Cloud's API over the token client's transport.
     public func phonePairing(_ link: PhonePairingLink) -> PhonePairing { PhonePairing(link, http: tokens.http) }
 
-    /// Open anyway, or Continue on this phone: `id` is no longer held for
-    /// its computer's setup.
-    public func endSetupWait(_ id: String) { heardSetup(.unsaid, for: id) }
+    /// A computer's request to be signed in from this phone, claimed at the
+    /// relay and granted at the cluster over the token client's transport.
+    public func computerSignIn(_ link: SignInRequestLink) -> ComputerSignIn { ComputerSignIn(link, http: tokens.http) }
 
-    /// The person chose to set up `id`'s Happy Cloud server on their
-    /// computer (onboarding's Set up AI on your computer): its setup is
-    /// the computer's to walk, so the connection is marked as a pairing is
-    /// (`SetupWait`), as `wait`, and the mark is kept. One already held
-    /// stays as it is.
-    public func awaitSetup(_ id: String, as wait: SetupWait = .waiting) {
-        guard let index = accounts.firstIndex(where: { $0.id == id }), !accounts[index].revoked, accounts[index].setup == nil else { return }
-        accounts[index].setup = wait
-        let account = accounts[index]
-        Task { try? await storage.update(account) }
+    /// The Happy Cloud server `id`'s access token, for the cluster to seal
+    /// a computer's grant with; nil for anything else (a pairing, a team
+    /// server) and for a server whose session ended or that is waitlisted.
+    public func cloudBearer(for id: String) -> ComputerSignIn.Bearer? {
+        guard let credential = credentials[id], credential.signIn != nil, HappyCloud.isCloud(server(for: id)),
+              !signedOut(id), !isWaitlisted(id) else { return nil }
+        let authorization = authorization(credential, for: id)
+        let revision = signIns[id]
+        let original: @MainActor @Sendable () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return signIns[id] == revision && credentials[id] != nil && !signedOut(id) && !isWaitlisted(id)
+        }
+        let current: @MainActor @Sendable () -> Bool = { [weak self] in self?.activeID == id && original() }
+        var bearer = ComputerSignIn.Bearer(current: { try await authorization.bearer() }, renew: { refused in
+            if case .token(let next) = await authorization.renew(after: refused) { return next }
+            return nil
+        }, isCurrent: { await current() })
+        // Switching away leaves the original login available for cleanup.
+        // Pin the credential that issued the grant, even if the shared
+        // authorization is replaced while the cancellation is in flight.
+        bearer.cancelHandoff = { [makeTransport] handoff, token in
+            guard await original() else { return }
+            let transport = makeTransport(credential)
+            try? await AgentClient(transport: transport, token: token).cancelDesktopHandoff(handoff)
+            await transport.close()
+        }
+        return bearer
     }
+
+    /// Open anyway: `id` is no longer held for its computer's setup.
+    public func endSetupWait(_ id: String) { heardSetup(.unsaid, for: id) }
 
     private var meters: [String: ConnectionMetrics] = [:]
 
@@ -245,6 +269,7 @@ public final class AgentConnections {
         // Told by its authorization: unless a sign-in came since.
         if told { guard let current = authorizations[id], await current.state == .needsSignIn else { return } }
         guard var value = credentials[id], value.signIn != nil, !hidden.contains(id) else { return }
+        OnboardingCache.forgetComputer(for: id)
         // Shown at once; what ran on it is stopped after.
         value.signIn?.grant.refreshToken = nil
         credentials[id] = value
@@ -488,6 +513,10 @@ public final class AgentConnections {
         await stop(id)
         try await storage.add(account, credentials: value, select: select)
         credentials[id] = value
+        if HappyCloud.isCloud(origin.value) {
+            signIns[id] = UUID()
+            OnboardingCache.forgetComputer(for: id)
+        }
         // Signed in again: a refusal comes back with the server's next 403.
         refusals[id] = waitlisted ? .waitlisted : nil
         if let existing = authorizations[id] { await existing.replace(access: access, grant: signIn.grant) }
@@ -555,6 +584,8 @@ public final class AgentConnections {
         }
         do { try await storage.remove(id) }
         catch { startConnections(); throw error }
+        signIns[id] = nil
+        OnboardingCache.forgetComputer(for: id)
         revokeIfCloud(credentials.removeValue(forKey: id)); accounts.removeAll { $0.id == id }; meters.removeValue(forKey: id); refusals[id] = nil
         // What V2 kept to open on it offline goes with it.
         OfflineFile.remove(id)
@@ -596,6 +627,8 @@ public final class AgentConnections {
         let job = jobs.removeValue(forKey: id)
         job?.cancel()
         let engine = engines.removeValue(forKey: id)
+        signIns[id] = nil
+        OnboardingCache.forgetComputer(for: id)
         revokeIfCloud(credentials.removeValue(forKey: id), after: farewell)
         refusals[id] = nil
         if let endpoint = endpoints.removeValue(forKey: id) { Task { await farewell?.value; await endpoint.retire() } }

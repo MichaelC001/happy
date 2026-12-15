@@ -63,6 +63,8 @@ final class ProviderChooser {
     }
 
     private func pick(_ family: ProviderFamily, destination: CloudProvider.Destination?) {
+        // ChatGPT's sheet holds both of its ways, the plan's button inline.
+        if family.kind == .chatGPT { return add(.signIn, destination: destination) }
         if family.methods.count == 1, let method = family.methods.first { return add(method, destination: destination) }
         typealias Text = Strings.Providers
         let ways = SettingsPageViewController(title: Text.family(family.kind)) { [weak self] in
@@ -131,7 +133,7 @@ final class ProviderChooser {
         if page == .providersAdd || page == .providers { return page == .providers ? () : choose(destination: destination) }
         // A way this server doesn't offer (a link from elsewhere): the chooser.
         let offered = switch page {
-        case .providersAddOpenAI: offer.signIns.contains(.codex)
+        case .providersAddOpenAI: offer.signIns.contains(.codex) || offer.apiKeys
         case .providersAddAnthropic: offer.setupToken
         case .providersAddAPIKey: offer.apiKeys
         default: false
@@ -145,7 +147,7 @@ final class ProviderChooser {
         }) { [weak self] in self?.added() }
         switch page {
         case .providersAddOpenAI:
-            host.navigationController?.pushViewController(DeviceSignInViewController(flows: flows), animated: true)
+            openChatGPT(destination: picked, on: host)
         case .providersAddAnthropic:
             host.navigationController?.pushViewController(ClaudeSignInViewController(flows: flows), animated: true)
         case .providersAddAPIKey:
@@ -153,6 +155,33 @@ final class ProviderChooser {
         default:
             break
         }
+    }
+
+    /// ChatGPT's sheet, as onboarding shows it: where it is kept, its plan
+    /// or an API key, and the plan's one button, which opens OpenAI's page
+    /// over the app right there.
+    private func openChatGPT(destination: CloudProvider.Destination, on host: UIViewController) {
+        let listed = ProviderRow(provider: .chatGPT, accounts: 0, ways: (offer.signIns.contains(.codex) ? [.plan] : []) + (offer.apiKeys ? [.key] : []))
+        let client = session.client
+        Task { @MainActor [weak self, weak host] in
+            let row = await ChatGPTSignIn.offered(listed, client: client)
+            guard let self, let host, host.presentedViewController == nil else { return }
+            guard !row.ways.isEmpty else { return Alerts.show(Strings.Providers.notAvailable, nil, on: host) }
+            presentChatGPT(row, destination: destination, on: host)
+        }
+    }
+
+    private func presentChatGPT(_ row: ProviderRow, destination: CloudProvider.Destination, on host: UIViewController) {
+        let server = session.server.flatMap(OnboardingCache.title) ?? HappyCloud.serverName(session.server)
+            ?? (session.computerName.isEmpty ? Strings.CloudOnboarding.yourServer : session.computerName)
+        let sheet = OnboardingProviderSheetViewController(client: session.client, row: row, destinations: [destination], server: server) { [weak self] _ in
+            self?.added()
+        }
+        sheet.unavailable = { [weak self] cli in
+            self?.offer.signIns.remove(cli)
+            self?.changed()
+        }
+        host.present(sheet.inSheet(), animated: true)
     }
 
     func chooseDestination(_ page: HappyLink.SettingsPage, vendor: String?) {

@@ -405,6 +405,45 @@ public final class AgentInputCardView: UIView {
     private let surface = UIView()
     private let material = PartialBlurView(fraction: ComposerShadow.materialFraction)
     private let frosted = UIView()
+    /// Liquid glass in place of the frosted material, its shadow and its
+    /// rim (`usesGlass`): the agent chat's, over its pages. The tabs' and
+    /// the strip's own glass, its corners the card's; under the surface,
+    /// not in it, since clipping glass takes its edge away.
+    private var glassView: GlassCapsuleView?
+    /// A view the action row holds after the model and effort chips, in a square
+    /// of `ContextRingLayout.Metrics.slot` taken from the spacer (the
+    /// context ring): it never grows the card.
+    var ringAccessory: UIView? {
+        didSet {
+            guard ringAccessory !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            if let ringAccessory { middle.addSubview(ringAccessory) }
+            setNeedsLayout()
+        }
+    }
+    /// Glass, the card rounds as the chat pages' tabs and strip do.
+    private var shellRadius: CGFloat { usesGlass ? ChatPagesTabsLayout.Metrics.radius : metrics.shellRadius }
+    /// On glass, the round button a shade off the card rather than white.
+    var subtlePrimary = true {
+        didSet { primaryButton.inked = usesGlass && subtlePrimary }
+    }
+    var usesGlass = false {
+        didSet {
+            guard usesGlass != oldValue else { return }
+            surface.layer.cornerRadius = shellRadius
+            if usesGlass, glassView == nil {
+                let glass = GlassCapsuleView(interactive: false, tinted: false)
+                glass.isUserInteractionEnabled = false
+                glass.cornerConfiguration = .corners(radius: .fixed(shellRadius))
+                insertSubview(glass, belowSubview: surface)
+                glassView = glass
+            }
+            glassView?.isHidden = !usesGlass
+            primaryButton.inked = usesGlass && subtlePrimary
+            applyAppearance()
+            setNeedsLayout()
+        }
+    }
     /// The attachment strip and the text, and the action row: each group
     /// fills the card so its children keep card coordinates, and moves as
     /// one for `setReveal`.
@@ -559,7 +598,7 @@ public final class AgentInputCardView: UIView {
 
         layer.shadowColor = UIColor(Palette.shadow).cgColor
         surface.clipsToBounds = true
-        surface.layer.cornerRadius = metrics.shellRadius
+        surface.layer.cornerRadius = shellRadius
         surface.layer.cornerCurve = .continuous
         addSubview(surface)
         material.clipsToBounds = true
@@ -1299,6 +1338,7 @@ public final class AgentInputCardView: UIView {
             modelIsMenu: config.model?.menu != nil,
             effort: config.effort.map { _ in chip(effortChip) },
             separator: config.effort == nil || !measuresChips ? .zero : separator.sizeThatFits(.zero),
+            ring: ringAccessory == nil || !measuresChips ? nil : ContextRingLayout.Metrics.slot,
             zenMode: config.zenMode,
             offersExpand: config.showsExpand,
             compact: compact,
@@ -1317,6 +1357,7 @@ public final class AgentInputCardView: UIView {
         surface.frame = bounds
         material.frame = surface.bounds
         frosted.frame = surface.bounds
+        glassView?.frame = surface.frame
         for group in [inputGroup, actionsGroup] {
             group.bounds = CGRect(origin: .zero, size: surface.bounds.size)
             group.center = CGPoint(x: surface.bounds.midX, y: surface.bounds.midY)
@@ -1326,7 +1367,7 @@ public final class AgentInputCardView: UIView {
             return
         }
         let layout = layout(width: bounds.width)
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: metrics.shellRadius).cgPath
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: shellRadius).cgPath
 
         if let strip = layout.attachments {
             attachmentStrip.isHidden = false
@@ -1382,6 +1423,10 @@ public final class AgentInputCardView: UIView {
         place(effortChip, content.effort)
         if let frame = content.separator {
             separator.setLayoutFrame(frame)
+        }
+        if let ringAccessory {
+            ringAccessory.isHidden = content.ring == nil
+            if let frame = content.ring { ringAccessory.setLayoutFrame(frame) }
         }
         // Bounds and centre, so the flash's scale is about the middle.
         let primary = PixelGrid.snap(layout.primary, scale: max(1, traitCollection.displayScale))
@@ -1596,7 +1641,7 @@ public final class AgentInputCardView: UIView {
         middle.isHidden = isDesktop || isCompact
         primaryHost.isHidden = isDesktop
         installedDesktopControls?.isHidden = !isDesktop
-        surface.layer.cornerRadius = isDesktop ? AgentInputDesktopLayout.Metrics.panelRadius : metrics.shellRadius
+        surface.layer.cornerRadius = isDesktop ? AgentInputDesktopLayout.Metrics.panelRadius : shellRadius
         let padding = isDesktop
             ? (top: AgentInputDesktopLayout.Metrics.textPaddingTop, bottom: AgentInputDesktopLayout.Metrics.textPaddingBottom)
             : (top: metrics.inputPaddingTop, bottom: metrics.inputPaddingBottom)
@@ -1611,9 +1656,11 @@ public final class AgentInputCardView: UIView {
         let isDesktop = configuration.desktop != nil
         layer.shadowOffset = CGSize(width: 0, height: dark ? ComposerShadow.darkOffsetY : ComposerShadow.lightOffsetY)
         layer.shadowRadius = dark ? ComposerShadow.darkRadius : ComposerShadow.lightRadius
-        layer.shadowOpacity = isDesktop ? 0 : dark ? ComposerShadow.darkOpacity : ComposerShadow.lightOpacity
+        layer.shadowOpacity = isDesktop || usesGlass ? 0 : dark ? ComposerShadow.darkOpacity : ComposerShadow.lightOpacity
         surface.backgroundColor = isDesktop ? UIColor(Palette.inputBackground) : nil
-        surface.layer.borderWidth = isDesktop ? 0 : hairline
+        surface.layer.borderWidth = isDesktop || usesGlass ? 0 : hairline
+        material.isHidden = isDesktop || usesGlass
+        frosted.isHidden = isDesktop || usesGlass
         surface.layer.borderColor = UIColor(Palette.composerRim).resolvedColor(with: traitCollection).cgColor
         // The typed text keeps the colour it was typed in; re-colour it.
         restyleText()
@@ -2015,6 +2062,11 @@ final class ComposerPrimaryButton: ComposerPressableButton {
     private var action: AgentInputPrimaryAction = .idle
     private var style: AgentInputPrimaryStyle = .standard
     private var busy = false
+    /// On glass the white fill washes out: send, record and stop take
+    /// the glass control's fill, a step off the card.
+    var inked = false {
+        didSet { if inked != oldValue { applyColors() } }
+    }
     private var configured = false
 
     /// The refusal wash's alpha, drawn under the glyph on Stop only.
@@ -2155,7 +2207,7 @@ final class ComposerPrimaryButton: ComposerPressableButton {
         switch action {
         case .stop:
             // Send's fill and tint: the one button, its glyph changed.
-            backgroundColor = UIColor(Palette.composerControl)
+            backgroundColor = UIColor(inked ? Palette.composerGlassControl : Palette.composerControl)
             stopView.tintColor = UIColor(Palette.text)
         case .blocked:
             backgroundColor = UIColor(Palette.surfaceHigh)
@@ -2163,7 +2215,7 @@ final class ComposerPrimaryButton: ComposerPressableButton {
             layer.borderColor = UIColor(Palette.legacyDivider).resolvedColor(with: traitCollection).cgColor
             iconView.tintColor = UIColor(Palette.textSecondary)
         case .send, .record:
-            backgroundColor = UIColor(Palette.composerControl)
+            backgroundColor = UIColor(inked ? Palette.composerGlassControl : Palette.composerControl)
             iconView.tintColor = UIColor(Palette.text)
         case .idle:
             backgroundColor = UIColor(Palette.composerPrimaryInactive)

@@ -305,15 +305,12 @@ enum CloudScreens {
         let signedIn = try await inTime(handle) { try await flow.signedIn(access: access, grant: grant, installation: .recorded) }
         OnboardingCache.keepTitle(server.title, for: signedIn.origin.value)
         let accounts = context.account
-        let connections = accounts.agentConnections
-        let previous = accounts.showsAgentConnections ? connections.activeID : nil
         // Hand off only a successful join, keyed by member connection (two may share a server).
         func keep(_ member: ServerSignInFlow.SignedIn) async throws -> (String, Bool) {
-            await flow.readOnboarding(for: member)
+            let onboarding = await flow.readOnboarding(for: member)
             let (id, added) = try await inTime(handle) { try await accounts.addServer(member, open: false) }
-            if added || signedIn.needsProfile {
-                OnboardingPresenter.joins[id] = .init(joined: added, profiled: signedIn.needsProfile, previous: previous)
-            }
+            OnboardingPresenter.joins[id] = .init(joined: added, profiled: signedIn.needsProfile, onboarding: onboarding,
+                                                  revision: accounts.agentConnections.signInRevision(for: id))
             return (id, added)
         }
         // Its onboarding read first: the server opens on its first step, never on an empty wait.
@@ -2509,11 +2506,9 @@ public enum CloudScreensPreview {
             }
         case "startInstall":
             navigation.setViewControllers([StartViewController(context: context), InstallDesktopViewController(context: context)], animated: false)
-        // The wait for a computer's setup (`SetupWait`), alone: a pairing's,
-        // or with `name` a server's (its handle) whose AI is being set up
-        // on the computer.
+        // The wait for a computer's setup (`SetupWait`), alone: a pairing's.
         case "setupWait":
-            let step = OnboardingNoticeViewController.setupWait(context: context, server: name.map(HappyCloud.handle))
+            let step = OnboardingNoticeViewController.setupWait(context: context)
             step.navigationItem.hidesBackButton = true
             navigation.setViewControllers([step], animated: false)
         default: break

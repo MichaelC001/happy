@@ -7,11 +7,9 @@ extension Strings {
     /// and AppCloudOnboarding.tsx), but for the phone's own step, Turn on
     /// notifications, whose app is already here.
     enum CloudOnboarding {
-        static let exit = "Save and exit"
-        /// Out of a server whose steps block the person, to what was open before.
-        static let leave = "Exit"
-        static let back = "Back"
         static let skip = "Skip for now"
+        /// Connect your AI's action while nothing is connected.
+        static let skipAction = "Skip"
         static let continueAction = "Continue"
         static let checkAgain = "Check Again"
         static let couldntSkip = "Couldn’t skip this step. Try again."
@@ -33,8 +31,6 @@ extension Strings {
         static let inferenceBody = "Use a plan you already pay for, or an API key."
         static let connectProvider = "Connect a Provider"
         static let inferenceFailed = "Couldn’t read the providers."
-        /// Connect your AI's way to do it in Happy on the computer instead.
-        static let inferenceOnComputer = "Set up AI on your computer"
 
         /// The AI step's rows and each provider's sheet, in desktop's words
         /// (CloudOnboardingProviderRows.tsx, CloudOnboardingProviderDialog.tsx).
@@ -117,15 +113,7 @@ extension Strings {
                 }
             }
 
-            // ChatGPT's plan.
-            static let copyCode = "Copy this code"
             static let copy = "Copy"
-            static let copied = "Copied"
-            static let enterAtOpenAI = "Enter it at OpenAI"
-            static let copyAndOpen = "Copy code and open OpenAI"
-            static let comeBack = "Come back here"
-            static let waitingOpenAI = "Waiting for OpenAI. This finishes by itself."
-            static let tryAgain = "Try again"
 
             // Claude's setup token.
             static let runCommand = "Run this where Claude Code is signed in"
@@ -242,6 +230,7 @@ extension Strings {
             case .paymentMethod: "Payment"
             case .payment: "Credit"
             case .setup: "Setup"
+            case .computerSignIn: "Computer"
             case .unknown: "More"
             }
         }

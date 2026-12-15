@@ -24,10 +24,11 @@ final class Session {
     /// What it set up for, kept so a screen inside a conversation can
     /// open Settings.
     private(set) weak var context: AppContext?
-    lazy var onboarding = OnboardingDriver(client: client, id: accountID, server: server, setup: setup)
+    private weak var connections: AgentConnections?
+    private(set) lazy var onboarding = OnboardingDriver(client: client, id: accountID, server: server, setup: setup, connections: connections)
     /// The connection's wait for its computer's setup (`SetupWait`): a
-    /// pairing's, or a server's whose setup the person took to their
-    /// computer (Set up AI on your computer). Otherwise a server is never marked.
+    /// pairing's. A server marked by an older build has its mark cleared
+    /// (`OnboardingDriver`).
     private let setup: OnboardingDriver.Setup?
     private var cloudFollowing: Task<Void, Never>?
     /// What the person's teams let them do on a cloud server; nil until
@@ -177,6 +178,7 @@ final class Session {
         }
         cloudFollowing?.cancel()
         cloudFollowing = nil
+        if isCloud { onboarding.stop() }
         connectionFollowing?.cancel()
         connectionFollowing = nil
         connectionObservation?.cancel()
@@ -189,6 +191,7 @@ final class Session {
     private init(accountID: String, engine: SyncEngine, account: AccountController) {
         media = MediaLibrary.agent(accountID)
         self.accountID = accountID
+        connections = account.agentConnections
         computerName = account.agentConnections.accounts.first { $0.id == accountID }?.name ?? Strings.agentConnection
         instanceId = account.agentConnections.accounts.first { $0.id == accountID }?.instanceId
         placeholderSeed = account.agentConnections.placeholderSeed(for: accountID) ?? accountID
@@ -197,8 +200,7 @@ final class Session {
         setup = OnboardingDriver.Setup(
             wait: { [weak account] in account?.agentConnections.accounts.first { $0.id == accountID }?.setup },
             heard: { [weak account] in account?.agentConnections.heardSetup($0, for: accountID) },
-            end: { [weak account] in account?.agentConnections.endSetupWait(accountID) },
-            begin: { [weak account] in account?.agentConnections.awaitSetup(accountID) }
+            end: { [weak account] in account?.agentConnections.endSetupWait(accountID) }
         )
         self.engine = engine
         self.localSettings = account.localSettings
@@ -248,6 +250,17 @@ final class Session {
         registersForPush = account.agentConnections.registersForPush(accountID)
         connectionObservation = account.observeAccounts { [weak self, weak account] _ in
             guard let self, let account else { return }
+            // Signing in again to the same server as the same person can
+            // replace the grant without replacing the engine or home.
+            if isCloud, onboarding.revision != account.agentConnections.signInRevision(for: accountID) {
+                let presenter = onboarding.presenter, top = onboarding.flow.top
+                onboarding.stop()
+                onboarding = OnboardingDriver(client: client, id: accountID, server: server, setup: setup, connections: connections)
+                onboarding.send(.opened())
+                onboarding.presenter = presenter
+                onboarding.send(.shown(top))
+                read([.onboarding])
+            }
             // A pairing registers for push once its computer has said
             // whose it is, which can be after it came up.
             let registers = account.agentConnections.registersForPush(accountID)
@@ -277,7 +290,7 @@ final class Session {
     private func followCloud() {
         let store = store
         cloudFollowing = Task { [weak self] in
-            let events = await store.events(matching: Onboarding.refreshEvents + Permissions.refreshEvents + ["surface.", "vault.settings.updated"])
+            let events = await store.events(matching: Onboarding.refreshEvents + Permissions.refreshEvents + ["surface.", "vault.settings.updated"], onResume: true)
             self?.read([.onboarding, .permissions, .vaults])
             for await event in events {
                 guard !Task.isCancelled, let self else { return }

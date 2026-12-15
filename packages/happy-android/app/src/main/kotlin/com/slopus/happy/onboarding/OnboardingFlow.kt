@@ -8,15 +8,13 @@ sealed interface Screen {
     data object Walking : Screen
     data class Finishing(val ticket: Int) : Screen
     data class Landing(val agent: String) : Screen
-    data object Leaving : Screen
 }
 
 sealed interface Event {
     data class Opened(val joined: Boolean = false, val profiled: Boolean = false) : Event
-    data class Read(val onboarding: CloudOnboarding) : Event
+    data class Read(val onboarding: CloudOnboarding, val retryPair: Boolean = false) : Event
     data class Shown(val top: Top) : Event
     data class Leave(val gate: String) : Event
-    data object Back : Event
     data object Exit : Event
     data class Completed(val ticket: Int, val agent: String?) : Event
     data object Landed : Event
@@ -33,12 +31,20 @@ data class OnboardingFlow(
     val passed: Set<String> = emptySet(),
     val pinned: String? = null,
     val later: Boolean = false,
+    /** Closed with ✕ while a step blocks: home stays until the server is opened again. */
+    val closed: Boolean = false,
     val joined: Boolean = false,
     val top: Top = Top.Other,
     val covered: Boolean = false,
     val tickets: Int = 0,
 ) {
-    val plan get() = onboarding?.let { OnboardingPlan.of(it, passed, pinned) }
+    val plan get() = onboarding?.let { answer ->
+        // Completing the last server gate can make `finished` true while the phone still owes
+        // its own last step. This never starts a walk for a returning, finished member.
+        val walkingHere = joined || screen == Screen.Walking
+        val showPairing = walkingHere && answer.desktopHandoff?.state == DesktopHandoff.State.None
+        OnboardingPlan.of(if (showPairing) answer.copy(finished = false) else answer, passed, pinned)
+    }
     val walking get() = pinned != null
 }
 
@@ -48,25 +54,27 @@ fun step(flow: OnboardingFlow, event: Event): Next = with(flow) {
             val opened = copy(
                 joined = joined || event.joined,
                 passed = if (event.profiled) passed + "profile" else passed,
-                screen = if (screen == Screen.Leaving) Screen.Away else screen,
-                pinned = pinned.takeUnless { screen == Screen.Leaving },
+                closed = false,
             )
             val shows = opened.plan?.let { it.current != null && (!later || it.blocked) } == true
             opened.copy(covered = opened.joined || shows).settle()
         }
-        is Event.Read -> copy(onboarding = event.onboarding).settle()
-        is Event.Shown -> copy(top = event.top).settle()
-        is Event.Leave -> if (screen != Screen.Walking || pinned != event.gate) Next(this)
-            else copy(passed = passed + event.gate, pinned = null).settle(last = event.gate)
-        Event.Back, Event.Exit -> {
-            val previous = plan?.previous
-            when {
-                screen != Screen.Walking -> Next(this)
-                event == Event.Back && previous != null -> Next(copy(pinned = previous))
-                plan?.blocked == true -> Next(copy(screen = Screen.Leaving))
-                else -> Next(copy(screen = Screen.Away, pinned = null, later = true, joined = false, covered = false))
-            }
+        is Event.Read -> {
+            val answer = event.onboarding
+            // A revoked grant or newly blocking inference invalidates both an old deferral and a pairing skip.
+            val prior = onboarding?.desktopHandoff
+            val handoff = answer.desktopHandoff
+            val retry = handoff?.state == DesktopHandoff.State.None &&
+                (prior?.waiting == true || handoff.required && prior?.required == false)
+            val read = if (retry) copy(passed = passed - "inference" - OnboardingGate.CONTINUE_ON_COMPUTER, closed = false, later = false) else this
+            read.copy(onboarding = answer).settle(retryPair = event.retryPair)
         }
+        is Event.Shown -> copy(top = event.top).settle()
+        is Event.Leave -> if (screen != Screen.Walking || pinned != event.gate ||
+            event.gate == OnboardingGate.CONTINUE_ON_COMPUTER && onboarding?.desktopHandoff?.required == true) Next(this)
+            else copy(passed = passed + event.gate, pinned = null).settle(last = event.gate)
+        Event.Exit -> if (screen != Screen.Walking) Next(this)
+            else Next(copy(screen = Screen.Away, pinned = null, later = true, closed = plan?.blocked == true, joined = false, covered = false))
         is Event.Completed -> {
             if (screen != Screen.Finishing(event.ticket)) return Next(this)
             val landing = event.agent?.let(Screen::Landing)
@@ -78,16 +86,31 @@ fun step(flow: OnboardingFlow, event: Event): Next = with(flow) {
 }
 
 /** Reconcile the server's gates with the walk. Hold the last step while completing. */
-private fun OnboardingFlow.settle(last: String? = pinned): Next {
+private fun OnboardingFlow.settle(last: String? = pinned, retryPair: Boolean = false): Next {
+    // Source waits through provider changes, including `finished`. Only None permits the phone
+    // to walk or complete. A durable completion also retires old joins and pins on restart.
+    val handoff = onboarding?.desktopHandoff
+    if (handoff != null && handoff.state != DesktopHandoff.State.None) {
+        if (screen is Screen.Landing || screen is Screen.Finishing && handoff.state == DesktopHandoff.State.Complete) return Next(this)
+        return Next(copy(screen = Screen.Away, pinned = null, joined = false, covered = false))
+    }
     if (screen != Screen.Away && screen != Screen.Walking) return Next(this)
     val plan = plan ?: return Next(this)
     if (screen == Screen.Away && top == Top.Other) return Next(this)
+    val away = copy(screen = Screen.Away, pinned = null, covered = false, joined = false)
+    // The approving phone can die between delivery and leaving its last step. A fresh proof of
+    // redemption on this sign-in lets it recover without showing the walk or replaying a landing.
+    if (onboarding?.canFinishPair == true) {
+        if (tickets != 0 && !retryPair) return Next(away)
+        val ticket = tickets + 1
+        val next = if (screen == Screen.Walking) copy(screen = Screen.Finishing(ticket)) else away
+        return Next(next.copy(tickets = ticket), Complete(ticket))
+    }
     if (plan.current != null) {
-        if (screen == Screen.Away && later && !plan.blocked) return Next(copy(covered = false))
+        if (screen == Screen.Away && (closed || later && !plan.blocked)) return Next(copy(covered = false))
         return Next(copy(screen = Screen.Walking, pinned = plan.current.id))
     }
-    val away = copy(screen = Screen.Away, pinned = null, covered = false, joined = false)
-    if (plan.legacy) return Next(away)
+    if (plan.legacy || handoff?.required == true || handoff?.pairRedeemed == true) return Next(away)
     val ticket = tickets + 1
     return when {
         joined || screen == Screen.Walking -> Next(copy(screen = Screen.Finishing(ticket), pinned = last, tickets = ticket), Complete(ticket))

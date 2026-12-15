@@ -75,8 +75,7 @@ class CloudOnboardingFixturesActivity : ComponentActivity() {
                         saveName = { delay(600); change("profile", Status.Done) },
                         savePhoto = { delay(900) },
                         web = "https://acme.happy.engineering/",
-                        onBack = plan.previous?.let { previous -> { pinned = previous } },
-                        exit = if (plan.blocked) null else ({ finish() }),
+                        exit = { finish() },
                         done = plan.currentDone && plan.stance == OnboardingPlan.Stance.Act,
                         skippable = plan.skippable,
                         leave = { leave(gate.id) },
@@ -155,21 +154,22 @@ class CloudOnboardingFixturesActivity : ComponentActivity() {
         )
     }
 
-    /** A plan's sign-in that waits on its code, and finishes a few seconds after it is shown (or the code is pasted). */
+    /** A plan's sign-in: ChatGPT's button spins a few seconds and finishes; Claude's waits on its code. */
     private inner class FixtureSignIn(private val vendor: String, private val finished: () -> Unit) : com.slopus.happy.agent.CloudSignInHandle {
-        private val state = kotlinx.coroutines.flow.MutableStateFlow<com.slopus.happy.agent.CloudSignInRun.State>(com.slopus.happy.agent.CloudSignInRun.State.Starting)
+        private val state = kotlinx.coroutines.flow.MutableStateFlow<com.slopus.happy.agent.CloudSignInRun.State>(com.slopus.happy.agent.CloudSignInRun.State.Idle)
         override val current = state
         private val scope = kotlinx.coroutines.MainScope()
         override fun start() {
+            state.value = com.slopus.happy.agent.CloudSignInRun.State.Starting
             scope.launch {
-                delay(600)
-                state.value = if (vendor == "openai") com.slopus.happy.agent.CloudSignInRun.State.Waiting("https://auth.openai.com/codex/device", "KX4R-9PQM", false)
-                else com.slopus.happy.agent.CloudSignInRun.State.Waiting("https://claude.ai/oauth/authorize", null, true)
                 if (vendor == "openai") {
-                    delay(8_000)
+                    delay(3_000)
                     state.value = com.slopus.happy.agent.CloudSignInRun.State.Done
                     finished()
+                    return@launch
                 }
+                delay(600)
+                state.value = com.slopus.happy.agent.CloudSignInRun.State.Waiting("https://claude.ai/oauth/authorize", null, true)
             }
         }
         override fun sendCode(code: String) {

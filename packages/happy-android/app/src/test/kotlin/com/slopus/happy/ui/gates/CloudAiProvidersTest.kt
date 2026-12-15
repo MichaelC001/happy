@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -83,7 +84,7 @@ class CloudAiProvidersTest {
         capabilities: CloudCapabilities = everything,
         allowed: List<CloudDestination> = both,
         custom: Int = 0,
-        signIn: CloudSignInRun.State = CloudSignInRun.State.Waiting("https://auth.openai.com/codex/device", "KX4R-9PQM", false),
+        signIn: CloudSignInRun.State = CloudSignInRun.State.Idle,
     ) = InferenceHost(
         providers = MutableStateFlow(CloudProvidersSource.State.Loaded(connections)),
         capabilities = MutableStateFlow(capabilities),
@@ -95,6 +96,7 @@ class CloudAiProvidersTest {
                 override val current = MutableStateFlow(signIn)
                 override fun start() { asked += "signIn $vendor ${to.id}" }
                 override fun sendCode(code: String) { asked += "code $code" }
+                override fun dismissFailure() { asked += "dismiss" }
                 override fun close() {}
             }
         },
@@ -111,9 +113,7 @@ class CloudAiProvidersTest {
         saveName = {},
         savePhoto = {},
         web = null,
-        onBack = { asked += "back" },
         exit = { asked += "exit" },
-        leaves = plan.blocked,
         done = plan.currentDone && plan.stance == OnboardingPlan.Stance.Act,
         skippable = plan.skippable,
         leave = { asked += "leave" },
@@ -235,16 +235,88 @@ class CloudAiProvidersTest {
     }
 
     @Test
-    fun chatGptOpensOnItsPlanWithTheCodeAndAWayToAKey() {
+    fun chatGptsPlanIsOneButtonWithAWayToAKey() {
         rule.setHappyContent { step(inference)() }
         rule.node(AiProviderTags.row(AiProvider.ChatGpt)).performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Connect with").assertIsDisplayed()
-        rule.node(AiProviderTags.CODE).assertIsDisplayed()
-        rule.onNodeWithText("Waiting for OpenAI. This finishes by itself.").assertIsDisplayed()
+        // Nothing starts until the button is tapped; then only the button shows it.
+        assertEquals(emptyList<String>(), asked)
+        assertEquals(0, rule.onAllNodesWithTag(AiProviderTags.CODE, useUnmergedTree = true).fetchSemanticsNodes().size)
+        rule.onNodeWithText("Sign in with ChatGPT").assertIsDisplayed()
+        rule.node(AiProviderTags.SUBMIT).performClick()
         assertEquals(listOf("signIn openai team"), asked)
         rule.node(AiProviderTags.way(AiWay.Key)).performClick()
         rule.onNodeWithText("Billed to your OpenAI account for what agents use.").assertIsDisplayed()
+    }
+
+    private val browser = CloudSignInRun.State.Waiting("https://auth.openai.com/oauth/authorize?state=s1", null, acceptsCode = false, browser = true)
+
+    @Test
+    fun chatGptsButtonSpinsWhileItSignsInAndSaysWhyItStopped() {
+        rule.setHappyContent { step(inference, host(signIn = browser))() }
+        rule.node(AiProviderTags.row(AiProvider.ChatGpt)).performClick()
+        rule.waitForIdle()
+        // Spinning, a tap starts nothing more.
+        rule.node(AiProviderTags.SUBMIT).performClick()
+        assertEquals(emptyList<String>(), asked)
+        assertEquals(0, rule.onAllNodesWithTag(AiProviderTags.ERROR, useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithTag(AiProviderTags.FIELD, useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aFailedSignInIsTheAppsAlertAndOkPutsTheButtonBack() {
+        rule.setHappyContent { step(inference, host(signIn = CloudSignInRun.State.Failed("expired", null)))() }
+        rule.node(AiProviderTags.row(AiProvider.ChatGpt)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Couldn't sign in").assertIsDisplayed()
+        rule.onNodeWithText("The sign-in expired. Try again.").assertIsDisplayed()
+        // No words of it on the sheet itself.
+        assertEquals(0, rule.onAllNodesWithTag(AiProviderTags.ERROR, useUnmergedTree = true).fetchSemanticsNodes().size)
+        rule.onNodeWithText("OK").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("dismiss"), asked)
+    }
+
+    @Test
+    fun withoutChatGptsBrowserSignInTheSheetIsTheKeyFormAlone() {
+        rule.setHappyContent { step(inference, host(capabilities = everything.copy(codexSignIn = false)))() }
+        rule.node(AiProviderTags.row(AiProvider.ChatGpt)).performClick()
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithText("Connect with").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Sign in with ChatGPT").fetchSemanticsNodes().size)
+        rule.node(AiProviderTags.FIELD).assertIsDisplayed()
+        rule.onNodeWithText("Happy checks the key with OpenAI before saving it.").assertIsDisplayed()
+        assertEquals(emptyList<String>(), asked)
+    }
+
+    @Test
+    fun theSheetsControlsStayPutThroughASignInAndItsFailure() {
+        val signIn = kotlinx.coroutines.flow.MutableStateFlow<CloudSignInRun.State>(CloudSignInRun.State.Idle)
+        val host = host().let { base ->
+            InferenceHost(base.providers, base.capabilities, base.customCount, base.allowed, base.addCredential, { _, _, _ ->
+                object : CloudSignInHandle {
+                    override val current = signIn
+                    override fun start() {}
+                    override fun sendCode(code: String) {}
+                    override fun close() {}
+                }
+            }, base.defineCustom, base.saveBedrockRegion, base.changed)
+        }
+        rule.setHappyContent { step(inference, host)() }
+        rule.node(AiProviderTags.row(AiProvider.ChatGpt)).performClick()
+        rule.waitForIdle()
+        fun bounds() = listOf(AiProviderTags.SAVE_LINE, AiProviderTags.way(AiWay.Plan), AiProviderTags.SUBMIT).map { rule.node(it).bounds }
+        val idle = bounds()
+        for (next in listOf(
+            CloudSignInRun.State.Starting,
+            CloudSignInRun.State.Waiting("https://auth.openai.com/oauth/authorize?state=s", null, false, browser = true),
+            CloudSignInRun.State.Failed("expired", null),
+        )) {
+            rule.runOnIdle { signIn.value = next }
+            rule.waitForIdle()
+            assertEquals(idle, bounds())
+        }
     }
 
     @Test
@@ -263,9 +335,12 @@ class CloudAiProvidersTest {
         val title = rule.node(CloudTags.TITLE).bounds
         assertDp("title top", CloudSpec.barHeight + CloudSpec.raisedLead + CloudSpec.raisedArt + CloudSpec.artGap - CloudSpec.gap + CloudSpec.gap * 2, title.top)
         val close = rule.node(CloudOnboardingTags.SAVE_EXIT).bounds
-        // The back's mirror: the same button at the bar's other end, on the back's line.
-        val back = rule.node(com.slopus.happy.ui.components.HeaderTags.LEFT).bounds
-        assertBox("close", close, PHONE_WIDTH.dp - (back.right - back.left) - back.left, back.top, back.right - back.left, back.bottom - back.top)
+        // No Back between steps: the bar holds only the close, at its end, centred in it.
+        rule.onAllNodesWithTag(com.slopus.happy.ui.components.HeaderTags.LEFT).assertCountEquals(0)
+        val bar = rule.node(com.slopus.happy.ui.components.HeaderTags.BAR).bounds
+        val control = com.slopus.happy.ui.connection.CloudServersSpec.barControl
+        val inset = com.slopus.happy.ui.connection.CloudServersSpec.barInset
+        assertBox("close", close, PHONE_WIDTH.dp - inset - control, bar.top + (bar.bottom - bar.top - control) / 2, control, control)
         rule.onNodeWithContentDescription("Save and exit").performClick()
         assertEquals(listOf("exit"), asked)
         // The rows start under the body, never over it.
@@ -364,6 +439,9 @@ class CloudAiProvidersTest {
 
     @Test
     fun shotSheetChatGpt() = sheetShot("5-sheet-chatgpt", AiProvider.ChatGpt, host(accounts))
+
+    @Test
+    fun shotSheetChatGptBrowser() = sheetShot("5-sheet-chatgpt-browser", AiProvider.ChatGpt, host(accounts, signIn = browser))
 
     @Test
     fun shotSheetBedrock() = sheetShot("6-sheet-bedrock", AiProvider.Bedrock, host(accounts))

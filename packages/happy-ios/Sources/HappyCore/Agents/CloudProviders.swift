@@ -73,13 +73,20 @@ public struct CloudProvider: Decodable, Equatable, Sendable {
     public var enabled: Bool
     /// Listed only for the person's own and, with `providers.manage`, the team's.
     public var credentials: [Credential]?
+    /// The tiers beyond Regular each model runs at here for the person now
+    /// (`serviceTiers`, API.md "Speed: Fast and Ultrafast"): a model left
+    /// out runs at Regular only. Nil from a server that predates it, whose
+    /// models keep their own speed menus.
+    public var serviceTiers: [String: [String]]?
 
-    enum CodingKeys: String, CodingKey { case id, name, scope, source, vendors, models, credentialCount, enabled, credentials }
+    enum CodingKeys: String, CodingKey { case id, name, scope, source, vendors, models, credentialCount, enabled, credentials, serviceTiers }
 
-    public init(id: String, name: String, scope: Scope, source: Source, vendors: [String] = [], models: [String] = [], credentialCount: Int = 0, enabled: Bool? = nil, credentials: [Credential]? = nil) {
+    public init(id: String, name: String, scope: Scope, source: Source, vendors: [String] = [], models: [String] = [], credentialCount: Int = 0, enabled: Bool? = nil, credentials: [Credential]? = nil,
+                serviceTiers: [String: [String]]? = nil) {
         self.id = id; self.name = name; self.scope = scope; self.source = source
         self.vendors = vendors; self.models = models; self.credentialCount = credentialCount; self.credentials = credentials
         self.enabled = enabled ?? !vendors.isEmpty
+        self.serviceTiers = serviceTiers
     }
 
     public init(from decoder: Decoder) throws {
@@ -93,10 +100,19 @@ public struct CloudProvider: Decodable, Equatable, Sendable {
         credentialCount = (try? c.decodeIfPresent(Int.self, forKey: .credentialCount)) ?? 0
         credentials = try? c.decodeIfPresent([Credential].self, forKey: .credentials)
         enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? !vendors.isEmpty
+        serviceTiers = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .serviceTiers))?.flatMap { tiers in
+            tiers.mapValues { $0.arrayValue?.compactMap(\.stringValue) ?? [] }
+        }
     }
 
     /// The person's own default connection.
     public static let personal = "private"
+
+    /// The connections in a `GET /v0/cloud/providers` answer; nil when it isn't one.
+    public static func listed(_ data: Data) -> [CloudProvider]? {
+        struct Response: Decodable { let providers: [CloudProvider] }
+        return (try? JSONDecoder().decode(Response.self, from: data))?.providers
+    }
 
     /// Which of the list's sections it is in.
     public enum Section: Int, CaseIterable, Sendable { case included, team, mine }
@@ -139,15 +155,26 @@ extension ModelCatalog {
     /// On Happy Cloud a chat runs on a named connection (ONBOARDING-API §1):
     /// the pickers offer the connections, each with the models it serves,
     /// and send its exact ID as `Mode.providerId`. A model the
-    /// configuration doesn't define is left out. A list with no connection
-    /// keeps the configuration's own accounts. The team's own endpoints are
-    /// not connections: the configuration's entries for them follow, under
-    /// their own IDs.
+    /// configuration doesn't define is left out. Each model's speeds are
+    /// the connection's own (`serviceTiers`), as eligibility is per account;
+    /// a server that doesn't send them leaves the model's own menu. A list
+    /// with no connection keeps the configuration's own accounts. The
+    /// team's own endpoints are not connections: the configuration's entries
+    /// for them follow, under their own IDs.
     public func connections(_ listed: [CloudProvider]) -> ModelCatalog {
         guard !listed.isEmpty else { return self }
         var catalog = self
+        // The words the configuration gives each tier, wherever it names one.
+        var labels: [String: String] = [:]
+        for speed in (models + providers.flatMap(\.models)).flatMap(\.speeds) {
+            if let id = speed.id { labels[id] = speed.label }
+        }
         catalog.providers = CloudProvider.sorted(listed).map { connection in
-            let offered = connection.models.compactMap { id in models.first { $0.id == id } }
+            let offered = connection.models.compactMap { id in
+                models.first { $0.id == id }.map { model in
+                    connection.serviceTiers.map { model.served(at: $0[id] ?? [], labels: labels) } ?? model
+                }
+            }
             let vendor = connection.vendors.first ?? connection.id.replacingOccurrences(of: "operator:", with: "")
             return Provider(id: connection.id, name: connection.displayName, type: vendor, enabled: connection.enabled, hidden: false, models: offered, cloud: true)
         }
@@ -163,9 +190,10 @@ extension ModelCatalog {
 }
 
 /// A sign-in the server runs for a subscription (`/v0/provider-clis`,
-/// ONBOARDING-API §4–5): ChatGPT's device code (`codex`), or Claude's page
-/// whose code is pasted back (`claude`). The server keeps every token; the
-/// phone shows the code and the page, and polls until it ends.
+/// ONBOARDING-API §4–5): ChatGPT's browser sign-in that comes back to the
+/// phone's loopback listener, or its device code (`codex`); or Claude's
+/// page whose code is pasted back (`claude`). The server keeps every token;
+/// the phone shows the code and the page, and polls until it ends.
 public struct CloudSignIn: Equatable, Sendable {
     public enum CLI: String, Sendable {
         case codex, claude
@@ -176,6 +204,8 @@ public struct CloudSignIn: Equatable, Sendable {
     public var cli: CLI
     public var id: String
     public var status: Status
+    /// `device` or `browser`, once the server gave its page.
+    public var method: String?
     public var url: URL?
     public var userCode: String?
     public var acceptsCode: Bool
@@ -184,9 +214,9 @@ public struct CloudSignIn: Equatable, Sendable {
     public var errorMessage: String?
     public var providerId: String?
 
-    public init(cli: CLI, id: String, status: Status, url: URL? = nil, userCode: String? = nil, acceptsCode: Bool = false, expiresAt: Date? = nil,
+    public init(cli: CLI, id: String, status: Status, method: String? = nil, url: URL? = nil, userCode: String? = nil, acceptsCode: Bool = false, expiresAt: Date? = nil,
                 errorCode: String? = nil, errorMessage: String? = nil, providerId: String? = nil) {
-        self.cli = cli; self.id = id; self.status = status; self.url = url; self.userCode = userCode; self.acceptsCode = acceptsCode
+        self.cli = cli; self.id = id; self.status = status; self.method = method; self.url = url; self.userCode = userCode; self.acceptsCode = acceptsCode
         self.expiresAt = expiresAt; self.errorCode = errorCode; self.errorMessage = errorMessage; self.providerId = providerId
     }
 
@@ -200,6 +230,7 @@ public struct CloudSignIn: Equatable, Sendable {
             cli: cli, id: id,
             // A status this build doesn't know yet is still going.
             status: operation?["status"]?.stringValue.flatMap(Status.init(rawValue:)) ?? .running,
+            method: authorization?["method"]?.stringValue,
             url: authorization?["url"]?.stringValue.flatMap(Self.web),
             userCode: authorization?["userCode"]?.stringValue,
             acceptsCode: authorization?["acceptsCode"]?.boolValue ?? false,
@@ -296,6 +327,13 @@ extension AgentClient {
         try await cloudProviderListing().providers
     }
 
+    /// The connections with the response they were read from, to keep offline.
+    public func cloudProvidersResponse() async throws -> (providers: [CloudProvider], text: String) {
+        let body = try await send("GET", "/v0/cloud/providers").body
+        guard let providers = CloudProvider.listed(body) else { throw AgentClientError.invalidResponse }
+        return (providers, String(decoding: body, as: UTF8.self))
+    }
+
     /// The connections, and what the server lets people add when it says.
     public func cloudProviderListing() async throws -> (providers: [CloudProvider], offer: CloudAddOffer?) {
         struct Response: Decodable {
@@ -322,7 +360,7 @@ extension AgentClient {
         container == CloudProvider.personal ? .object(["scope": .string("private")]) : .object(["providerId": .string(container)])
     }
 
-    private static func mutation() -> JSONValue { .string("ios-" + UUID().uuidString.lowercased()) }
+    private static func mutation() -> JSONValue { .string(mutationId()) }
 
     private func signIn(_ cli: CloudSignIn.CLI, _ method: String, _ path: String, json: JSONValue? = nil) async throws -> CloudSignIn {
         let value = try await decode(JSONValue.self, method, path, json: json)
@@ -331,11 +369,16 @@ extension AgentClient {
     }
 
     /// Starts (or joins the person's running) sign-in for `cli` into
-    /// `container`. A server without it answers 404 or 501.
-    public func startCloudSignIn(_ cli: CloudSignIn.CLI, container: String) async throws -> CloudSignIn {
-        let started = try await signIn(cli, "POST", "/v0/provider-clis/\(cli.rawValue)/sign-in", json: .object([
-            "method": .string(cli.method), "target": Self.target(container), "mutationId": Self.mutation(),
-        ]))
+    /// `container`: in the browser when `loopbackPort` is the port the
+    /// phone's listener bound, else the CLI's own way. A server without it
+    /// answers 404 or 501.
+    public func startCloudSignIn(_ cli: CloudSignIn.CLI, container: String, loopbackPort: Int? = nil) async throws -> CloudSignIn {
+        var body: [String: JSONValue] = ["method": .string(cli.method), "target": Self.target(container), "mutationId": Self.mutation()]
+        if let loopbackPort {
+            body["method"] = .string("browser")
+            body["loopbackPort"] = .number(Double(loopbackPort))
+        }
+        let started = try await signIn(cli, "POST", "/v0/provider-clis/\(cli.rawValue)/sign-in", json: .object(body))
         guard started.providerId == container else { throw CloudSignInDestinationConflict() }
         return started
     }

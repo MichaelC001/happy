@@ -10,6 +10,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -76,7 +78,11 @@ data class AgentConnection(
      * anyway; never set for a connection kept another way.
      */
     val awaitsSetup: Boolean = false,
+    /** Local cache namespace. Re-signing in replaces it, renewing the token keeps it. */
+    val signIn: Long = 0,
 ) {
+    val onboardingKey: String get() = "$id.$signIn"
+
     /**
      * A team server's session ended (not just a name owed): the phone shows
      * only its Sign in, and nothing of it is kept here (credentials,
@@ -121,7 +127,7 @@ class AgentConnections(
     private val refreshing = mutableMapOf<String, Mutex>()
     private val checkingAccess = mutableMapOf<String, Mutex>()
     /** Each connection's current grant, counted up by every sign-in: a refresh of an older one is dropped. */
-    private val generations = mutableMapOf<String, Long>()
+    private val generations = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val state = MutableStateFlow(read(registry))
     private val endpointLock = Any()
     private val endpoints = mutableMapOf<String, AgentEndpoint>()
@@ -338,11 +344,12 @@ class AgentConnections(
                             access = admission,
                             pushRegistrations = agent?.pushRegistrations ?: existing?.pushRegistrations ?: false,
                             waitlistNoticeSeen = existing?.waitlistNoticeSeen ?: false,
+                            signIn = (existing?.signIn ?: 0L) + 1,
                         ),
                         agent?.avatar ?: NodeAvatar.Unchanged,
                     )
                     synchronized(tokens) {
-                        generations[id] = (generations[id] ?: 0) + 1
+                        generations.value += id to ((generations.value[id] ?: 0) + 1)
                         tokens[id] = access
                     }
                     // One write: the list changes once, from the replaced member's to this one's; then theirs is let go.
@@ -396,9 +403,12 @@ class AgentConnections(
      * its sessions and caches go with it in [com.slopus.happy.agent.AgentSessions]. Holding [lock].
      */
     private suspend fun endSession(id: String) {
-        synchronized(tokens) { tokens.remove(id) }
+        synchronized(tokens) {
+            tokens.remove(id)
+            generations.value += id to ((generations.value[id] ?: 0L) + 1)
+        }
         withContext(Dispatchers.IO) { secrets.deleteItem(id) }
-        change(id) { it.copy(signInRequired = true, profileRequired = false) }
+        change(id) { it.copy(signInRequired = true, profileRequired = false, awaitsSetup = false) }
     }
 
     /**
@@ -406,7 +416,10 @@ class AgentConnections(
      * made under, so that its failure signs out only that sign-in
      * ([signedOut]), never one that landed meanwhile.
      */
-    fun grant(id: String): Long = synchronized(tokens) { generations[id] ?: 0 }
+    fun grant(id: String): Long = synchronized(tokens) { generations.value[id] ?: 0 }
+
+    /** A new sign-in may retain the same member, connection id and running AgentSession. */
+    internal fun grants(id: String) = generations.map { it[id] ?: 0 }.distinctUntilChanged()
 
     /** After [stale] was refused with a 401: a newer token, refreshed unless another request already did. */
     suspend fun renew(id: String, stale: String): String = refresh(id, stale)
@@ -576,7 +589,7 @@ class AgentConnections(
         synchronized(endpointLock) { endpoints.remove(id) }?.retire()
         synchronized(tokens) {
             tokens.remove(id)
-            generations.remove(id)
+            generations.value -= id
         }
         secrets.deleteItem(id)
         account.avatarFile?.let { File(it).delete() }

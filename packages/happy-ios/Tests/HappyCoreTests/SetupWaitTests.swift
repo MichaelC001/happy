@@ -87,7 +87,6 @@ final class SetupWaitTests: XCTestCase {
         XCTAssertEqual(plan.current?.kind, .setup)
         XCTAssertEqual(plan.stance, .act)
         XCTAssertFalse(plan.blocked, "leaving it opens home; it never leaves the computer")
-        XCTAssertNil(plan.previous)
         XCTAssertEqual(plan.sequence, [Onboarding.setupGate])
 
         // Opened from a restart with the mark kept: covered from the first frame, then the step.
@@ -209,43 +208,6 @@ final class SetupWaitTests: XCTestCase {
         // What an earlier build saved reads as unmarked.
         let old = try JSONDecoder().decode(AgentConnection.self, from: Data(#"{"id":"direct-1","name":"Mac","revoked":false,"status":"paused","addedAt":0}"#.utf8))
         XCTAssertNil(old.setup)
-    }
-
-    /// A Happy Cloud server whose setup the person took to their computer
-    /// says it in its onboarding's `finished`; one from before gates
-    /// doesn't say. Asking is a GET and nothing else.
-    func testAServerSaysItInItsOnboardingAndIsOnlyRead() async throws {
-        let open = #"{"finished":false,"completed":true,"blocking":[],"gates":[{"id":"mobileApp","scope":"member","requirement":"optional","status":"open","blocking":false,"canComplete":true,"data":{"registered":false}}]}"#
-        let server = SetupComputer(open)
-        let client = AgentClient(transport: server, token: "token")
-        var said = await client.serverSetup()
-        XCTAssertEqual(said.answer, .incomplete, "optional steps still open: unfinished, whatever `completed` says")
-        XCTAssertEqual(said.onboarding?.gates.map(\.id), ["mobileApp"], "kept for the phone's own walk")
-        XCTAssertEqual(said.body, Data(open.utf8))
-        await server.say(#"{"finished":true,"blocking":[],"gates":[]}"#)
-        said = await client.serverSetup()
-        XCTAssertEqual(said.answer, .complete)
-        // Before gates, and anything unreadable: nothing to hold the phone by.
-        for body in ["{}", #"{"steps":{"profile":{"done":false}}}"#, "not json"] {
-            await server.say(body)
-            said = await client.serverSetup()
-            XCTAssertEqual(said.answer, .unsaid, body)
-        }
-        await server.say(nil)
-        said = await client.serverSetup()
-        XCTAssertEqual(said.answer, .unsaid, "no such route")
-        await server.say("{}", status: 503)
-        said = await client.serverSetup()
-        XCTAssertEqual(said.answer, .unreachable)
-        XCTAssertNil(said.onboarding)
-        await server.revoke()
-        said = await client.serverSetup()
-        XCTAssertEqual(said.answer, .unsaid, "signed out, it is not held; its own notice shows")
-        await server.go(down: true)
-        said = await client.serverSetup()
-        XCTAssertEqual(said.answer, .unreachable)
-        let asked = await server.asked
-        XCTAssertEqual(Set(asked), ["GET /v0/onboarding"])
     }
 
     /// The first answer wins, and a slow one is never waited for past the limit.

@@ -26,8 +26,14 @@ data class CloudOnboarding(
     val legacy: Boolean = false,
     /** The server's Chief of Staff (`steps.chiefOfStaff`); null where it has none or doesn't say. */
     val chiefOfStaff: ChiefOfStaff? = null,
+    /** Absent on older deployments. This answer belongs to this sign-in alone. */
+    val desktopHandoff: DesktopHandoff? = null,
 ) {
     fun gate(id: String): OnboardingGate? = gates.firstOrNull { it.id == id }
+
+    /** Only this sign-in's redeemed pair may finish silently after an interrupted approval. */
+    val canFinishPair: Boolean get() = desktopHandoff?.let { it.state == DesktopHandoff.State.None && it.pairRedeemed && !it.required } == true &&
+        blocking.isEmpty() && gates.none { it.blocking }
 
     /** Its conversation, and whether the reader may send to it: the server's creator lands in it once onboarding is done, where they may. */
     data class ChiefOfStaff(val agentId: String?, val canTalk: Boolean)
@@ -48,11 +54,22 @@ data class CloudOnboarding(
             // FALLBACK (servers deployed before gates): no `gates`, no flow. The
             // name is still asked at sign-in (profile_required), and home is as it
             // was. Delete once every server answers with gates.
+            val handoff = json["desktopHandoff"]?.let { DesktopHandoff.parse(requireNotNull(it.obj)) }
+            if (handoff != null) {
+                // Dropping a malformed gate or blocker could authorize recovery on an incomplete answer.
+                requireNotNull(json["gates"].arr).forEach { gate ->
+                    require(!gate.obj?.get("id").str.isNullOrBlank())
+                    gate.obj?.get("blocking")?.let { requireNotNull(it.bool) }
+                }
+                json["blocking"]?.let { requireNotNull(it.strings) }
+                json["finished"]?.let { requireNotNull(it.bool) }
+            }
             val gates = json["gates"].arr ?: return CloudOnboarding(finished = true, legacy = true)
             return CloudOnboarding(
                 // v5: `finished`; a server before it says only `completed`.
                 finished = json["finished"].bool ?: json["completed"].bool ?: false,
                 blocking = json["blocking"].strings.orEmpty(),
+                desktopHandoff = handoff,
                 gates = gates.mapNotNull { it.obj?.let(OnboardingGate::parse) }.filter { it.id !in OnboardingGate.RETIRED },
                 owners = json["owners"].arr.orEmpty().mapNotNull { it.obj?.get("name").str?.trim()?.takeIf(String::isNotEmpty) },
                 chiefOfStaff = json["steps"].obj?.get("chiefOfStaff").obj?.let { ChiefOfStaff(it["agentId"].str, it["canTalk"].bool ?: false) },
@@ -94,6 +111,12 @@ data class OnboardingGate(
         /** Payment is set up on a computer; a phone passes it over ([OnboardingPlan.passesOver]). */
         data object PaymentMethod : Kind
         data object Payment : Kind
+        /**
+         * The phone's own step, never the server's ([CloudOnboarding.withComputerStep]):
+         * sign Happy on a computer in from this phone. [aiLinked] means
+         * no required inference is left to set up on the computer.
+         */
+        data class ContinueOnComputer(val aiLinked: Boolean) : Kind
         data object Unknown : Kind
     }
 
@@ -108,6 +131,9 @@ data class OnboardingGate(
          * is no longer named during onboarding (desktop removed it too).
          */
         val RETIRED = setOf("avatar", "adminBot")
+
+        /** Continue on your computer's id ([Kind.ContinueOnComputer]): the phone's, so no server gate has it. */
+        const val CONTINUE_ON_COMPUTER = "phone.continueOnComputer"
 
         fun parse(json: JsonObject): OnboardingGate? {
             val id = json["id"].str ?: return null
@@ -155,11 +181,44 @@ data class OnboardingGate(
     }
 }
 
+/** How far this phone has taken Continue on your computer for a server ([CloudOnboardingMarks.computerStep]). */
+enum class ComputerStepMark { SignedIn, Skipped }
+
+/**
+ * The phone pairs last. A live handoff supersedes old, server-wide phone marks, even a SignedIn
+ * from a prior login. Only servers without the handoff contract infer readiness from providers.
+ */
+fun CloudOnboarding.withComputerStep(mark: ComputerStepMark?): CloudOnboarding {
+    if (legacy || gates.any { it.id == OnboardingGate.CONTINUE_ON_COMPUTER }) return this
+    val handoff = desktopHandoff
+    if (handoff != null && (handoff.state != DesktopHandoff.State.None || handoff.pairRedeemed && !handoff.required)) return this
+    if (handoff == null && (finished || gates.none { it.kind is OnboardingGate.Kind.Inference || it.kind is OnboardingGate.Kind.Plugins })) return this
+    val inference = gates.firstOrNull { it.kind is OnboardingGate.Kind.Inference }
+    val linked = if (handoff != null) !handoff.required else inference == null || !inference.blocking &&
+        (inference.status == OnboardingGate.Status.Done || (inference.kind as? OnboardingGate.Kind.Inference)?.connected?.isNotEmpty() == true)
+    val step = OnboardingGate(
+        id = OnboardingGate.CONTINUE_ON_COMPUTER,
+        scope = OnboardingGate.Scope.Member,
+        requirement = if (linked) OnboardingGate.Requirement.Optional else OnboardingGate.Requirement.Required,
+        status = when (mark.takeIf { handoff == null }) {
+            ComputerStepMark.SignedIn -> OnboardingGate.Status.Done
+            // A skip stands only while it may: with no AI linked, the step is the way on.
+            ComputerStepMark.Skipped -> if (linked) OnboardingGate.Status.Skipped else OnboardingGate.Status.Open
+            null -> OnboardingGate.Status.Open
+        },
+        // Never the server's word that the person is held: the walk's ✕ still closes onto home.
+        blocking = false,
+        canComplete = true,
+        kind = OnboardingGate.Kind.ContinueOnComputer(linked),
+    )
+    return copy(gates = gates + step)
+}
+
 /**
  * Where a Happy Cloud server's onboarding stands on a phone, as iOS's
  * OnboardingPlan: desktop's flow (happy-desktop
  * `happyAgentOnboardingFlowDerive`) over the gates a phone shows, so the
- * steps, their order and Back are desktop's. A phone passes over what is
+ * steps and their order are desktop's. A phone passes over what is
  * only done on a computer ([passesOver]: adding a computer, payment): never
  * a step, never waited on.
  *
@@ -178,8 +237,6 @@ data class OnboardingPlan(
     val sequence: List<String>,
     /** The gate on screen; null once nothing is left to show. */
     val current: OnboardingGate?,
-    /** The step Back returns to; null on the first. */
-    val previous: String?,
     val stance: Stance?,
     /** A required step is still open, so the server refuses work until it is done: setup can't be put away for later. */
     val blocked: Boolean,
@@ -223,12 +280,10 @@ data class OnboardingPlan(
             val current = gates.firstOrNull { it.id == pinned }
                 ?: if (onboarding.finished) null else gates.firstOrNull { shown(it) && it.id !in passed } ?: gates.firstOrNull { it.blocking }
             val sequence = gates.filter { stop(it) || it.id == current?.id }.map { it.id }
-            val index = current?.let { sequence.indexOf(it.id) } ?: -1
             return OnboardingPlan(
                 gates = gates,
                 sequence = sequence,
                 current = current,
-                previous = if (index > 0) sequence[index - 1] else null,
                 stance = current?.let(::stance),
                 blocked = gates.any { it.blocking },
                 owners = onboarding.owners,
