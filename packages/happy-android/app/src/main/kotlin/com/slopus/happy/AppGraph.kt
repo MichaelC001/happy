@@ -42,6 +42,7 @@ import com.slopus.happy.analytics.CloudJoinVia
 import com.slopus.happy.analytics.OnboardingWalks
 import com.slopus.happy.analytics.ScreenViews
 import com.slopus.happy.analytics.OnboardingSteps
+import com.slopus.happy.analytics.SignInFlow
 import com.slopus.happy.analytics.SignInMethod
 import com.slopus.happy.analytics.SignedInWith
 import com.slopus.happy.connection.CloudSignInReport
@@ -606,18 +607,19 @@ class AppGraph(
         scope.launch {
             combine(accountStore.registry, agentConnections.accounts) { registry, agents -> registry.activeId?.takeIf { id -> agents.any { it.id == id && it.waitlisted } } }
                 .distinctUntilChanged()
-                .collect { waiting ->
-                    if (waiting == null) return@collect
-                    val other = usableAccount(excluding = waiting)
-                    if (other != null) open(other).join() else whileSwitching {
-                        accountSelectionLock.withLock {
-                            if (accountStore.registry.value.activeId == waiting) {
-                                withContext(Dispatchers.IO) { accountStore.select(null) }
-                                auth.reload()
-                            }
-                        }
-                    }
-                }
+                .collect { waiting -> if (waiting != null) leaveWaitlistedServer(waiting) }
+        }
+    }
+
+    /** A sign-in or a new access check can finish while the waitlist update is queued. */
+    private suspend fun leaveWaitlistedServer(waiting: String) = whileSwitching {
+        accountSelectionLock.withLock {
+            if (accountStore.registry.value.activeId != waiting ||
+                agentConnections.accounts.value.none { it.id == waiting && it.waitlisted }
+            ) return@withLock
+            val other = usableAccount(excluding = waiting)
+            withContext(Dispatchers.IO) { accountStore.select(other) }
+            auth.reload()
         }
     }
 
@@ -901,6 +903,7 @@ class AppGraph(
         toolCallsGrouped = toolCallsGrouped.enabled,
         thinkingShown = thinkingShown.enabled,
         onboardingCache = cloudOnboardingMarks,
+        notificationsDecided = { com.slopus.happy.push.notificationsDecided(appContext) },
         // The server lands people only on their own Chief of Staff (`landOn: "chief"`).
         onboardingCompleted = { connectionId, landing ->
             onboardingWalks.completed(connectionId, if (landing != null) LandsOn.ChiefOfStaff else LandsOn.Home, System.currentTimeMillis())
@@ -1016,6 +1019,8 @@ class AppGraph(
                 if (!span.live) null else { new -> span.record(AnalyticsEvent.SignInCompleted(SignedInWith.HappyCloud, new, surface, AnalyticsReasons.provider(way)), cloud) }
             },
             failed = { error, way -> Analytics.record(AnalyticsEvent.SignInFailed(SignInMethod.HappyCloud, error, AnalyticsReasons.provider(way)), cloud) },
+            started = { again, way -> Analytics.record(AnalyticsEvent.SignInStarted(SignInFlow.HappyCloud, signInSurface(again), AnalyticsReasons.provider(way)), cloud) },
+            cancelled = { again, way -> Analytics.record(AnalyticsEvent.SignInCancelled(SignInFlow.HappyCloud, signInSurface(again), AnalyticsReasons.provider(way)), cloud) },
         )
     }
 
@@ -1029,7 +1034,12 @@ class AppGraph(
 
     /** `app_opened`'s configuration, as it is when the app opens: never a count of anything (no aggregates). */
     private fun analyticsConfiguration() = AnalyticsEvent.AppOpened.Configuration(
-        notifications = if (NotificationManagerCompat.from(appContext).areNotificationsEnabled()) Notifications.Granted else Notifications.Denied,
+        notifications = when {
+            NotificationManagerCompat.from(appContext).areNotificationsEnabled() -> Notifications.Granted
+            // Android 13 on, never asked yet: the system's prompt is still to come.
+            !com.slopus.happy.push.notificationsDecided(appContext) -> Notifications.NotAsked
+            else -> Notifications.Denied
+        },
     )
 
     /**

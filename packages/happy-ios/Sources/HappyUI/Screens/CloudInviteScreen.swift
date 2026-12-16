@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import HappyAnalytics
 import HappyCore
 import HappyLayout
 import UIKit
@@ -144,7 +145,7 @@ final class CloudInviteViewController: CloudStageViewController {
         switch phase {
         case .loading: load()
         case .joining: join()
-        case .refused(let refusal): warn(Strings.CloudConnect.invite(refusal))
+        case .refused(let refusal): settle(refusal)
         default: break
         }
     }
@@ -155,6 +156,8 @@ final class CloudInviteViewController: CloudStageViewController {
         super.viewWillAppear(animated)
         apply()
     }
+
+    override var onboardingStep: AnalyticsEvent.OnboardingStep? { .invite }
 
     /// Back on top for good (not an edge swipe let go of halfway): the
     /// sign-in it sent the person to is over, so nothing later joins on
@@ -278,9 +281,13 @@ final class CloudInviteViewController: CloudStageViewController {
             phase = .offered(offer)
             warn(Strings.CloudConnect.expired)
         case let refusal as CloudInviteRefusal:
+            Analytics.shared.cloudServerJoinFailed(refusal, invite: true)
             phase = .refused(refusal)
             warn(Strings.CloudConnect.invite(refusal))
-        default: fail(CloudScreens.problem(error))
+        default:
+            // An unreachable preview is not an attempt to join.
+            if offer != nil { Analytics.shared.cloudServerJoinFailed(error, invite: true) }
+            fail(CloudScreens.problem(error))
         }
     }
 

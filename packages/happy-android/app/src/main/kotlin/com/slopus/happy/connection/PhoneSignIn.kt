@@ -67,7 +67,7 @@ internal class PhoneGrant(val origin: AgentOrigin, val access: AccessToken, val 
 }
 
 internal enum class PhoneIssue { Invalid, Gone, Denied, Unavailable }
-internal class PhoneFailure(val issue: PhoneIssue) : Exception(issue.name)
+internal class PhoneFailure(val issue: PhoneIssue, val status: Int? = null) : Exception(issue.name)
 
 /**
  * The Happy Cloud API's phone pairing (`/v1/phone-pairing/…`): claim the
@@ -117,7 +117,7 @@ internal class PhoneSignInApi(http: OkHttpClient, private val api: AgentOrigin, 
         404, 409, 410 -> PhoneIssue.Gone
         403 -> PhoneIssue.Denied
         else -> PhoneIssue.Unavailable
-    })
+    }, status)
 
     private suspend fun post(action: String, body: JsonObject): Pair<Int, JsonObject> = withContext(Dispatchers.IO) {
         val request = Request.Builder().url("${api.value}/v1/phone-pairing/$action")
@@ -140,9 +140,9 @@ internal class PhoneSignInApi(http: OkHttpClient, private val api: AgentOrigin, 
  * Your servers would, signed in as the member the server says it is. The
  * same member's connection already here, still signed in, is opened as it
  * is, and the new grant let go: nothing of another session changes.
- * Answers the connection to open.
+ * Answers the connection to open, and whether it is new to this phone.
  */
-internal suspend fun keepPhoneGrant(grant: PhoneGrant, account: CloudAccount, connections: AgentConnections, auth: ServerAuthClient): String {
+internal suspend fun keepPhoneGrant(grant: PhoneGrant, account: CloudAccount, connections: AgentConnections, auth: ServerAuthClient): Pair<String, Boolean> {
     if (auth.access(grant.origin, grant.access.value) != ServerAccess.Active) throw PhoneFailure(PhoneIssue.Denied)
     val (authenticated, userId) = auth.check(grant.origin, grant.access.value)
     if (!authenticated) throw PhoneFailure(PhoneIssue.Denied)
@@ -152,7 +152,8 @@ internal suspend fun keepPhoneGrant(grant: PhoneGrant, account: CloudAccount, co
     }
     if (kept != null) {
         account.revoke(credential)
-        return kept.id
+        return kept.id to false
     }
-    return connections.keepServer(grant.origin, credential, grant.access, fallbackName = "@${grant.serverName}").account.id
+    val made = connections.keepServer(grant.origin, credential, grant.access, fallbackName = "@${grant.serverName}")
+    return made.account.id to made.added
 }

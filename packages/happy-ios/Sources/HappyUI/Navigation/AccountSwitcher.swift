@@ -37,7 +37,6 @@ final class AccountSwitcher: NSObject {
     /// on too: the rows' subtitles, which tell them apart.
     private var members: [String: String] = [:]
     private var memberJobs: [String: Task<Void, Never>] = [:]
-    private var switching = false
 
     /// The account's link as its headers show it (`LinkIndicator`, so
     /// already debounced). While it isn't live its status takes the name's
@@ -79,6 +78,12 @@ final class AccountSwitcher: NSObject {
     /// The item the screen puts in its bar. One item throughout, so a
     /// screen places it once and it keeps itself up to date.
     var barItem: UIBarButtonItem { item }
+
+    /// The bar's buttons stand up a vertical bar (an iPhone Duo's), not
+    /// beside the title: it has the bar's width.
+    var buttonsAside = false {
+        didSet { if buttonsAside != oldValue { controller?.view.setNeedsLayout() } }
+    }
 
     /// The face is the bar's title (`view` as `navigationItem.titleView`),
     /// which the bar centres, rather than `barItem`. A title has none of
@@ -182,16 +187,16 @@ final class AccountSwitcher: NSObject {
             button.maximumWidth = AccountSwitcherLayout.centredWidth(
                 barWidth: navigation.navigationBar.bounds.width,
                 safeArea: LayoutInsets(navigation.navigationBar.safeAreaInsets),
-                leadingItems: controller.navigationItem.leftBarButtonItems?.count ?? 0,
-                trailingItems: controller.navigationItem.rightBarButtonItems?.count ?? 0
+                leadingItems: buttonsAside ? 0 : controller.navigationItem.leftBarButtonItems?.count ?? 0,
+                trailingItems: buttonsAside ? 0 : controller.navigationItem.rightBarButtonItems?.count ?? 0
             )
             return
         }
         button.maximumWidth = AccountSwitcherLayout.availableWidth(
             barWidth: navigation.navigationBar.bounds.width,
             safeArea: LayoutInsets(navigation.navigationBar.safeAreaInsets),
-            leadingItems: (controller.navigationItem.leftBarButtonItems ?? []).filter { $0 !== item }.count,
-            trailingItems: controller.navigationItem.rightBarButtonItems?.count ?? 0
+            leadingItems: buttonsAside ? 0 : (controller.navigationItem.leftBarButtonItems ?? []).filter { $0 !== item }.count,
+            trailingItems: buttonsAside ? 0 : controller.navigationItem.rightBarButtonItems?.count ?? 0
         )
     }
 
@@ -315,17 +320,18 @@ final class AccountSwitcher: NSObject {
 
     /// `current` is the ticked one, not every account that calls itself
     /// active: in the mixed case the other one is a real switch.
+    /// A choice made while another is still opening wins over it.
     private func choose(_ account: AccountSummary, current: String?) {
-        guard account.id != current, !switching else { return }
-        switching = true
+        guard account.id != current else { return }
         Task { [weak self] in
             guard let self else { return }
-            defer { switching = false }
             do {
                 // The coordinator puts the other account's home in place.
                 let switched = Analytics.shared.accountSwitch()
                 try await context.account.switchAccount(to: account.id)
                 switched()
+            } catch is CancellationError {
+                // A later choice took its place.
             } catch {
                 guard let controller else { return }
                 Alerts.show(Strings.Common.error, Strings.AccountSwitcher.switchFailed, on: controller)

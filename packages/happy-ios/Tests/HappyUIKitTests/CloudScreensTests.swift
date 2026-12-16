@@ -160,6 +160,8 @@ final class CloudScreensTests: XCTestCase {
         await settle { navigation.topViewController is CloudCreateViewController && navigation.transitionCoordinator == nil }
         let screen = try XCTUnwrap(navigation.topViewController as? CloudCreateViewController, "\(navigation.viewControllers)")
         screen.field.text.text = "happy"
+        screen.edited()
+        XCTAssertTrue(screen.primary.isEnabled, "Create waits for no availability check")
         screen.primary.tapped()
         await settle { screen.toast.message == "That name is taken." }
         XCTAssertEqual(screen.toast.message, "That name is taken.")
@@ -176,8 +178,14 @@ final class CloudScreensTests: XCTestCase {
         XCTAssertTrue(navigation.topViewController === screen, "a name not taken on stays on its form")
 
         await http.answer("POST /v1/servers", 201, #"{"server":{"id":"s1","name":"happy","url":"https://happy.happy-clusters.com/","role":"owner","createdAt":"2026-11-06T10:00:00Z"}}"#)
+        await http.hold("POST /v1/servers/s1/token")
         screen.primary.tapped()
         await settle { await http.requests.contains { $0.url.path == "/v1/servers/s1/token" } }
+        // Made and being opened: the form stays, spinning, never a Connecting screen.
+        XCTAssertTrue(navigation.topViewController === screen, "\(navigation.viewControllers)")
+        XCTAssertTrue(screen.primary.isLoading)
+        XCTAssertFalse(screen.field.text.isEnabled)
+        await http.release("POST /v1/servers/s1/token")
         let created = await http.requests.last { $0.method == "POST" && $0.url.path == "/v1/servers" }
         XCTAssertEqual(created?.url.absoluteString, HappyCloud.api + "/v1/servers")
         XCTAssertEqual(created?.headers["Authorization"], "Bearer account")
@@ -744,7 +752,7 @@ final class CloudScreensTests: XCTestCase {
     /// under the title, which sits where a short list has it, while Scan QR
     /// code stays pinned inside the safe area, full width; scrolled to its
     /// end, the list stops over it.
-    func testALongListScrollsUnderScan() async throws {
+    func testALongListScrollsUnderTheTitle() async throws {
         let account = CloudAccount.preview(token: "account", http: CloudHTTP())
         func shown(_ count: Int) async throws -> CloudServersViewController {
             let servers = (1...count).map { CloudServer(id: "s\($0)", name: "server-\($0)", url: "", role: .member) }
@@ -757,26 +765,21 @@ final class CloudScreensTests: XCTestCase {
         }
         let short = try await shown(1)
         let title = short.titleLabel.frame
-        let screen = try await shown(7)
+        let screen = try await shown(10)
         let view = try XCTUnwrap(screen.view)
-        XCTAssertTrue(screen.scan.superview === view, "Scan QR code stays put while the list scrolls")
+        XCTAssertNil(Self.find("cloud-servers-scan", in: view), "no Scan QR code on the list")
         XCTAssertTrue(screen.titleLabel.superview === view, "so does the title")
         XCTAssertNil(screen.art, "the compact list doesn't reserve space for a hero")
         XCTAssertEqual(screen.titleLabel.frame.minY, view.safeAreaInsets.top + 8, accuracy: 0.5)
         XCTAssertEqual(screen.titleLabel.frame, title)
         XCTAssertTrue(screen.primary.isHidden, "no Try Again while the list loaded")
-        XCTAssertEqual(screen.scan.frame.maxY, view.bounds.height - max(view.safeAreaInsets.bottom, 16) - 16, "where every step's action rests")
-        // A filled pill as wide as the first screen's, centred in the content's column.
-        XCTAssertEqual(screen.scan.frame.width, CloudStageViewController.pill(screen.titleLabel.frame, screen.scan).width, accuracy: 0.5)
-        XCTAssertGreaterThanOrEqual(screen.scan.frame.width, StartLayout.Metrics.buttonMinWidth)
-        XCTAssertEqual(screen.scan.frame.midX, screen.titleLabel.frame.midX, accuracy: 0.5)
         let first = try XCTUnwrap(Self.find("cloud-server-server-1", in: screen.view))
         XCTAssertLessThan(first.convert(first.bounds, to: view).minY, view.bounds.height / 3, "the list starts right under the title's line")
         XCTAssertGreaterThan(screen.scroll.contentSize.height, view.bounds.height, "it scrolls")
         screen.scroll.contentOffset.y = screen.scroll.contentSize.height - view.bounds.height
-        let last = try XCTUnwrap(Self.find("cloud-server-server-7", in: screen.view))
-        XCTAssertLessThanOrEqual(last.convert(last.bounds, to: view).maxY, screen.scan.frame.minY - CloudStageLayout.Metrics.actionsGap,
-                                 "scrolled to its end, the list is clear of Scan QR code")
+        let last = try XCTUnwrap(Self.find("cloud-server-server-10", in: screen.view))
+        XCTAssertLessThanOrEqual(last.convert(last.bounds, to: view).maxY, view.bounds.height - view.safeAreaInsets.bottom,
+                                 "scrolled to its end, the list is all in sight")
         XCTAssertEqual(screen.titleLabel.frame, title)
     }
 
@@ -1086,42 +1089,6 @@ final class CloudScreensTests: XCTestCase {
         NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         await settle { Self.find("cloud-server-globex", in: screen.view) != nil }
         XCTAssertNotNil(Self.find("cloud-server-globex", in: screen.view))
-    }
-
-    /// Happy Cloud's servers scan with the app's one scanner: Scan QR code
-    /// (no invite-only button), whose ⋯ takes a pasted link. An invite
-    /// opens over the list; a code that isn't Happy's says so, where the
-    /// invite-only scan said "isn't an invite"; a computer's code goes to
-    /// its pairing as from any scan.
-    func testTheServersScanAnyCodeWithTheAppsScanner() async throws {
-        let account = CloudAccount.preview(token: "account", http: CloudHTTP())
-        let (_, navigation) = flow(account, load: { [CloudServer(id: "s1", name: "acme", url: "", role: .owner)] })
-        let screen = try await list(in: navigation)
-        await settle { Self.find("cloud-server-acme", in: screen.view) != nil }
-        let scan = try XCTUnwrap(Self.find("cloud-servers-scan", in: screen.view) as? RoundButton)
-        XCTAssertEqual(scan.title, "Scan QR code")
-        XCTAssertNil(Self.find("cloud-servers-invite", in: screen.view))
-
-        await screen.opened("https://happybases.com/join#q7Xk2_bN-9vLmR4tY8wE1zA6sD3fG5hJ0kP2oI9uYtR", start: .scan)
-        await settle { navigation.topViewController is CloudInviteViewController && navigation.transitionCoordinator == nil }
-        XCTAssertTrue(navigation.topViewController is CloudInviteViewController, "the invite didn't open over the list")
-        navigation.popViewController(animated: false)
-
-        let garbage = Task { await screen.opened("garbage", start: .scan) }
-        await settle { navigation.presentedViewController is UIAlertController }
-        garbage.cancel()
-        let alert = try XCTUnwrap(navigation.presentedViewController as? UIAlertController)
-        XCTAssertEqual(alert.title, Strings.Scan.notHappyTitle)
-        alert.dismiss(animated: false)
-        await settle { navigation.presentedViewController == nil }
-
-        let bundle: [String: Any] = ["v": 1, "a": "tcAddress", "p": 24781, "t": CanonicalBase64URL.encode(Data(repeating: 3, count: 32)), "n": "Mac", "e": 2_000_000_000_000.0]
-        let computer = PairingLink.prefix + CanonicalBase64URL.encode(try JSONSerialization.data(withJSONObject: bundle))
-        let pairing = Task { await screen.opened(computer, start: .scan) }
-        await settle { navigation.topViewController !== screen || navigation.presentedViewController != nil }
-        pairing.cancel()
-        XCTAssertFalse(navigation.topViewController === screen && navigation.presentedViewController == nil, "a computer's code did nothing")
-        XCTAssertFalse((navigation.presentedViewController as? UIAlertController)?.message?.contains("invite") ?? false)
     }
 
     // MARK: Invite links

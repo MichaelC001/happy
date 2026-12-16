@@ -30,16 +30,18 @@ import com.slopus.happy.connection.Transport
 import com.slopus.happy.connection.TransportResponse
 import com.slopus.happy.connection.jwt
 import com.slopus.happy.onboarding.ComputerStepMark
+import com.slopus.happy.onboarding.OnboardingGate
 import com.slopus.happy.testing.SoftwareKeys
 import com.slopus.happy.ui.HappyApp
 import com.slopus.happy.ui.PHONE
+import com.slopus.happy.ui.components.HeaderTags
 import com.slopus.happy.ui.connect.DeepLinks
 import com.slopus.happy.ui.connect.LocalQrScanner
 import com.slopus.happy.ui.connect.QrScanner
 import com.slopus.happy.ui.connect.ScanRequest
 import com.slopus.happy.ui.connect.ScanResult
 import com.slopus.happy.ui.gates.CloudOnboardingTags
-import com.slopus.happy.ui.gates.OnboardingStepTags
+import com.slopus.happy.ui.gates.assertNoOnboardingExit
 import com.slopus.happy.ui.start.StartTags
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -167,6 +169,7 @@ class ComputerFlowTest {
         show()
         offer()
         assertCompare()
+        rule.onNodeWithTag(HeaderTags.LEFT, useUnmergedTree = true).assertExists()
         await("@acme")
         rule.onNodeWithTag(ComputerSignInTags.MATCH).performClick()
         await("Finish on your computer")
@@ -232,27 +235,21 @@ class ComputerFlowTest {
     private val step = CloudOnboardingTags.screen(com.slopus.happy.onboarding.OnboardingGate.CONTINUE_ON_COMPUTER)
     private fun scan() = rule.onNodeWithText("Scan QR code").performClick()
 
-    private fun tap(tag: String, id: String) {
-        ready(tag, id)
-        rule.onNodeWithTag(tag).performClick()
-    }
-
     /**
-     * No AI linked: the AI step's Set up AI on your computer is the next
-     * step, Continue on your computer, which can't be skipped; signing the
+     * No AI linked (the AI step skipped): Continue on your computer is the
+     * next step, and it can't be skipped; signing the
      * computer in leaves home waiting while AI is set up there, and home
      * opens once the server says onboarding is finished. Nothing completed
      * or skipped on the server meanwhile.
      */
     @Test fun withNoAiTheComputerIsTheWayOn() {
-        ai(status = "open")
+        ai(status = "skipped")
         val id = signedIn()
         show()
-        tap(OnboardingStepTags.ON_COMPUTER, id)
-        awaitTag(step)
+        ready(step, id)
         await("Continue on your computer")
         await("happy.engineering")
-        await("Tap Scan QR code.")
+        await("Tap the rainbow Scan QR code button below")
         rule.onNodeWithText("Skip for now").assertDoesNotExist()
         // Another code says what to scan.
         camera.codes += "https://example.com"
@@ -261,6 +258,7 @@ class ComputerFlowTest {
         camera.codes += computer.link
         scan()
         assertCompare()
+        rule.assertNoOnboardingExit()
         rule.onNodeWithTag(ComputerSignInTags.MATCH).performClick()
         assertDelivered()
         // No Finish page: home waits while AI is set up on the computer.
@@ -273,6 +271,47 @@ class ComputerFlowTest {
         settle { !connections.accounts.value.single().awaitsSetup }
         settle { !waiting }
         assertEquals(emptyList<String>(), tenant.calls.filter { it.contains("/v0/onboarding") && it != "GET /v0/onboarding" })
+    }
+
+    @Test fun switchingToSelfHostedFromTheComputerStepNeedsConsentForBothCameras() {
+        ai(status = "skipped")
+        val id = signedIn()
+        show()
+        ready(step, id)
+        val code = com.slopus.happy.connection.pairingCode(n = "Lab Mac", e = System.currentTimeMillis() + 300_000)
+        val web = code.replace("happy://direct?", "https://link.happy.page/#1/direct?")
+        assertTrue(DeepLinks.offer(Intent(Intent.ACTION_VIEW, Uri.parse(web))))
+        await("Self Hosted setup")
+        rule.onNodeWithText("Cancel").performClick()
+        await("Continue on your computer")
+        assertTrue(graph.agentPairing.value == null)
+        camera.codes += code
+        scan()
+        await("Self Hosted setup")
+        assertTrue(graph.agentPairing.value == null)
+        rule.onNodeWithText("Continue").performClick()
+        settle { graph.agentPairing.value?.state?.value?.agentName == "Lab Mac" }
+        assertFalse(tenant.calls.contains("POST /v0/onboarding/complete"))
+    }
+
+    @Test fun theComputerStepChecksOtherScansBeforeSwitchingAndTakesItsOwnSystemLink() {
+        ai(status = "skipped")
+        val id = signedIn()
+        show()
+        ready(step, id)
+        camera.codes += phoneLink
+        scan()
+        await("sign in on this phone")
+        rule.onNodeWithText("Cancel").performClick()
+        await("Continue on your computer")
+        rule.onNodeWithText("Skip for now").assertDoesNotExist()
+        assertTrue(servers.paths().isEmpty())
+        offer()
+        assertCompare()
+        rule.onNodeWithTag(ComputerSignInTags.MATCH).performClick()
+        assertDelivered()
+        await("Continue setup on your computer")
+        assertTrue(connections.accounts.value.single().awaitsSetup)
     }
 
     /** AI linked: Continue on your computer may be skipped, and after the computer is signed in the walk goes on by itself. */
@@ -308,10 +347,11 @@ class ComputerFlowTest {
     }
 
     private fun handoff(state: String, required: Boolean, finished: Boolean = false, handoffId: String = "session-handoff", redeemed: Boolean = false) {
-        val status = if (required) "open" else "done"
+        // Required, AI waits on the computer: no gate of its own on the phone, which has no way to it from Connect your AI (iOS's).
+        val gates = if (required) "" else """{"id":"inference","scope":"server","requirement":"required","status":"done","blocking":false,
+                "canComplete":true,"data":{"connected":["openai"]}}"""
         onboarding("""{"finished":$finished,"desktopHandoff":{"state":"$state","required":$required,"handoffId":"$handoffId","pairRedeemed":$redeemed,"sessionBinding":"${"x".repeat(43)}"},
-            "gates":[{"id":"inference","scope":"server","requirement":"required","status":"$status","blocking":$required,
-                "canComplete":true,"data":{"connected":["openai"]}}]}""")
+            "gates":[$gates]}""")
     }
 
     private fun approve(mode: String, id: String) {
@@ -335,7 +375,6 @@ class ComputerFlowTest {
         handoff("none", true)
         val id = signedIn()
         show()
-        tap(OnboardingStepTags.ON_COMPUTER, id)
         approve("inference", id)
         assertEquals("inference", servers.asked.single { it.path == FakeSignInServers.GRANTS }.onboarding)
         await("Continue setup on your computer")
@@ -371,7 +410,6 @@ class ComputerFlowTest {
         handoff("none", true)
         val id = signedIn()
         show()
-        tap(OnboardingStepTags.ON_COMPUTER, id)
         approve("pair", id)
         assertEquals("inference", servers.asked.single { it.path == FakeSignInServers.GRANTS }.onboarding)
         settle { tenant.calls.contains("POST /v0/onboarding/complete") }
@@ -413,7 +451,6 @@ class ComputerFlowTest {
             }
         }
         show()
-        if (inference) tap(OnboardingStepTags.ON_COMPUTER, id)
         ready(step, id)
         camera.codes += computer.link
         scan()
@@ -502,7 +539,6 @@ class ComputerFlowTest {
             }
         }
         show()
-        tap(OnboardingStepTags.ON_COMPUTER, id)
         ready(step, id)
         camera.codes += computer.link
         scan()
@@ -538,7 +574,9 @@ class ComputerFlowTest {
         assertEquals(other.id, graph.openAgentId.value)
         assertTrue(orchard.calls.none { it.startsWith("POST /v0/onboarding") })
         runBlocking { graph.openSignedIn(original).await() }
-        settle { graph.openAgentId.value == original && graph.agentSessions.running(original)?.onboarding?.flow?.value?.pinned == "inference" }
+        // AI waits on the computer, so the walk is back on Continue on your computer, not the waiting screen.
+        settle { graph.openAgentId.value == original && graph.agentSessions.running(original)?.onboarding?.flow?.value?.pinned == OnboardingGate.CONTINUE_ON_COMPUTER }
+        awaitTag(step)
         assertFalse(waiting)
     }
 

@@ -7,6 +7,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -212,15 +213,6 @@ internal fun CloudStepShown(graph: AppGraph, account: CloudAccount, step: Onboar
     OnboardingStepShown(step, surface = { graph.signInSurface(again = signingIn && account.signsInAgain) }, account = { AnalyticsAccount.HappyCloud(null, null, null) })
 }
 
-/** [seed]'s placeholder as a still JPEG, the picture a server made without one is given. */
-internal suspend fun placeholderJpeg(context: android.content.Context, seed: String): ByteArray? {
-    val pixels = com.slopus.happy.ui.components.avatar.AvatarPlaceholderImages.MAX_PIXELS
-    val image = com.slopus.happy.ui.components.avatar.AvatarPlaceholderImages.load(context, com.slopus.happy.ui.components.avatar.AvatarPlaceholder.index(seed), pixels) ?: return null
-    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-        java.io.ByteArrayOutputStream().also { image.asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
-    }
-}
-
 /**
  * The open invite's flow, kept by the invite screen's back stack entry
  * across the sign-in step it may open; a newer link's replaces it.
@@ -369,6 +361,7 @@ private fun CloudInviteEntry(graph: AppGraph, account: CloudAccount, nav: NavHos
         nav.joinCloudServer(graph, joined.server, joined.signIn)
     }
     val signIn = { nav.navigate(CloudRoute) { launchSingleTop = true } }
+    OnboardingStepShown(OnboardingStep.Invite, surface = { graph.signInSurface() }, account = { AnalyticsAccount.HappyCloud(null, null, null) })
     CloudInviteScreen(
         step = step,
         signedIn = state == CloudAccountState.SignedIn,
@@ -427,6 +420,26 @@ private fun CloudEmailStart(account: CloudAccount, nav: NavHostController, remem
     )
 }
 
+/** Send code starts the first attempt. Leaving the code step ends it, even on system Back. */
+private class EmailAttempt(private val account: CloudAccount) : ViewModel() {
+    private var waiting = true
+
+    suspend fun verify(email: String, code: String): EmailSignIn {
+        val retry = !waiting
+        waiting = false
+        return try {
+            account.verifyEmail(email, code, retry)
+        } catch (e: CancellationException) {
+            account.cancelEmail()
+            throw e
+        }
+    }
+
+    override fun onCleared() {
+        if (waiting) account.cancelEmail()
+    }
+}
+
 /**
  * Continue with email's code step, for [email]: the code is checked as its
  * sixth digit comes, typed or arriving whole in the field (the keyboard's
@@ -439,6 +452,7 @@ private fun CloudEmailStart(account: CloudAccount, nav: NavHostController, remem
  */
 @Composable
 private fun CloudEmailCode(account: CloudAccount, nav: NavHostController, email: String) {
+    val attempt = viewModel { EmailAttempt(account) }
     var code by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var outcome by remember { mutableStateOf<EmailSignIn?>(null) }
@@ -471,7 +485,7 @@ private fun CloudEmailCode(account: CloudAccount, nav: NavHostController, email:
             }
         }
     }
-    val verify = { if (!busy && wait <= 0 && code.length == CloudEmail.CODE_LENGTH) ask { account.verifyEmail(email, code) } }
+    val verify = { if (!busy && wait <= 0 && code.length == CloudEmail.CODE_LENGTH) ask { attempt.verify(email, code) } }
     CloudEmailCodeScreen(
         email = email,
         code = code,
@@ -490,7 +504,7 @@ private fun CloudEmailCode(account: CloudAccount, nav: NavHostController, email:
             if (complete) verify()
         },
         onVerify = verify,
-        onResend = { ask { account.startEmail(email) } },
+        onResend = { ask { account.startEmail(email, resend = true) } },
         onChangeEmail = { nav.popBackStack() },
         onBack = { nav.popBackStack() },
         onDismiss = { outcome = null },
@@ -592,7 +606,7 @@ val Screen<*, *, *>.shown: Boolean get() = this !is Screen.Closed && this !is Sc
  * once, within [limit], after the step that asked ([step] drops an answer nobody waits for). Outlives a rotation.
  */
 class CloudFlowDriver(
-    private val network: CloudFlowNetwork,
+    internal val network: CloudFlowNetwork,
     private val limit: Long = 30_000,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
 ) : ViewModel() {
@@ -676,6 +690,9 @@ class CloudFlowDriver(
 internal class AppCloudFlowNetwork(private val graph: AppGraph, private val account: CloudAccount, private val context: android.content.Context) : CloudFlowNetwork {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** The app's switcher, from the page on screen now ([CloudFlowPage]): the server opens dissolving in from this page. */
+    var switcher: com.slopus.happy.ui.AccountSwitcher? = null
+
     /** Servers made here: `cloud_server_created` told them, so their sign-in is no join. */
     private val made = mutableSetOf<String>()
 
@@ -748,8 +765,11 @@ internal class AppCloudFlowNetwork(private val graph: AppGraph, private val acco
         if (joined || done.profiled) graph.agentSessions.session(done.account.id)?.onboarding?.send(OnboardingEvent.Opened(joined, done.profiled))
         // The server kept: a picture that didn't go up is said, and can be added later.
         if (done.photoFailed) android.widget.Toast.makeText(context, R.string.cloud_profile_photo_failed, android.widget.Toast.LENGTH_LONG).show()
-        if (graph.openAgentId.value == done.account.id) return false
-        graph.open(done.account.id)
+        val id = done.account.id
+        if (graph.openAgentId.value == id) return false
+        val switcher = switcher ?: run { graph.open(id); return true }
+        // Held on this page until the first step is in place, or nothing is left to walk: never home, never the cover, between.
+        switcher.fromCloud(id) { graph.agentSessions.session(id)?.onboarding?.flow?.first { !it.covered } }
         return true
     }
 
@@ -774,13 +794,31 @@ private fun CloudFlowScreen.parts(): Pair<CloudHome?, CloudServer?> = when (this
 }
 
 /**
+ * Whether Create your server's form is what the page shows for [screen],
+ * [held] saying whether it was for the one before (iOS's 0e742d98e): from
+ * the name sent until the server is open it stays, spinning, never a
+ * Connecting page. A connect that failed gives way to Connecting's Try
+ * again for good, since the field again could make a second server.
+ */
+internal fun createFormShows(screen: CloudFlowScreen, held: Boolean): Boolean = when (screen) {
+    is Screen.Naming, is Screen.Creating -> screen.form == Form.Create
+    is Screen.Connecting -> held && screen.home?.waitlist != true
+    is Screen.Keeping -> held && screen.home?.waitlist != true
+    is Screen.Entering -> held && screen.home?.waitlist != true
+    else -> false
+}
+
+/**
  * [CloudRoute]: the whole connect flow on one page, whose ViewModel its driver is: it draws the flow's
  * screen, sends it every tap and Back, and leaves when the flow closes or opens a server.
  */
 @Composable
 internal fun CloudFlowPage(graph: AppGraph, account: CloudAccount, nav: NavHostController, entry: NavBackStackEntry) {
     val context = LocalContext.current.applicationContext
-    val driver = viewModel(entry) { CloudFlowDriver(AppCloudFlowNetwork(graph, account, context)) }
+    val network = viewModel(entry) { CloudFlowDriver(AppCloudFlowNetwork(graph, account, context)) }.let { it to it.network as? AppCloudFlowNetwork }
+    val driver = network.first
+    val switcher = com.slopus.happy.ui.LocalAccountSwitcher.current
+    SideEffect { network.second?.switcher = switcher }
     val flow by driver.flow.collectAsStateWithLifecycle()
     val note by driver.note.collectAsStateWithLifecycle()
     LifecycleResumeEffect(driver) {
@@ -813,10 +851,14 @@ internal fun CloudFlowPage(graph: AppGraph, account: CloudAccount, nav: NavHostC
     // A server opening from its row spins there; from the name form, on the form's page.
     var fromList by rememberSaveable { mutableStateOf(true) }
     if (screen.form != null) fromList = false else if (server == null) fromList = true
+    // A server made from Create opens on Create's form, spinning; once a profile was asked for, no longer.
+    var formHeld by rememberSaveable { mutableStateOf(false) }
+    val holdsForm = profile == null && createFormShows(screen, formHeld)
+    if (formHeld != holdsForm) formHeld = holdsForm
     CloudStepShown(graph, account, OnboardingStep.Waitlist.takeIf { screen is Screen.Reserved })
     when {
         profile != null && screen is Screen.Entering -> CloudProfile(graph, driver.entry.value, profile, back)
-        screen.form != null -> CloudNameForm(graph, account, nav, driver, screen, home, note)
+        screen.form != null || holdsForm -> CloudNameForm(graph, account, nav, driver, screen, home, note)
         server == null || fromList && (screen is Screen.Connecting || screen is Screen.Keeping || screen is Screen.Entering) ->
             CloudServers(graph, account, nav, driver, screen, home, server, note)
         screen is Screen.Banned -> CloudAccessScreen(ServerAccess.Banned, onCheck = {}, onBack = back)
@@ -845,7 +887,9 @@ private fun CloudServers(graph: AppGraph, account: CloudAccount, nav: NavHostCon
         if (result.resultCode == AuthTabIntent.RESULT_OK) result.resultUri?.let { graph.oauthCallback(it.toString()) }
         account.browserGivenUp()
     }
-    val openBrowser = { provider: CloudProvider -> if (!openAuthTab(context, authTab, account.browserUrl(provider), dark)) account.browserGivenUp() }
+    fun openBrowser(provider: CloudProvider, continuingGoogle: Boolean = false) {
+        if (!openAuthTab(context, authTab, account.browserUrl(provider, continuingGoogle), dark)) account.browserGivenUp()
+    }
     CloudBrowserReturn(account)
     // Google's own sheet; with no Google account or Play services here, Google's sign-in in the Auth Tab instead.
     val google = remember { GoogleSignIn() }
@@ -863,8 +907,8 @@ private fun CloudServers(graph: AppGraph, account: CloudAccount, nav: NavHostCon
         here = accounts.filter { !it.signInRequired }.mapNotNull { it.server }.toSet(),
         joins = server?.let { mapOf(it.id to CloudJoin.Joining) }.orEmpty(),
         image = account::image,
-        onOpenBrowser = openBrowser,
-        onSignInWithGoogle = { scope.launch { if (!account.signInWithGoogle { nonce -> google.credential(context, nonce) }) openBrowser(CloudProvider.Google) } },
+        onOpenBrowser = { openBrowser(it) },
+        onSignInWithGoogle = { scope.launch { if (!account.signInWithGoogle { nonce -> google.credential(context, nonce) }) openBrowser(CloudProvider.Google, continuingGoogle = true) } },
         onEmail = { nav.navigate(CloudEmailRoute) { launchSingleTop = true } },
         signInWithPassword = account::signInWithPassword,
         onReload = { driver.send(Event.Retry) },
@@ -936,9 +980,13 @@ private fun CloudNameForm(graph: AppGraph, account: CloudAccount, nav: NavHostCo
     var picked by remember { mutableStateOf<ByteArray?>(null) }
     val choose = rememberProfilePhotoPicker(onPicked = { picked = it }, onFailed = {})
     val context = LocalContext.current
-    LaunchedEffect(name) {
+    val naming = screen as? Screen.Naming
+    // Asked only while the name can still change: once sent, the server's answer to Create decides, and a check
+    // landing after it would find the name taken by the server just made.
+    LaunchedEffect(name, naming != null) {
         availability = null
         checkFailed = false
+        if (naming == null) return@LaunchedEffect
         delay(CloudNames.CHECK_DELAY_MS)
         judged = name
         if (!CloudNames.valid(name)) return@LaunchedEffect
@@ -949,15 +997,17 @@ private fun CloudNameForm(graph: AppGraph, account: CloudAccount, nav: NavHostCo
             null
         }
     }
-    val naming = screen as? Screen.Naming
     val problem = naming?.problem
+    // Whether this is the account's first server, as the form was filled in: the server made doesn't change its words.
+    var first by rememberSaveable { mutableStateOf(home?.servers?.isEmpty() == true) }
+    if (naming != null) first = naming.home.servers.isEmpty()
     // Taken: the check says so under the field until it is typed over.
     val shown = if (problem == Problem.Taken && !closed) CloudName.Taken else availability
     val onName = { typed: String ->
         if (naming != null) name = CloudNames.typed(typed)
         closed = true
     }
-    val submit = { jpeg: ByteArray? -> driver.send(Event.Submitted(NewServer(name) { jpeg ?: placeholderJpeg(context, seed) })) }
+    val submit = { jpeg: ByteArray? -> driver.send(Event.Submitted(NewServer(name) { jpeg })) }
     val refusal = note?.sentence?.takeIf { note.cloud == CloudException.Reason.Limit && !closed }
     CloudStepShown(graph, account, if (screen.form == Form.Reserve) OnboardingStep.Waitlist else OnboardingStep.CreateServer)
     if (screen.form == Form.Reserve) {
@@ -996,7 +1046,7 @@ private fun CloudNameForm(graph: AppGraph, account: CloudAccount, nav: NavHostCo
         onName = onName,
         onCreate = { submit(picked) },
         onBack = { driver.send(Event.Back) },
-        first = home?.servers?.isEmpty() == true,
+        first = first,
         seed = seed,
         picture = rememberPhoto(picked),
         onChoosePicture = choose,

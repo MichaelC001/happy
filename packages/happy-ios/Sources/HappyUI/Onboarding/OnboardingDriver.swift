@@ -49,7 +49,21 @@ final class OnboardingDriver {
     /// How often a waiting pairing's computer is asked while it is on screen.
     static var setupInterval: Duration = .seconds(3)
     static var completionTimeout: Duration = .seconds(10)
+    static var chiefStartTimeout: Duration = .seconds(15)
     private var following: Task<Void, Never>?
+    /// The Chief of Staff's introduction while it is owed: onboarding is
+    /// finished and its first prompt not sent (`Onboarding.chiefIntroOwed`,
+    /// or a completion that held it back). The walk's last page shows it
+    /// until its Start (`startChiefOfStaff`).
+    private(set) var chiefIntro: Onboarding.ChiefOfStaff?
+    /// `chiefIntro` as the presenter last heard of it.
+    private var renderedIntro: Onboarding.ChiefOfStaff?
+    /// The phone's notification permission as last read; nil until then.
+    private(set) var notifications: PushPermission.Status?
+    /// Reads it; hosted tests put their own here.
+    static var notificationPermission: @MainActor () async -> PushPermission.Status = {
+        await AccountSettingsViewController.systemPermission().status
+    }
     /// How many times running a held pairing's computer gave no answer.
     private var silences = 0
     /// After this many, the wait gives way to home, which says what the
@@ -68,6 +82,13 @@ final class OnboardingDriver {
         if server != nil, setup?.wait() != nil { setup?.end() }
         holds = setup != nil && server == nil
         flow = OnboardingFlow(onboarding: holds ? Onboarding.setup(setup?.wait()) : nil)
+        // Known before the first answer is drawn, where it can be.
+        if server != nil {
+            Task { [weak self] in
+                let status = await Self.notificationPermission()
+                self?.notifications = status
+            }
+        }
     }
 
     func stop() {
@@ -96,10 +117,12 @@ final class OnboardingDriver {
         if onboarding.desktopHandoff != nil, !onboarding.canFinishOnPhone { cancelCompletion() }
         rechecking = false
         answered = onboarding
+        if onboarding.finished, let chief = onboarding.chiefOfStaff { chiefIntro = chief.started ? nil : chief }
         let check = checkingGrant
         checkingGrant = nil
         let signedIn = onboarding.desktopHandoff == nil && OnboardingCache.computerSignedIn(for: id)
-        send(.read(onboarding.computerStep(signedIn: signedIn, walking: flow.screen == .walking)))
+        let decided = notifications.map { $0 == .granted || $0 == .denied } ?? false
+        send(.read(onboarding.notificationsDecided(decided).computerStep(signedIn: signedIn, walking: flow.screen == .walking)))
         if let lostApproval, redeemed(lostApproval.handoff) {
             self.lostApproval = nil
             lostApproval.recovered()
@@ -195,7 +218,13 @@ final class OnboardingDriver {
         } else if let effect {
             complete(effect.ticket)
         }
-        if flow != before { presenter?.render() }
+        // A Cloud walk is kept across launches, its Chief of Staff's page
+        // too; a pairing's wait is its computer's.
+        if server != nil, let walks = flow.walks { OnboardingCache.keepWalking(walks || chiefIntro != nil, for: id) }
+        if flow != before || chiefIntro != renderedIntro {
+            renderedIntro = chiefIntro
+            presenter?.render()
+        }
     }
 
     private var needsFollow: Bool {
@@ -250,10 +279,15 @@ final class OnboardingDriver {
             do {
                 guard self?.stopped == false else { return }
                 try Task.checkCancellation()
-                let agent = try await client.completeOnboarding(sessionBinding: binding)
+                let completion = try await client.completeOnboarding(sessionBinding: binding, chiefIntro: true)
                 guard !Task.isCancelled, let self, !stopped else { return }
-                Analytics.shared.onboardingCompleted(connection: id, landing: agent)
-                ended(ticket, agent: agent)
+                if !completion.chiefStarted {
+                    var chief = answered?.chiefOfStaff ?? Onboarding.ChiefOfStaff(agentId: completion.landingAgentId)
+                    chief.started = false
+                    chiefIntro = chief
+                }
+                Analytics.shared.onboardingCompleted(connection: id, landing: completion.landingAgentId)
+                ended(ticket, agent: completion.landingAgentId)
             } catch {
                 guard !Task.isCancelled, let self, !stopped else { return }
                 let status = (error as? AgentClientError)?.status
@@ -283,11 +317,42 @@ final class OnboardingDriver {
         followSetup()
     }
 
+    /// The Chief of Staff's page's Start: sends its first prompt (once; a
+    /// repeat sends nothing) and answers the conversation to open. Refused
+    /// while onboarding isn't finished, it reads again, so a step that
+    /// blocks comes back.
+    func startChiefOfStaff() async throws -> String {
+        guard !stopped else { throw CancellationError() }
+        do {
+            // A server that never answers can't keep Start spinning: past
+            // the deadline it fails like any error, and Start can be pressed
+            // again (a repeat sends nothing twice).
+            let agent = try await withThrowingTaskGroup(of: String.self) { [client, binding] group in
+                group.addTask { try await client.startChiefOfStaff(sessionBinding: binding) }
+                group.addTask {
+                    try await Task.sleep(for: Self.chiefStartTimeout)
+                    throw URLError(.timedOut)
+                }
+                defer { group.cancelAll() }
+                return try await group.next()!
+            }
+            guard !stopped else { throw CancellationError() }
+            chiefIntro = nil
+            renderedIntro = nil
+            if server != nil, flow.walks != true { OnboardingCache.keepWalking(false, for: id) }
+            return agent
+        } catch let refusal as OnboardingIncomplete {
+            Task { try? await read() }
+            throw refusal
+        }
+    }
+
     /// Serialize GETs and skips. An earlier GET must never undo a skip.
     private var queue: [CheckedContinuation<Void, Never>] = []
     private var reading = false
 
     func read(skipping gate: OnboardingGate? = nil) async throws {
+        let requestedBinding = binding
         if reading { await withCheckedContinuation { queue.append($0) } }
         reading = true
         defer {
@@ -309,6 +374,7 @@ final class OnboardingDriver {
             return
         }
         if let gate {
+            guard binding == requestedBinding else { throw CancellationError() }
             guard flow.screen == .walking, flow.pinned == gate.id else { return }
             if flow.plan?.currentDone == false {
                 let login = binding
@@ -318,27 +384,37 @@ final class OnboardingDriver {
                     try take(skipped)
                     guard binding == login else { throw CancellationError() }
                 } catch {
-                    Task { try? await read() }
-                    throw error
+                    // A lost skip reply can still mean the write committed. Reconcile
+                    // under the same queue slot; never replay it on a replacement login.
+                    guard !stopped, !Task.isCancelled else { throw error }
+                    try await refresh()
+                    guard binding == login, flow.pinned == gate.id,
+                          flow.plan?.current?.status == .skipped else { throw error }
                 }
                 Analytics.shared.gateSkipped(gate, connection: id)
                 Task { try? await read() }
             }
             send(.leave(gate.id))
         } else {
-            let revision = readRevision
-            do {
-                let answer = try await client.onboarding()
-                try Task.checkCancellation()
-                guard !stopped else { throw CancellationError() }
-                if revision == readRevision { try take(answer) }
-            } catch {
-                if !stopped, !Task.isCancelled, revision == readRevision {
-                    rechecking = true
-                    followSetup()
-                }
-                throw error
+            try await refresh()
+        }
+    }
+
+    /// Called inside the read queue, including when a skip lost its answer.
+    private func refresh() async throws {
+        let revision = readRevision
+        do {
+            notifications = await Self.notificationPermission()
+            let answer = try await client.onboarding()
+            try Task.checkCancellation()
+            guard !stopped else { throw CancellationError() }
+            if revision == readRevision { try take(answer) }
+        } catch {
+            if !stopped, !Task.isCancelled, revision == readRevision {
+                rechecking = true
+                followSetup()
             }
+            throw error
         }
     }
 }

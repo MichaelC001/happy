@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -146,6 +147,7 @@ class ModelPickerTest {
         assertEquals(chip.top - 10 * rule.density.density, panel.bottom, 1f)
         assertEquals(chip.right, panel.right, 1f)
         rule.node(ModelPickerTags.heading("claude")).assertExists()
+        rule.node(ModelPickerTags.heading("work")).assertExists()
         rule.node(ModelPickerTags.heading("codex")).assertExists()
         rule.node(ModelPickerTags.option(PickerKeys.model("claude", "opus"))).assertExists()
         rule.node(ModelPickerTags.option(PickerKeys.model("claude", "haiku"))).assertDoesNotExist()
@@ -163,8 +165,7 @@ class ModelPickerTest {
         shot("model-picker-notice")
     }
 
-    /** Desktop's `accountLabelOf` and `omitSoleAccountName`: never "Claude Code  Claude Code". */
-    @Test fun `a Happy Cloud heading names its family, and a pool only when there is a choice of them`() {
+    @Test fun `a Happy Cloud connection's heading is the name the server gives it`() {
         fun connection(id: String, name: String, scope: String, vendor: String, model: String) =
             CloudConnection(id, name, scope, "tenant", listOf(vendor), listOf(model), 1, emptyList(), true)
         val cloud = ModeCatalog.parse(
@@ -178,32 +179,39 @@ class ModelPickerTest {
         show(current = Mode("claude-code", "opus", "high", null, "auto"), catalog = ModeCatalog.withConnections(cloud, team))
         rule.node(ConversationModeTags.MODEL).performClick()
         rule.waitForIdle()
-        rule.node(ModelPickerTags.heading("claude")).assertExists()
-        rule.node(ModelPickerTags.heading("openai")).assertExists()
-        rule.onNodeWithText("Claude").assertExists()
-        rule.onNodeWithText("OpenAI").assertExists()
-        rule.onNodeWithText("Claude Code").assertDoesNotExist()
-        rule.onNodeWithText("Codex").assertDoesNotExist()
+        rule.node(ModelPickerTags.heading("claude-code")).assertExists()
+        rule.node(ModelPickerTags.heading("codex")).assertExists()
+        rule.onNodeWithText("Claude Code").assertExists()
+        rule.onNodeWithText("Codex").assertExists()
+        rule.onNodeWithText("OpenAI").assertDoesNotExist()
         rule.onNodeWithText("Team").assertDoesNotExist()
     }
 
-    @Test fun `with a Personal pool beside the team's, each Claude heading names its pool`() {
-        fun connection(id: String, name: String, scope: String, vendor: String, model: String) =
-            CloudConnection(id, name, scope, "tenant", listOf(vendor), listOf(model), 1, emptyList(), true)
-        val cloud = ModeCatalog.parse(
-            Json.parseToJsonElement(
-                """{"config":{"defaults":{"providerId":"claude-code","modelId":"opus","permissionMode":"auto"},
-                "models":{"opus":{"name":"Opus 5","efforts":["high"],"defaultEffort":"high"},"sol":{"name":"GPT-6 Sol","efforts":["medium"],"defaultEffort":"medium"}},
-                "providers":{}}}""",
-            ).jsonObject,
-        )
-        val team = listOf(connection("claude-code", "Claude Code", "team", "claude-code", "opus"), connection("codex", "Codex", "team", "codex", "sol"))
-        val menus = ModelMenus.of(ModeCatalog.withConnections(cloud, team + connection("private", "Personal", "private", "claude-code", "opus")), Mode("claude-code", "opus", "high", null, "auto"))
-        val claude = menus.services.first { it.id == "claude" }
+    @Test fun `the server's groups are the sections, each by its name alone, the account named where there is a choice`() {
+        val cloud = com.slopus.happy.ui.connection.PluginProviderFixtures.catalog
         rule.setHappyContent {
-            androidx.compose.material3.Text(listOf(headingAccount(claude, claude.accounts[0]), headingAccount(claude, claude.accounts[1]), headingAccount(menus.services.first { it.id == "openai" }, menus.services.first { it.id == "openai" }.accounts[0])).joinToString("|"))
+            ConversationScreen(
+                ConversationState(created = true, loaded = true, rows = rows, agent = agent, mode = Mode("codex", "openai/gpt-6.3-astra", "high", null, "auto"), catalog = cloud),
+                ConversationScreenActions(onModeChange = {}),
+            )
         }
-        rule.onNodeWithText("Team|Personal|null").assertExists()
+        rule.node(ConversationComposerTags.INPUT).performSemanticsAction(SemanticsActions.RequestFocus)
+        rule.waitForIdle()
+        rule.node(ConversationModeTags.MODEL).performClick()
+        rule.waitForIdle()
+        for (group in listOf("subscription:chatgpt", "api:openai", "api:xai", "custom:river-ai", "plugin:happy", "plugin:acme")) rule.node(ModelPickerTags.heading(group)).assertExists()
+        // ChatGPT has two accounts, so its heading names the one it lists; a sole account goes unnamed.
+        rule.onNodeWithText("ChatGPT").assertExists()
+        rule.onNodeWithText("Team").assertExists()
+        assertTrue(rule.onAllNodesWithText("Grok").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithText("DeepSeek V5").assertExists()
+        rule.onNodeWithText("Acme Anvil Mini").assertExists()
+        repeat(4) {
+            rule.mainClock.advanceTimeBy(500)
+            rule.waitForIdle()
+            Thread.sleep(150)
+        }
+        shot("model-picker-groups")
     }
 
     @Test fun `a heading opens its accounts over the list, and an account switched keeps the models up on its model`() {
@@ -211,7 +219,7 @@ class ModelPickerTest {
         show(picks = picks)
         rule.node(ConversationModeTags.MODEL).performClick()
         rule.waitForIdle()
-        rule.node(ModelPickerTags.heading("claude")).performClick()
+        rule.node(ModelPickerTags.heading("work")).performClick()
         rule.waitForIdle()
         rule.node(ModelPickerTags.ACCOUNTS).assertExists()
         rule.node(ModelPickerTags.WINDOWS).assertExists()

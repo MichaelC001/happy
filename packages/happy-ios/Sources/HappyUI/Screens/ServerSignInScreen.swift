@@ -109,6 +109,7 @@ final class ServerSignInViewController: UIViewController, ASWebAuthenticationPre
         form.isValidating = true
         defer { form.isValidating = false }
         let report = Analytics.shared.serverSignIn(server: server, again: context.account.agentConnections.accounts.contains { $0.server == server })
+        report.started()
         do {
             let flow = try await discover().value
             let request = try flow.request(redirectUri: OAuthRedirect.uri)
@@ -125,7 +126,9 @@ final class ServerSignInViewController: UIViewController, ASWebAuthenticationPre
             // was shown in goes with the adding.
             if navigationController?.presentingViewController != nil { dismiss(animated: true) }
         } catch is CancellationError {
+            report.cancelled()
         } catch OAuthError.cancelled {
+            report.cancelled()
         } catch {
             form.error = Strings.ServerSignIn.failure(error)
             report.failed(error)

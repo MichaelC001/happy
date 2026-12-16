@@ -81,6 +81,9 @@ interface LoopbackListener {
 /** Binds a [LoopbackListener] for a sign-in; null when none of the ports is free. */
 fun interface LoopbackCallbacks {
     suspend fun bind(loopback: CloudLoopback): LoopbackListener?
+
+    /** Fixed diagnostics only. Never pass a URL, state, code or server message. */
+    fun trace(event: String) {}
 }
 
 /** What the browser shows once it has called back: words in the phone's language, and the way back to Happy. */
@@ -109,6 +112,7 @@ class LoopbackServer private constructor(
     private val onClose: () -> Unit,
 ) : LoopbackListener {
     override val port: Int = socket.localPort
+    internal val boundAddress: InetAddress get() = socket.inetAddress
     private val answered = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     /** Closed with the listener, so a read waiting on a silent connection ends with it. */

@@ -118,7 +118,7 @@ targets:
           INFOPLIST_FILE: App/Info-Production.plist
           CODE_SIGN_ENTITLEMENTS: App/Happy-Production.entitlements
           HAPPY_GOOGLE_CLIENT: 902947412706-3a9fl74rsj3566r0a9i2310mgeu1qd09
-          CURRENT_PROJECT_VERSION: "187"
+          CURRENT_PROJECT_VERSION: "193"
   HappyMac:
     # Genuine AppKit/macOS SDK target. No UIKit, Catalyst or iPad binary.
     type: application
@@ -183,6 +183,7 @@ targets:
     platform: iOS
     sources:
       - path: Tests/HappyUIKitTests
+      - path: Tests/HappyTestSupport
       # Gen UI's compiled examples, laid out in GenUIRenderTests.
       - path: Tests/HappyCoreTests/Fixtures/GenUI
         type: folder
@@ -216,6 +217,7 @@ targets:
     platform: iOS
     sources:
       - path: Tests/HappyUIKitHostedTests
+      - path: Tests/HappyTestSupport
       # The time scale both UIKit bundles read.
       - path: Tests/HappyUIKitTests/TestTime.swift
       # Gen UI's compiled examples, served as gen_ui artifacts.
@@ -241,6 +243,7 @@ targets:
       - path: Harness
         excludes:
           - Info.plist
+      - path: Tests/HappyTestSupport
       # Gen UI's render documents and their images, as one folder (-genui).
       - path: Tests/HappyCoreTests/Fixtures/GenUI
         type: folder
@@ -265,6 +268,7 @@ targets:
     platform: iOS
     sources:
       - path: Tests/HappyChatUITests
+      - path: Tests/HappyTestSupport
     dependencies:
       - target: HappyChatHarness
     settings:
@@ -277,6 +281,7 @@ targets:
     platform: iOS
     sources:
       - path: Tests/HappyDirectUITests
+      - path: Tests/HappyTestSupport
     dependencies:
       - target: Happy
     settings:

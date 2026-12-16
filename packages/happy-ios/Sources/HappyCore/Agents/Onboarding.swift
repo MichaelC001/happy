@@ -18,6 +18,37 @@ public struct Onboarding: Decodable, Equatable, Sendable {
     public var desktopHandoff: DesktopHandoff?
     /// The team's owners, whom a person waiting on a server gate asks.
     public var owners: [Owner] = []
+    /// The person's own Chief of Staff (`steps.chiefOfStaff`); nil where
+    /// the server has none or doesn't say.
+    public var chiefOfStaff: ChiefOfStaff?
+
+    /// `started`: its first prompt has been sent. Finishing onboarding no
+    /// longer sends it (`completeOnboarding(chiefIntro:)`): the walk's last
+    /// page introduces it, and its Start sends it (`startChiefOfStaff`).
+    /// A server from before that says nothing, which means it was sent.
+    public struct ChiefOfStaff: Decodable, Equatable, Sendable {
+        public var botId: String?
+        public var agentId: String?
+        public var canTalk: Bool
+        public var started: Bool
+
+        enum CodingKeys: String, CodingKey { case botId, agentId, canTalk, started }
+        public init(botId: String? = nil, agentId: String? = nil, canTalk: Bool = true, started: Bool = true) {
+            self.botId = botId; self.agentId = agentId; self.canTalk = canTalk; self.started = started
+        }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            botId = try? c.decodeIfPresent(String.self, forKey: .botId)
+            agentId = try? c.decodeIfPresent(String.self, forKey: .agentId)
+            canTalk = (try? c.decodeIfPresent(Bool.self, forKey: .canTalk)) ?? false
+            started = (try? c.decodeIfPresent(Bool.self, forKey: .started)) ?? true
+        }
+    }
+
+    /// The Chief of Staff's introduction is owed: onboarding is finished
+    /// and its first prompt not yet sent, so the walk's last page shows,
+    /// on this launch or a later one, until its Start is pressed.
+    public var chiefIntroOwed: Bool { finished && chiefOfStaff?.started == false }
 
     public struct Owner: Decodable, Equatable, Sendable {
         public var userId: String
@@ -32,7 +63,8 @@ public struct Onboarding: Decodable, Equatable, Sendable {
     /// name, and never finishes onboarding (`completeOnboarding`).
     public var legacy = false
 
-    enum CodingKeys: String, CodingKey { case finished, completed, blocking, gates, owners, desktopHandoff }
+    enum CodingKeys: String, CodingKey { case finished, completed, blocking, gates, owners, desktopHandoff, steps }
+    private struct Steps: Decodable { var chiefOfStaff: ChiefOfStaff? }
 
     /// A gate that can't be read is kept as `.unknown`, so a blocking one
     /// still holds the person (Update Happy) rather than vanishing.
@@ -55,6 +87,7 @@ public struct Onboarding: Decodable, Equatable, Sendable {
         finished = (try? c.decodeIfPresent(Bool.self, forKey: .finished)) ?? (try? c.decodeIfPresent(Bool.self, forKey: .completed)) ?? false
         gates.removeAll { OnboardingGate.retired.contains($0.id) }
         owners = ((try? c.decodeIfPresent([Lossy<Owner>].self, forKey: .owners)) ?? []).compactMap(\.value)
+        chiefOfStaff = (try? c.decodeIfPresent(Steps.self, forKey: .steps))?.chiefOfStaff
     }
 
     // MARK: Legacy: delete once happy-cluster serves gates everywhere
@@ -89,6 +122,18 @@ public struct Onboarding: Decodable, Equatable, Sendable {
 
     public func gate(_ id: String) -> OnboardingGate? { gates.first { $0.id == id } }
 
+    /// The phone's notification permission is decided, allowed or turned
+    /// off: Turn on notifications has nothing to ask, so the mobileApp gate
+    /// is passed over unless it holds the person back. Allowed, the phone
+    /// registers on its own and the server marks the gate done; finishing
+    /// skips it otherwise.
+    public func notificationsDecided(_ decided: Bool) -> Onboarding {
+        guard decided else { return self }
+        var shaped = self
+        shaped.gates.removeAll { if case .mobileApp = $0.kind { !$0.blocking } else { false } }
+        return shaped
+    }
+
     /// The events after which it is read again; the app coming back to the
     /// foreground reads it too (a sign-in on another phone sends nothing).
     public static let refreshEvents = [
@@ -111,10 +156,13 @@ public struct OnboardingGate: Decodable, Equatable, Sendable {
         case plugins(Plugins)
         /// One of the person's computers runs their agents' work: added on a
         /// computer, so a phone passes it over (`OnboardingPlan.passesOver`).
-        case computer
+        case computer(Computer)
         case teammates(Teammates)
         case mobileApp(MobileApp)
+        /// A card on file (`hasPaymentMethod`), through Stripe's page: Add
+        /// a card. Only owners (`payments.manage`) can complete it.
         case paymentMethod
+        /// Credit bought: done on a computer, so a phone passes it over.
         case payment
         /// Wait for desktop setup, on a pairing or a Cloud handoff.
         case setup
@@ -166,15 +214,17 @@ public struct OnboardingGate: Decodable, Equatable, Sendable {
             plugins = ((try? c.decodeIfPresent([Lossy<Plugin>].self, forKey: .plugins)) ?? []).compactMap(\.value)
         }
 
-        /// The gate's screen on a phone: GitHub first wherever it is
-        /// offered, then the plugins the server needs, in its order; each
-        /// active as the catalog's installations say, else as the gate did.
-        /// Every other tool is only shown (`more`), never set up here.
+        /// The gate's screen on a phone: GitHub first, always (the step's
+        /// list is the app's own, so it is there on the first frame
+        /// whatever the server has said yet; Kirill, 2026-12-15), then the
+        /// plugins the server needs, in its order; each active as the
+        /// catalog's installations say, else as the gate did. Every other
+        /// tool is only shown (`sections`), never set up here.
         public func rows(_ catalog: PluginCatalog?) -> [Plugin] {
             let needed = plugins.filter { $0.required || required.contains($0.id) }
             let github = needed.first { $0.id == Self.github } ?? plugins.first { $0.id == Self.github }
-                ?? catalog?.plugin(Self.github).map { Plugin(id: $0.id, name: $0.name, required: false, active: false) }
-            return ([github].compactMap { $0 } + needed.filter { $0.id != Self.github }).map { plugin in
+                ?? Plugin(id: Self.github, name: Self.shipped.first { $0.id == Self.github }?.name ?? "GitHub", required: false, active: false)
+            return ([github] + needed.filter { $0.id != Self.github }).map { plugin in
                 var plugin = plugin
                 if let installations = catalog?.installations {
                     plugin.active = installations.contains { $0.pluginId == plugin.id && $0.status == .active }
@@ -184,30 +234,77 @@ public struct OnboardingGate: Decodable, Equatable, Sendable {
         }
 
         /// The groups the other tools are shown in on a phone (Android's
-        /// `TOOL_JOBS`), each with the plugins it lists in order.
+        /// `ToolJob`), a card each, with the plugins each lists in order;
+        /// `more` is the library's card (`moreFirst`).
         public enum Group: Equatable, Sendable { case ship, apps, more }
         static let groups: [(Group, [String])] = [
-            (.ship, ["vercel", "cloudflare", "kubernetes", "grafana"]),
-            (.apps, ["app_store", "google_play", "revenuecat", "stripe"]),
+            (.ship, ["vercel", "cloudflare", "kubernetes", "grafana", "gitlab"]),
+            (.apps, ["app_store", "google_play", "revenuecat", "stripe", "search_console"]),
         ]
-        /// What "And many more" shows first; any other follows in the catalog's order.
-        static let moreFirst = ["browser_use", "browserbase", "firecrawl", "google_search_console", "mcp"]
-        /// At most this many logos a group: one line of them. Plugins lists every one.
-        public static let perGroup = 4
+        /// What the last card shows.
+        static let moreFirst = ["browser_use", "firecrawl", "telegram", "browserbase", "mcp"]
+        /// At most this many logos a card: one line of them. Plugins lists every one.
+        public static let perGroup = 5
 
-        /// The other tools the team can connect, by group, then those no
-        /// group claims as "And many more": the catalog's integrations not
-        /// in `rows`, at most `perGroup` a group, never an empty one.
-        public func sections(_ catalog: PluginCatalog?) -> [(group: Group, plugins: [HappyCore.Plugin])] {
+        /// One tool on a card, as the app ships it: happy-cluster's id,
+        /// which a tap opens its plugin's page by, and its name.
+        public struct Tool: Equatable, Sendable {
+            public var id: String
+            public var name: String
+        }
+
+        /// Every plugin the step names (GitHub, the groups' and
+        /// `moreFirst`), as the app ships it: happy-cluster's id and its
+        /// name (a brand's, never translated). The app carries each one's
+        /// logo too (`plugin_logo_<id>.png`, `OnboardingToolLogos`), so
+        /// the step draws them on its first frame, with no catalog and no
+        /// network (Kirill, 2026-12-15; Android's `BUNDLED_TOOLS`). A
+        /// plugin added to the step is added here with its logo.
+        public static let shipped: [(id: String, name: String)] = [
+            ("github", "GitHub"), ("vercel", "Vercel"), ("cloudflare", "Cloudflare"), ("kubernetes", "Kubernetes"), ("grafana", "Grafana"),
+            ("gitlab", "GitLab"), ("app_store", "App Store Connect"), ("google_play", "Google Play"), ("revenuecat", "RevenueCat"),
+            ("stripe", "Stripe"), ("search_console", "Google Search Console"), ("browser_use", "Browser Use"), ("firecrawl", "Firecrawl"),
+            ("telegram", "Telegram Bot"), ("browserbase", "Browserbase"), ("mcp", "Remote MCP"),
+        ]
+
+        /// GitHub's web sign-in, as happy-cluster's GitHub plugin names it
+        /// (`hc-plugins-github`: the method that installs Happy's App).
+        /// The app's own word for it, so Connect goes there with nothing
+        /// asked of the catalog (Kirill, 2026-12-15); it changes here if
+        /// the plugin ever renames it.
+        public static let githubSignIn = "install"
+
+        /// The other tools, by group: the app's own lists (`groups`,
+        /// `moreFirst`, each by its `shipped` name), never the server's, so
+        /// the cards are whole on the step's first frame, each logo opens
+        /// its plugin from then on, and nothing the server says later
+        /// adds, removes or moves one (Kirill, 2026-12-15). A tool with a
+        /// row of its own (`rows`) is not also on a card.
+        public func sections(_ catalog: PluginCatalog?) -> [(group: Group, tools: [Tool])] {
             let shown = Set(rows(catalog).map(\.id))
-            let offered = (catalog?.integrations ?? []).filter { !shown.contains($0.id) }
-            let claimed = Set(Self.groups.flatMap(\.1))
-            let rank = { (id: String) in Self.moreFirst.firstIndex(of: id) ?? Self.moreFirst.count }
-            let rest = offered.enumerated().filter { !claimed.contains($0.element.id) }
-                .sorted { (rank($0.element.id), $0.offset) < (rank($1.element.id), $1.offset) }.map(\.element)
-            let all = Self.groups.map { group, ids in (group: group, plugins: ids.compactMap { id in offered.first { $0.id == id } }) }
-                + [(group: Group.more, plugins: rest)]
-            return all.filter { !$0.plugins.isEmpty }.map { (group: $0.group, plugins: Array($0.plugins.prefix(Self.perGroup))) }
+            return (Self.groups + [(Group.more, Self.moreFirst)]).map { group, ids in
+                (group: group, tools: ids.filter { !shown.contains($0) }.prefix(Self.perGroup).compactMap { id in
+                    Self.shipped.first { $0.id == id }.map { Tool(id: $0.id, name: $0.name) }
+                })
+            }.filter { !$0.tools.isEmpty }
+        }
+
+        /// How many plugins the server's library holds, as the last card
+        /// says it: the catalog's integrations rounded down to tens
+        /// ("40+"); nil under ten, where the card names no number.
+        public static func libraryCount(_ catalog: PluginCatalog?) -> Int? {
+            let tens = (catalog?.integrations.count ?? 0) / 10 * 10
+            return tens >= 10 ? tens : nil
+        }
+
+        /// Whether anything the step offers is connected: one of `rows`,
+        /// or any other integration of the catalog; before the catalog
+        /// answers, as the gate said.
+        public func toolConnected(_ catalog: PluginCatalog?) -> Bool {
+            if rows(catalog).contains(where: \.active) { return true }
+            guard let catalog, let installations = catalog.installations else { return plugins.contains(where: \.active) }
+            let integrations = Set(catalog.integrations.map(\.id))
+            return installations.contains { $0.status == .active && integrations.contains($0.pluginId) }
         }
 
         static let github = "github"
@@ -223,6 +320,17 @@ public struct OnboardingGate: Decodable, Equatable, Sendable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             invited = (try? c.decodeIfPresent(Bool.self, forKey: .invited)) ?? false
             members = (try? c.decodeIfPresent(Int.self, forKey: .members)) ?? 1
+        }
+    }
+
+    /// `own`: one of the person's own computers runs work now.
+    public struct Computer: Decodable, Equatable, Sendable {
+        public var own: Bool
+
+        enum CodingKeys: String, CodingKey { case own }
+        public init(own: Bool = false) { self.own = own }
+        public init(from decoder: Decoder) throws {
+            own = (try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Bool.self, forKey: .own)) ?? false
         }
     }
 
@@ -269,7 +377,7 @@ public struct OnboardingGate: Decodable, Equatable, Sendable {
         func data<T: Decodable>(_ type: T.Type) -> T? { try? c.decode(T.self, forKey: .data) }
         kind = switch id {
         case "profile": .profile
-        case "computer": .computer
+        case "computer": .computer(data(Computer.self) ?? Computer())
         case "inference": .inference(data(Inference.self) ?? Inference())
         case "plugins": .plugins(data(Plugins.self) ?? Plugins())
         case "teammates": .teammates(data(Teammates.self) ?? Teammates())
@@ -292,6 +400,19 @@ public struct OnboardingIncomplete: Error, Equatable, Sendable {
     public var blocking: [String]
 }
 
+/// `POST /v0/onboarding/complete`'s answer. `landingAgentId`: the person's
+/// own Chief of Staff, nil for home. `chiefStarted`: its first prompt was
+/// sent; false only when asked to wait (`chiefIntro`), true from a server
+/// that doesn't say.
+public struct OnboardingCompletion: Equatable, Sendable {
+    public var landingAgentId: String?
+    public var chiefStarted: Bool
+
+    public init(landingAgentId: String? = nil, chiefStarted: Bool = true) {
+        self.landingAgentId = landingAgentId; self.chiefStarted = chiefStarted
+    }
+}
+
 /// Display names and the computer mark for servers predating handoffs.
 /// A session's onboarding response is never cached by server address.
 public enum OnboardingCache {
@@ -308,6 +429,22 @@ public enum OnboardingCache {
         guard kept[server] != title else { return }
         kept[server] = title
         UserDefaults.standard.set(kept, forKey: titlesKey)
+    }
+
+    private static let walkingKey = "happy.cloud.walking.v1"
+
+    /// The connections whose walk was under way when last seen: launched
+    /// into one, home is covered from its first frame until the walk is
+    /// over it or the server says nothing is left (`OnboardingFlow.walks`).
+    public static func walking(_ connection: String) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: walkingKey) ?? []).contains(connection)
+    }
+
+    public static func keepWalking(_ walking: Bool, for connection: String) {
+        var kept = UserDefaults.standard.stringArray(forKey: walkingKey) ?? []
+        guard kept.contains(connection) != walking else { return }
+        if walking { kept.append(connection) } else { kept.removeAll { $0 == connection } }
+        UserDefaults.standard.set(kept, forKey: walkingKey)
     }
 }
 
@@ -334,18 +471,39 @@ extension AgentClient {
 
     /// Finishes onboarding, skipping every optional gate still open that the
     /// person can complete. Throws `OnboardingIncomplete` while a gate blocks.
-    /// Answers the conversation the person lands in (`landingAgentId`):
-    /// their own Chief of Staff; nil for home.
+    /// `chiefIntro`: the Chief of Staff's first prompt waits for the intro
+    /// page's Start (`startChiefOfStaff`) rather than going now, before a
+    /// provider just set up counts. Answers the conversation the person
+    /// lands in and whether that prompt went.
     @discardableResult
-    public func completeOnboarding(sessionBinding: String? = nil) async throws -> String? {
-        let body = try JSONEncoder().encode(Self.onboardingBody(sessionBinding))
+    public func completeOnboarding(sessionBinding: String? = nil, chiefIntro: Bool = false) async throws -> OnboardingCompletion {
+        var fields = sessionBinding.map { ["sessionBinding": JSONValue.string($0)] } ?? [:]
+        if chiefIntro { fields["chiefIntro"] = .bool(true) }
+        let body = try JSONEncoder().encode(JSONValue.object(fields))
         let response = try await transport.request(method: "POST", path: "/v0/onboarding/complete", credential: token, body: body, headers: [:], category: .query)
         if response.status == 401 { throw AgentClientError.revoked }
-        if response.status == 409, let body = try? JSONValue.decode(response.body), body["code"]?.stringValue == "onboarding_incomplete" {
-            throw OnboardingIncomplete(blocking: body["blocking"]?.arrayValue?.compactMap(\.stringValue) ?? [])
-        }
+        if let refusal = Self.incomplete(response) { throw refusal }
         let answer = try? JSONValue.decode(try Self.checked(response).body)
-        guard answer?["landOn"]?.stringValue == "chief" else { return nil }
-        return answer?["landingAgentId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let landing = answer?["landOn"]?.stringValue == "chief" ? answer?["landingAgentId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } : nil
+        return OnboardingCompletion(landingAgentId: landing, chiefStarted: answer?["chiefStarted"]?.boolValue ?? true)
+    }
+
+    /// Sends the person's Chief of Staff its first prompt: the intro page's
+    /// Start. Once only; a repeat sends nothing and answers the same
+    /// conversation. Throws `OnboardingIncomplete` while onboarding isn't
+    /// finished. Answers the conversation to open.
+    public func startChiefOfStaff(sessionBinding: String? = nil) async throws -> String {
+        let body = try JSONEncoder().encode(Self.onboardingBody(sessionBinding))
+        let response = try await transport.request(method: "POST", path: "/v0/onboarding/chief/start", credential: token, body: body, headers: [:], category: .query)
+        if response.status == 401 { throw AgentClientError.revoked }
+        if let refusal = Self.incomplete(response) { throw refusal }
+        let answer = try JSONValue.decode(try Self.checked(response).body)
+        guard let agent = answer["agentId"]?.stringValue, !agent.isEmpty else { throw AgentClientError.invalidResponse }
+        return agent
+    }
+
+    private static func incomplete(_ response: HTTP1Response) -> OnboardingIncomplete? {
+        guard response.status == 409, let body = try? JSONValue.decode(response.body), body["code"]?.stringValue == "onboarding_incomplete" else { return nil }
+        return OnboardingIncomplete(blocking: body["blocking"]?.arrayValue?.compactMap(\.stringValue) ?? [])
     }
 }

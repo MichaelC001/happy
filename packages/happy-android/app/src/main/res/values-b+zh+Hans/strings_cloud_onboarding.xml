@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cloud_onboarding_skip">暂时跳过</string>
+    <string name="cloud_onboarding_skip_action">跳过</string>
     <string name="cloud_onboarding_check_again">再次检查</string>
     <string name="cloud_onboarding_couldnt_skip">无法跳过此步骤，请重试。</string>
     <string name="cloud_onboarding_couldnt_check">无法连接服务器，请重试。</string>
@@ -23,7 +24,6 @@
     <string name="cloud_onboarding_inference_title">连接你的 AI</string>
     <string name="cloud_onboarding_inference_body">使用你已付费的套餐，或 API 密钥。</string>
     <string name="cloud_onboarding_plugins_title">连接你的工具</string>
-    <string name="cloud_onboarding_plugins_body">插件让智能体能在团队已在使用的工具中工作。</string>
     <string name="cloud_onboarding_set_up">设置</string>
     <string name="cloud_onboarding_connected">已连接</string>
     <string name="cloud_onboarding_required">必需</string>
@@ -49,17 +49,41 @@
     <string name="cloud_onboarding_open_settings">打开设置</string>
     <string name="cloud_onboarding_notifications_unsupported">此版本的 Happy 无法接收此服务器的通知。请从 Google Play 获取 Happy。</string>
     <string name="cloud_onboarding_notifications_failed">无法开启通知，请重试。</string>
-    <string name="cloud_onboarding_save_exit">保存并退出</string>
     <string name="cloud_onboarding_waiting_body_owner">此服务器的所有者需要先完成“%1$s”，你才能开始。请告诉所有者你已在这里。完成后，此页面会自动继续。</string>
     <string name="cloud_onboarding_waiting_body_one">%1$s 需要先完成“%2$s”，你才能开始。请告诉对方你已在这里。完成后，此页面会自动继续。</string>
     <string name="cloud_onboarding_waiting_body_owners">%1$s 需要先完成“%2$s”，你才能开始。请告诉所有者你已在这里。完成后，此页面会自动继续。</string>
     <string name="cloud_onboarding_owners_or">%1$s 或 %2$s</string>
     <string name="cloud_onboarding_step_computer">电脑</string>
-    <string name="cloud_onboarding_plugins_body_github">从 GitHub 开始，让智能体能处理团队的代码。</string>
-    <string name="cloud_onboarding_plugins_more">这些最好交给你的 Chief of Staff 来设置：进来后直接让它帮忙。也可以现在点一个自己设置。</string>
-    <string name="cloud_onboarding_tools_ship">发布</string>
-    <string name="cloud_onboarding_tools_apps">应用与增长</string>
-    <string name="cloud_onboarding_tools_more">还有更多</string>
-    <string name="cloud_onboarding_set_up_ai_on_computer">在电脑上设置 AI</string>
+    <string name="cloud_onboarding_connect">连接</string>
+    <string name="cloud_onboarding_connect_plugin">连接 %1$s</string>
+    <string name="cloud_onboarding_github_pitch">让你的智能体来交付</string>
+    <string name="cloud_onboarding_github_point_code">读取并推送代码</string>
+    <string name="cloud_onboarding_github_point_pulls">创建并合并拉取请求</string>
+    <string name="cloud_onboarding_github_point_ci">跟进 CI 并重新运行检查</string>
+    <string name="cloud_onboarding_set_up_later">稍后设置</string>
+    <string name="cloud_onboarding_tools_ship_pitch">管理你的\n部署</string>
+    <string name="cloud_onboarding_tools_ship_note">随时随地部署、回滚和监控</string>
+    <string name="cloud_onboarding_tools_apps_pitch">提交应用审核\n并查看分析数据</string>
+    <string name="cloud_onboarding_tools_apps_note">发布构建、回复评价并跟踪收入</string>
+    <string name="cloud_onboarding_tools_more_pitch">还有更多：\n%1$d+ 款插件的插件库</string>
+    <string name="cloud_onboarding_tools_more_pitch_plain">还有更多：\n我们的插件库</string>
+    <string name="cloud_onboarding_tools_more_note">只需一句提示，也能创建自己的插件</string>
     <string name="cloud_setup_wait_body">请在电脑上打开 Happy Cloud，并登录同一账户和服务器。设置完成后，Happy 会在这里打开。</string>
+    <string name="cloud_onboarding_card_title">添加银行卡</string>
+    <string name="cloud_onboarding_add_card">添加银行卡</string>
+    <string name="cloud_onboarding_card_body">保存一张银行卡，以后充值只需一步。现在不会扣款。</string>
+    <string name="cloud_onboarding_card_bonus_title">领取 %1$s 免费额度</string>
+    <plurals name="cloud_onboarding_card_body_bonus">
+        <item quantity="other">添加银行卡即可领取，有效期 %1$d 天。现在不会扣款。</item>
+    </plurals>
+    <string name="cloud_onboarding_card_waiting">请在浏览器中完成添加银行卡。此页面会自动继续。</string>
+    <string name="cloud_onboarding_card_unavailable">此服务器目前无法添加银行卡。你可以跳过这一步，稍后再添加。</string>
+    <string name="cloud_onboarding_card_failed">无法打开银行卡页面。请重试。</string>
+    <string name="cloud_onboarding_chief_title">认识你的 Chief of Staff</string>
+    <string name="cloud_onboarding_chief_subtitle">你的个人智能体。</string>
+    <string name="cloud_onboarding_chief_point_knows">了解你和你的工作方式</string>
+    <string name="cloud_onboarding_chief_point_sets_up">设置代码仓库、计算机和工具</string>
+    <string name="cloud_onboarding_chief_point_hands_off">把更大的工作交给其他智能体</string>
+    <string name="cloud_onboarding_chief_start">开始</string>
+    <string name="cloud_onboarding_chief_failed">无法启动你的 Chief of Staff。请重试。</string>
 </resources>

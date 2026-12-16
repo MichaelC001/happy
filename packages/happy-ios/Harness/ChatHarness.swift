@@ -102,6 +102,9 @@ final class HarnessSceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         self.window = window
         let arguments = ProcessInfo.processInfo.arguments
+        // Fixture messages from a previous UI test can qualify the harness
+        // for a rating prompt on the next return to Home.
+        if arguments.contains("-qaProbe") { ReviewProgress.shared.recordRequest() }
         if arguments.contains("-chatDark") { window.overrideUserInterfaceStyle = .dark }
         if arguments.contains("-chatLight") { window.overrideUserInterfaceStyle = .light }
         #if DEBUG || HAPPY_FIXTURES
@@ -142,9 +145,10 @@ final class HarnessSceneDelegate: UIResponder, UIWindowSceneDelegate {
             return
         }
         if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "agent",
-           let socket = arguments.firstIndex(of: "-agentSocket").map({ arguments[$0 + 1] }),
+           let flag = arguments.firstIndex(of: "-agentPort"), arguments.indices.contains(flag + 1),
+           let port = UInt16(arguments[flag + 1]), port != 0,
            let token = arguments.firstIndex(of: "-agentToken").map({ arguments[$0 + 1] }) ?? ProcessInfo.processInfo.environment["HAPPY_AGENT_FIXTURE_TOKEN"] {
-            agent = AgentHarness(window: window, socket: socket, token: token)
+            agent = AgentHarness(window: window, port: port, token: token)
             return
         }
         if let index = arguments.firstIndex(of: "-screen"), arguments.indices.contains(index + 1), arguments[index + 1] == "agentList" {
@@ -295,7 +299,16 @@ final class HarnessSceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let account = controller.session else { fatalError("harness has no session") }
         self.controller = controller
         let context = AppContext(account: controller, variant: .development, version: "harness")
-        let chat = LegacyChatViewController(context: context, session: account, sessionId: FixtureScenarios.prefix + fixture)
+        let sessionID = FixtureScenarios.prefix + fixture
+        #if DEBUG || HAPPY_FIXTURES
+        if fixture == "live", ProcessInfo.processInfo.arguments.contains("-streamOnFirstTouch") {
+            await FixtureChatWorld.shared.reset(sessionID, streams: false)
+            window.onFirstTouch = {
+                Task { await FixtureChatWorld.shared.startLiveStream(sessionID, after: .zero) }
+            }
+        }
+        #endif
+        let chat = LegacyChatViewController(context: context, session: account, sessionId: sessionID)
         let home = UIViewController()
         home.title = "Chats"
         home.view.backgroundColor = .systemBackground
@@ -340,6 +353,7 @@ final class HarnessSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 /// Sees every touch before it is delivered, for the probe.
 final class HarnessWindow: UIWindow {
+    var onFirstTouch: (() -> Void)?
     var onTouch: ((UITouch) -> Void)?
     /// Handler completion is separate from the display frame it schedules.
     var afterTouch: ((UITouch) -> Void)?
@@ -348,6 +362,10 @@ final class HarnessWindow: UIWindow {
 
     override func sendEvent(_ event: UIEvent) {
         if event.type == .touches, let touch = event.allTouches?.first {
+            if touch.phase == .began {
+                onFirstTouch?()
+                onFirstTouch = nil
+            }
             let point = touch.location(in: self)
             let view = touch.view.map { NSStringFromClass(type(of: $0)) } ?? "nil"
             events.append("\(touch.phase.rawValue) \(Int(point.x)),\(Int(point.y)) \(view)")
@@ -564,8 +582,19 @@ final class ChatScrollProbe: NSObject {
         }
     }
 
+    // The prediction row can cover the last strip of list between the
+    // navigation bar and the composer on a landscape phone. Configure this
+    // input once the chat mounts its card, before reporting it ready.
+    private var hidePredictions = ProcessInfo.processInfo.arguments.contains("-noKeyboardPredictions")
+
     private func idleTick() {
         guard let chat, let list else { return }
+        if hidePredictions, let card = Self.subview(AgentInputCardView.self, in: chat.view) {
+            card.textView.autocorrectionType = .no
+            card.textView.inlinePredictionType = .no
+            card.textView.spellCheckingType = .no
+            hidePredictions = false
+        }
         window.bringSubviewToFront(element)
         if endEditing.superview != nil { window.bringSubviewToFront(endEditing) }
         if focusWhenFilled, list.rows > 20, list.isDisplayReady,
@@ -580,7 +609,7 @@ final class ChatScrollProbe: NSObject {
     }
 
     private func currentReport() -> String {
-        guard let chat, let list else { return "{}" }
+        guard !hidePredictions, let chat, let list else { return "{}" }
         return report(list: list, chat: chat)
     }
 
@@ -741,7 +770,7 @@ final class ChatScrollProbe: NSObject {
             ]
             trace.append(fields.joined(separator: ","))
         }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("touch-\(touches).csv")
+        let url = TestScratch.driver.appendingPathComponent("touch-\(touches).csv")
         try? (["time,fingerY,offset,keyboardTop,contentHeight,rows,visibleMinY"] + trace)
             .joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
     }

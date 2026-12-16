@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import HappyAnalytics
 import HappyCore
 import HappyLayout
 import UIKit
@@ -9,18 +10,26 @@ import UIKit
 /// says the gate is done. Turned off for Happy, it opens Settings, and
 /// coming back registers quietly (`Session.renewPush`). A build the relay
 /// doesn't take offers the App Store's. Skip for Now while optional.
+/// A phone whose permission is already decided never shows it unless it
+/// holds the person (`Onboarding.notificationsDecided`); shown turned off,
+/// it opens with Open Settings, so its action never changes untapped.
 final class OnboardingNotificationsViewController: CloudStageViewController, OnboardingStepScreen {
     private let session: Session
     private let appStore: URL
     private enum Action { case register, settings, appStore }
     private var action = Action.register
 
-    init(context: AppContext, session: Session, appStore: URL, optional: Bool) {
+    private let off: Bool
+
+    init(context: AppContext, session: Session, appStore: URL, optional: Bool, off: Bool = false) {
         self.session = session
         self.appStore = appStore
-        super.init(context: context, scene: .owl, title: Strings.CloudOnboarding.notificationsTitle, body: Strings.CloudOnboarding.notificationsBody,
-                   primary: Strings.CloudOnboarding.turnOnNotifications, secondary: optional ? Strings.CloudOnboarding.skip : nil)
+        self.off = off
+        typealias Text = Strings.CloudOnboarding
+        super.init(context: context, scene: .owl, title: Text.notificationsTitle, body: Text.notificationsBody,
+                   primary: off ? Text.openSettings : Text.turnOnNotifications, secondary: optional ? Text.skipAction : nil)
         raisesHeader = true
+        secondaryInBar = true
     }
 
     override func viewDidLoad() {
@@ -29,6 +38,7 @@ final class OnboardingNotificationsViewController: CloudStageViewController, Onb
         primary.accessibilityIdentifier = "onboarding-primary"
         secondary?.accessibilityIdentifier = "onboarding-secondary"
         primary.action = { [weak self] in await self?.primaryTapped() }
+        if off { show(.settings, note: Strings.CloudOnboarding.notificationsOff) }
     }
 
     private func primaryTapped() async {
@@ -47,7 +57,11 @@ final class OnboardingNotificationsViewController: CloudStageViewController, Onb
         defer { secondary?.isEnabled = true }
         guard let push = SettingsHooks.cloudPush else { return show(.appStore, note: Text.notificationsUnsupported) }
         do {
-            switch try await push.register(connection: session.accountID, client: session.client, ask: true, cloud: session.isCloud) {
+            // iOS's prompt, if it shows, is onboarding's.
+            let outcome = try await NotificationPrompt.$surface.withValue(.onboarding) {
+                try await push.register(connection: session.accountID, client: session.client, ask: true, cloud: session.isCloud)
+            }
+            switch outcome {
             case .registered, .current, .unserved, .leaving: try? await session.onboarding.read()
             case .denied: show(.settings, note: Text.notificationsOff)
             case .unsupported: show(.appStore, note: Text.notificationsUnsupported)

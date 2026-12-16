@@ -31,6 +31,9 @@ final class PhonePairingViewController: CloudStageViewController {
     private let emoji = PairingEmojiLabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var work: Task<Void, Never>?
+    /// The sign-in's outcome, its surface read as the code was opened.
+    private let report: QRSignInReport
+    private var keptServer = false
     private(set) var stage: Stage = .claiming {
         didSet { show() }
     }
@@ -45,6 +48,7 @@ final class PhonePairingViewController: CloudStageViewController {
 
     init(_ pairing: PhonePairing, context: AppContext) {
         self.pairing = pairing
+        report = Analytics.shared.qrSignIn()
         typealias Text = Strings.PhonePairing
         super.init(context: context, scene: .tv, title: Text.title, body: Text.body, primary: "", secondary: Text.cancel, play: .still)
         keepsActionRoom = false
@@ -52,6 +56,8 @@ final class PhonePairingViewController: CloudStageViewController {
     }
 
     deinit { work?.cancel() }
+
+    override var onboardingStep: AnalyticsEvent.OnboardingStep? { .qrSignIn }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -73,17 +79,22 @@ final class PhonePairingViewController: CloudStageViewController {
         work = Task { [weak self, pairing] in
             do {
                 let claim = try await pairing.claim()
+                try Task.checkCancellation()
                 self?.stage = .confirming(claim.emoji)
                 let redeemed = try await pairing.waitForApproval(until: claim.expiresAt)
+                try Task.checkCancellation()
                 self?.stage = .opening
                 try await self?.open(redeemed)
             } catch is CancellationError {
             } catch let failure as PhonePairing.Failure {
                 guard !Task.isCancelled else { return }
+                self?.report.failed(failure)
                 self?.stage = .failed(Strings.PhonePairing.failed(failure))
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.stage = .failed(Strings.PhonePairing.openFailed)
+                // Opening the server kept is no failed sign-in.
+                if self?.keptServer == false { self?.report.failed(error) }
+                self?.stage = .failed(self?.keptServer == true ? Strings.PhonePairing.openFailed : Strings.PhonePairing.saveFailed)
             }
         }
     }
@@ -93,7 +104,9 @@ final class PhonePairingViewController: CloudStageViewController {
     private func open(_ redeemed: PhonePairing.Redeemed) async throws {
         let flow = try Self.makeFlow(redeemed.server)
         let signedIn = try await flow.signedIn(access: redeemed.access, grant: redeemed.grant, installation: .recorded)
-        let (id, _) = try await context.account.addServer(signedIn, open: false)
+        let (id, added) = try await context.account.addServer(signedIn, open: false)
+        keptServer = true
+        report.completed(connection: id, added: added)
         try Task.checkCancellation()
         try await CloudScreens.open(id, context: context, from: self)
     }
@@ -115,6 +128,7 @@ final class PhonePairingViewController: CloudStageViewController {
     private func giveUp() {
         switch stage {
         case .claiming, .confirming:
+            report.cancelled()
             let pairing = pairing
             Task { await pairing.cancel() }
             stage = .failed(Strings.PhonePairing.failed(.cancelled))
@@ -139,7 +153,7 @@ final class PhonePairingViewController: CloudStageViewController {
             emoji.string = ""
         }
         if case .failed(let reason) = stage {
-            titleLabel.string = Text.failedTitle
+            titleLabel.string = keptServer ? Text.openFailedTitle : Text.failedTitle
             bodyLabel.string = reason
             secondary?.title = Text.close
         } else {

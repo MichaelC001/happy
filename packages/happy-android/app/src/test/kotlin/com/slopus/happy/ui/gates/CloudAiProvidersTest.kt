@@ -15,15 +15,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -47,7 +46,6 @@ import com.slopus.happy.onboarding.OnboardingGate.Status
 import com.slopus.happy.onboarding.OnboardingPlan
 import com.slopus.happy.ui.PHONE
 import com.slopus.happy.ui.PHONE_WIDTH
-import com.slopus.happy.ui.assertBox
 import com.slopus.happy.ui.assertDp
 import com.slopus.happy.ui.bounds
 import com.slopus.happy.ui.connection.CloudSpec
@@ -74,7 +72,7 @@ class CloudAiProvidersTest {
     @get:Rule val rule = createComposeRule()
 
     private val asked = mutableListOf<String>()
-    private val everything = CloudCapabilities(apiKeys = true, claudeSetupToken = true, codexSignIn = true, claudeSignIn = true)
+    private val everything = CloudCapabilities(apiKeys = true, claudeSetupToken = true, codexSignIn = true)
     private val both = listOf(CloudDestination.Private, CloudDestination.Team)
 
     private fun credential(id: String, vendor: String) = CloudCredential(id, vendor, "api_key", null, true, "ready")
@@ -91,11 +89,10 @@ class CloudAiProvidersTest {
         customCount = MutableStateFlow(custom),
         allowed = allowed,
         addCredential = { to, vendor, kind, secret -> asked += "add ${to.id} $vendor $kind $secret" },
-        signIn = { vendor, to, _ ->
+        signIn = { to, _ ->
             object : CloudSignInHandle {
                 override val current = MutableStateFlow(signIn)
-                override fun start() { asked += "signIn $vendor ${to.id}" }
-                override fun sendCode(code: String) { asked += "code $code" }
+                override fun start() { asked += "signIn openai ${to.id}" }
                 override fun dismissFailure() { asked += "dismiss" }
                 override fun close() {}
             }
@@ -107,18 +104,16 @@ class CloudAiProvidersTest {
 
     private val inference = OnboardingGate("inference", Scope.Server, Requirement.Optional, Status.Open, kind = Kind.Inference(emptyList(), freeModel = true))
 
-    private fun actions(plan: OnboardingPlan, inference: InferenceHost?, plugins: PluginsHost? = null) = OnboardingActions(
+    private fun actions(plan: OnboardingPlan, inference: InferenceHost?) = OnboardingActions(
         skip = { asked += "skip $it" },
         check = { asked += "check" },
         saveName = {},
         savePhoto = {},
         web = null,
-        exit = { asked += "exit" },
         done = plan.currentDone && plan.stance == OnboardingPlan.Stance.Act,
         skippable = plan.skippable,
         leave = { asked += "leave" },
         inference = inference,
-        plugins = plugins,
     )
 
     private fun step(gate: OnboardingGate, host: InferenceHost? = host()): @Composable () -> Unit = {
@@ -127,13 +122,34 @@ class CloudAiProvidersTest {
         CloudOnboardingFlow(onboarding, plan, "@acme", "acme", "Olga", actions(plan, host))
     }
 
+    /** No save line: a key goes to the team where the person may add for it, else to their own, as permissions arrive. */
     @Test
-    fun anOpenSheetFollowsTheSaveDestinationWhenPermissionsArrive() {
+    fun aKeyGoesWhereItWouldByDefaultAsPermissionsArrive() {
         val provider = androidx.compose.runtime.mutableStateOf(host(allowed = emptyList()))
         rule.setHappyContent { AiProviderPanel(AiProvider.Xai, provider.value, "@acme", onBusy = {}, onClose = {}) }
-        rule.onNodeWithText("Private. Only you can use it.").assertIsDisplayed()
+        for (text in listOf("Private. Only you can use it.", "Saved in @acme for everyone to use.", "Keep private", "Share with team")) {
+            assertEquals(text, 0, rule.onAllNodesWithText(text).fetchSemanticsNodes().size)
+        }
         rule.runOnIdle { provider.value = host(allowed = listOf(CloudDestination.Team)) }
-        rule.onNodeWithText("Saved in @acme for everyone to use.").assertIsDisplayed()
+        rule.waitForIdle()
+        rule.node(AiProviderTags.FIELD).performTextInput("xai-1")
+        rule.node(AiProviderTags.SUBMIT).performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("add team grok api_key xai-1", "changed"), asked)
+        rule.onNodeWithText("Everyone on @acme can use it now.", substring = true).assertIsDisplayed()
+    }
+
+    /** "Connect with" is as wide as its ways need, each segment one width, at the sheet's start. */
+    @Test
+    fun theWaySwitchIsTightEvenAndAtTheStart() {
+        rule.setHappyContent { AiProviderPanel(AiProvider.ChatGpt, host(), "@acme", onBusy = {}, onClose = {}) }
+        val plan = rule.node(AiProviderTags.way(AiWay.Plan)).bounds
+        val key = rule.node(AiProviderTags.way(AiWay.Key)).bounds
+        assertDp("one width", plan.right - plan.left, key.right - key.left)
+        assertDp("at the start, in the track's 2", AiProviderSpec.sheetPadding + 2.dp, plan.left)
+        assertTrue("not to the end", key.right < (PHONE_WIDTH.dp - AiProviderSpec.sheetPadding - 40.dp))
+        val label = rule.onNodeWithText("Connect with").bounds
+        assertDp("under its label, at its start", label.left, plan.left - 2.dp)
     }
 
     @Test
@@ -148,9 +164,49 @@ class CloudAiProvidersTest {
             "AWS keys, billed to your AWS account",
             "Any server that speaks OpenAI’s API",
         )) rule.onNodeWithText(offer).assertIsDisplayed()
-        // Continue waits for an account; Skip for now stays while the step is optional.
-        rule.onNodeWithTag(CloudTags.PRIMARY).assertIsNotEnabled()
-        rule.onNodeWithText("Skip for now").assertIsDisplayed()
+        // The one action is Skip while the step is optional and nothing is connected: no Continue, no Skip for now.
+        rule.onNodeWithText("Skip").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("Continue").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Skip for now").fetchSemanticsNodes().size)
+    }
+
+    /** The pill's ink a little in from its start, clear of its words: the ghost's light ground, or the filled button's dark one. */
+    private fun pillGround(): Int {
+        val root = rule.onRoot().captureToImage().asAndroidBitmap()
+        val pill = rule.onNodeWithTag(CloudTags.PRIMARY, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val pixel = root.getPixel((pill.left + pill.width * 0.06f).toInt(), pill.center.y.toInt())
+        return (pixel shr 16 and 0xFF) + (pixel shr 8 and 0xFF) + (pixel and 0xFF)
+    }
+
+    /**
+     * Optional, nothing connected: one ghost Skip that skips the gate; once an
+     * account is connected, Continue in its very place, filled (iOS's, Steve 2026-12-14).
+     */
+    @Test
+    fun anOptionalStepsActionIsAGhostSkipThenContinueInItsPlace() {
+        val shown = androidx.compose.runtime.mutableStateOf(host())
+        rule.setHappyContent { step(inference, shown.value)() }
+        val skip = rule.node(CloudTags.PRIMARY).bounds
+        assertTrue("a ghost: the surface shows through", pillGround() > 3 * 200)
+        rule.onNodeWithText("Skip").assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("skip inference"), asked)
+        rule.runOnIdle { shown.value = host(accounts) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Continue").assertIsEnabled()
+        assertEquals(0, rule.onAllNodesWithText("Skip").fetchSemanticsNodes().size)
+        assertEquals(skip, rule.node(CloudTags.PRIMARY).bounds)
+        assertTrue("filled", pillGround() < 3 * 80)
+    }
+
+    /** A required gate takes no skip on the server: Continue, off, until something is connected. */
+    @Test
+    fun aRequiredStepsContinueWaitsForAConnection() {
+        val required = OnboardingGate("inference", Scope.Server, Requirement.Required, Status.Open, kind = Kind.Inference(emptyList(), freeModel = true))
+        rule.setHappyContent { step(required)() }
+        rule.onNodeWithText("Continue").assertIsNotEnabled()
+        assertEquals(0, rule.onAllNodesWithText("Skip").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Skip for now").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -215,19 +271,16 @@ class CloudAiProvidersTest {
     }
 
     @Test
-    fun aKeySavedPrivatelyWithTheSwitchThenAddAnotherGivesTheFormAgain() {
+    fun aKeyGoesToTheTeamThenAddAnotherGivesTheFormAgain() {
         rule.setHappyContent { step(inference)() }
         rule.node(AiProviderTags.row(AiProvider.Xai)).performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("Saved in @acme for everyone to use.").assertIsDisplayed()
-        rule.node(AiProviderTags.SAVE_SWITCH).performClick()
-        rule.onNodeWithText("Private. Only you can use it.").assertIsDisplayed()
         // One way: no "Connect with".
         assertEquals(0, rule.onAllNodesWithText("Connect with").fetchSemanticsNodes().size)
         rule.node(AiProviderTags.FIELD).performTextInput("xai-123")
         rule.node(AiProviderTags.SUBMIT).performClick()
         rule.waitForIdle()
-        assertEquals(listOf("add private grok api_key xai-123", "changed"), asked)
+        assertEquals(listOf("add team grok api_key xai-123", "changed"), asked)
         rule.onNodeWithText("xAI connected").assertIsDisplayed()
         rule.node(AiProviderTags.ANOTHER).performClick()
         rule.waitForIdle()
@@ -250,7 +303,7 @@ class CloudAiProvidersTest {
         rule.onNodeWithText("Billed to your OpenAI account for what agents use.").assertIsDisplayed()
     }
 
-    private val browser = CloudSignInRun.State.Waiting("https://auth.openai.com/oauth/authorize?state=s1", null, acceptsCode = false, browser = true)
+    private val browser = CloudSignInRun.State.Waiting("https://auth.openai.com/oauth/authorize?state=s1", null, browser = true)
 
     @Test
     fun chatGptsButtonSpinsWhileItSignsInAndSaysWhyItStopped() {
@@ -261,7 +314,8 @@ class CloudAiProvidersTest {
         rule.node(AiProviderTags.SUBMIT).performClick()
         assertEquals(emptyList<String>(), asked)
         assertEquals(0, rule.onAllNodesWithTag(AiProviderTags.ERROR, useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertEquals(0, rule.onAllNodesWithTag(AiProviderTags.FIELD, useUnmergedTree = true).fetchSemanticsNodes().size)
+        // The key form's field, laid out only to measure the sheet, is no field on it.
+        assertEquals(0, rule.onAllNodes(hasTestTag(AiProviderTags.FIELD) and com.slopus.happy.ui.isOnActivePage, useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -294,11 +348,10 @@ class CloudAiProvidersTest {
     fun theSheetsControlsStayPutThroughASignInAndItsFailure() {
         val signIn = kotlinx.coroutines.flow.MutableStateFlow<CloudSignInRun.State>(CloudSignInRun.State.Idle)
         val host = host().let { base ->
-            InferenceHost(base.providers, base.capabilities, base.customCount, base.allowed, base.addCredential, { _, _, _ ->
+            InferenceHost(base.providers, base.capabilities, base.customCount, base.allowed, base.addCredential, { _, _ ->
                 object : CloudSignInHandle {
                     override val current = signIn
                     override fun start() {}
-                    override fun sendCode(code: String) {}
                     override fun close() {}
                 }
             }, base.defineCustom, base.saveBedrockRegion, base.changed)
@@ -306,11 +359,11 @@ class CloudAiProvidersTest {
         rule.setHappyContent { step(inference, host)() }
         rule.node(AiProviderTags.row(AiProvider.ChatGpt)).performClick()
         rule.waitForIdle()
-        fun bounds() = listOf(AiProviderTags.SAVE_LINE, AiProviderTags.way(AiWay.Plan), AiProviderTags.SUBMIT).map { rule.node(it).bounds }
+        fun bounds() = listOf(AiProviderTags.way(AiWay.Key), AiProviderTags.way(AiWay.Plan), AiProviderTags.SUBMIT).map { rule.node(it).bounds }
         val idle = bounds()
         for (next in listOf(
             CloudSignInRun.State.Starting,
-            CloudSignInRun.State.Waiting("https://auth.openai.com/oauth/authorize?state=s", null, false, browser = true),
+            CloudSignInRun.State.Waiting("https://auth.openai.com/oauth/authorize?state=s", null, browser = true),
             CloudSignInRun.State.Failed("expired", null),
         )) {
             rule.runOnIdle { signIn.value = next }
@@ -320,29 +373,24 @@ class CloudAiProvidersTest {
     }
 
     @Test
-    fun bedrockIsTeamOnlyWithNoSwitch() {
+    fun bedrocksKeysGoToTheTeamAndItsSwitchIsTight() {
         rule.setHappyContent { step(inference)() }
         rule.node(AiProviderTags.row(AiProvider.Bedrock)).performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("Saved for the team. Bedrock is team only.").assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithTag(AiProviderTags.SAVE_SWITCH, useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Saved for the team. Bedrock is team only.").fetchSemanticsNodes().size)
+        val key = rule.node(AiProviderTags.field("bedrockKey")).bounds
+        val aws = rule.node(AiProviderTags.field("awsKeys")).bounds
+        assertDp("one width", key.right - key.left, aws.right - aws.left)
+        assertDp("side by side", key.right, aws.left)
     }
 
     @Test
-    fun theHeaderSits8UnderTheBarWithA128SceneAndTheCloseIsAnX() {
+    fun theHeaderSits8UnderTheBarWithA128Scene() {
         rule.setHappyContent { step(inference)() }
         // The bar 64, the scene 8 under it, 128, then the title at the frame's usual gap (its spacer between two of the column's).
         val title = rule.node(CloudTags.TITLE).bounds
         assertDp("title top", CloudSpec.barHeight + CloudSpec.raisedLead + CloudSpec.raisedArt + CloudSpec.artGap - CloudSpec.gap + CloudSpec.gap * 2, title.top)
-        val close = rule.node(CloudOnboardingTags.SAVE_EXIT).bounds
-        // No Back between steps: the bar holds only the close, at its end, centred in it.
-        rule.onAllNodesWithTag(com.slopus.happy.ui.components.HeaderTags.LEFT).assertCountEquals(0)
-        val bar = rule.node(com.slopus.happy.ui.components.HeaderTags.BAR).bounds
-        val control = com.slopus.happy.ui.connection.CloudServersSpec.barControl
-        val inset = com.slopus.happy.ui.connection.CloudServersSpec.barInset
-        assertBox("close", close, PHONE_WIDTH.dp - inset - control, bar.top + (bar.bottom - bar.top - control) / 2, control, control)
-        rule.onNodeWithContentDescription("Save and exit").performClick()
-        assertEquals(listOf("exit"), asked)
+        rule.assertNoOnboardingExit()
         // The rows start under the body, never over it.
         assertTrue(rule.node(AiProviderTags.row(AiProvider.ChatGpt)).bounds.top >= rule.onNodeWithText("Use a plan you already pay for, or an API key.").bounds.bottom)
     }
@@ -371,47 +419,6 @@ class CloudAiProvidersTest {
 
     @Test
     fun shotInferenceDark() = shot("1-inference-dark", dark = true) { step(inference, host(accounts))() }
-
-    @Test
-    fun shotPlugins() = shot("2-plugins") { pluginsStep(githubActive = false)() }
-
-    @Test
-    fun shotPluginsConnected() = shot("2-plugins-connected") { pluginsStep(githubActive = true)() }
-
-    /** The whole step at once, as it scrolls: a screen tall enough for every section. */
-    @Test
-    @Config(qualifiers = "w411dp-h1400dp-xxhdpi")
-    fun shotPluginsWhole() = shot("2-plugins-whole") { pluginsStep(githubActive = false)() }
-
-    /** The tools step over the catalog a Happy Cloud server offers, with its logos (HAPPY_LOGOS_DIR): GitHub to set up, the rest by job. */
-    private fun pluginsStep(githubActive: Boolean): @Composable () -> Unit = {
-        val catalog = listOf(
-            "github" to "GitHub", "vercel" to "Vercel", "cloudflare" to "Cloudflare", "kubernetes" to "Kubernetes",
-            "app_store" to "App Store Connect", "google_play" to "Google Play", "browser_use" to "Browser Use", "browserbase" to "Browserbase",
-            "revenuecat" to "RevenueCat", "firecrawl" to "Firecrawl", "grafana" to "Grafana", "stripe" to "Stripe", "mcp" to "MCP",
-            "google_search_console" to "Google Search Console",
-        )
-        val logos = System.getenv("HAPPY_LOGOS_DIR")?.let(::File)
-        fun plugin(id: String, name: String) = com.slopus.happy.plugins.Plugin(
-            id, id, name, if (id == "github") "Repositories, issues and pull requests." else "", "1",
-            com.slopus.happy.plugins.PluginImage("/logos/${id.replace('_', '-')}.png", null), emptyList(), true, emptyList(),
-            com.slopus.happy.plugins.Installability.Installable, false,
-        )
-        val snapshot = com.slopus.happy.plugins.PluginsSnapshot(
-            catalog.map { (id, name) -> plugin(id, name) },
-            if (githubActive) listOf(com.slopus.happy.plugins.PluginInstallation("i1", "github", "GitHub", 1, null, com.slopus.happy.plugins.InstallationStatus.Active, null, null, true)) else emptyList(),
-            canManage = true,
-        )
-        val gate = OnboardingGate("plugins", Scope.Server, Requirement.Optional, Status.Open,
-            kind = Kind.Plugins(emptyList(), catalog.map { (id, name) -> Kind.Plugins.Plugin(id, name, required = false, active = githubActive && id == "github") }))
-        val onboarding = CloudOnboarding(false, gates = listOf(OnboardingGate("profile", Scope.Member, Requirement.Required, Status.Done, kind = Kind.Profile), gate))
-        val plan = OnboardingPlan.of(onboarding, emptySet(), null)
-        val plugins = PluginsHost(MutableStateFlow(com.slopus.happy.plugins.PluginsState.Loaded(snapshot)), open = {}, refresh = {})
-        val pictures = com.slopus.happy.agent.AgentPictures("shots") { path -> File(logos, path.substringAfterLast('/')).readBytes() }
-        androidx.compose.runtime.CompositionLocalProvider(com.slopus.happy.ui.connection.LocalAgentPictures provides pictures) {
-            CloudOnboardingFlow(onboarding, plan, "@acme", "acme", "Olga", actions(plan, null, plugins))
-        }
-    }
 
     @Test
     fun shotTeammates() = shot("3-teammates") { step(OnboardingGate("teammates", Scope.Server, Requirement.Optional, Status.Open, kind = Kind.Teammates(invited = false, members = 1)))() }

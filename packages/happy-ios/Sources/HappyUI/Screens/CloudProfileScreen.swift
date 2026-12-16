@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import HappyAnalytics
 import HappyCore
 import HappyLayout
 import UIKit
@@ -31,8 +32,13 @@ final class CloudProfileViewController: CloudStageViewController, UITextFieldDel
     /// left without saving. Continue spins until it returns.
     var finished: ((Bool?) async -> Void)?
     private var done = false
+    /// Asked on the way into a server (a getting-in step), not as its
+    /// onboarding's profile gate, which says itself.
+    private let gettingIn: Bool
+    override var onboardingStep: AnalyticsEvent.OnboardingStep? { gettingIn ? .profile : nil }
 
-    init(context: AppContext, handle: String, prefill: String?, seed: String, save: @escaping Save) {
+    init(context: AppContext, handle: String, prefill: String?, seed: String, gettingIn: Bool = false, save: @escaping Save) {
+        self.gettingIn = gettingIn
         let offered = prefill?.trimmingCharacters(in: .whitespacesAndNewlines)
         let named = offered?.isEmpty == false ? offered : nil
         self.save = save
@@ -270,12 +276,12 @@ final class CloudPictureSlot: NSObject {
         show()
     }
 
-    /// What is shown, as a JPEG for the server: the picture picked, else
-    /// the placeholder still.
+    /// The picture picked, as a JPEG for the server; nil when none was.
+    /// The placeholder is never sent (Steve, 2026-12-15): a server without
+    /// a picture has none, and each app draws its own placeholder for it.
     func jpeg() async -> Data? {
-        if let photo { return await ProfilePhotoPicker.jpeg(photo) }
-        guard let still = await AvatarPlaceholderImages.image(seed: seed, side: 512) else { return nil }
-        return await ProfilePhotoPicker.jpeg(still)
+        guard let photo else { return nil }
+        return await ProfilePhotoPicker.jpeg(photo)
     }
 
     private func show() {

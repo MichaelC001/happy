@@ -173,6 +173,15 @@ final class HostedComputerSignInTests: XCTestCase {
         return nil
     }
 
+    override func setUp() async throws {
+        try await super.setUp()
+        // The walk reads this on every refresh. The host has no notification
+        // registration, so asking the OS can stall the whole handoff.
+        let readPermission = OnboardingDriver.notificationPermission
+        OnboardingDriver.notificationPermission = { .denied }
+        addTeardownBlock { @MainActor in OnboardingDriver.notificationPermission = readPermission }
+    }
+
     private func launch(_ server: Server, _ network: CloudNetwork, other: Server? = nil) async throws -> App {
         let account = AccountController(
             serverConfig: ServerConfig(storage: InMemoryKeyValueStore()), clientID: "ios/test",
@@ -238,14 +247,25 @@ final class HostedComputerSignInTests: XCTestCase {
         return nil
     }
 
-    /// For review, only where `HAPPY_SHOTS_DIR` is set.
+    /// For review, only where `HAPPY_SHOTS_DIR` is set. With
+    /// `HAPPY_SHOTS_SCREEN` set, the simulator's own picture instead, which
+    /// draws glass truly: the test leaves `<path>.ready` and waits for
+    /// whoever watches for it to take the picture
+    /// (`xcrun simctl io <udid> screenshot <path>`) and remove it.
     private func shot(_ app: App, _ name: String) async throws {
         guard let dir = ProcessInfo.processInfo.environment["HAPPY_SHOTS_DIR"] else { return }
         try await Task.sleep(for: .milliseconds(700))
         let window = app.window
-        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
         let device = UIScreen.main.bounds.height < 700 ? "se" : "pro"
-        try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: "\(dir)/ios-\(name)-\(device).png"))
+        let path = "\(dir)/ios-\(name)-\(device).png"
+        if ProcessInfo.processInfo.environment["HAPPY_SHOTS_SCREEN"] != nil {
+            let ready = path + ".ready"
+            XCTAssertTrue(FileManager.default.createFile(atPath: ready, contents: nil))
+            try await until("the screenshot of \(name)", 30) { !FileManager.default.fileExists(atPath: ready) }
+            return
+        }
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+        try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: path))
     }
 
     private func confirming(_ step: ComputerSignInViewController) -> Bool { if case .confirming = step.stage { true } else { false } }
@@ -392,8 +412,9 @@ final class HostedComputerSignInTests: XCTestCase {
         if required {
             await server.say(#"{"gates":[],"desktopHandoff":{"state":"waiting","required":false,"handoffId":"\#(handoff)"}}"#)
             try await original.read()
+            // A wait that may be left: Set up your computer, Skip in the bar (Steve, 2026-12-15).
             try await until("stale error gone, ordinary wait visible", 3) {
-                self.step(OnboardingNoticeViewController.self, over: app) != nil && overlay.view.window == nil
+                self.step(OnboardingComputerViewController.self, over: app)?.titleLabel.string == "Set up your computer" && overlay.view.window == nil
             }
         } else {
             await server.say(#"{"gates":[],"desktopHandoff":{"state":"none","required":false,"pairRedeemed":true}}"#)
@@ -476,6 +497,40 @@ final class HostedComputerSignInTests: XCTestCase {
         XCTAssertFalse(inference.primary.isEnabled, "required: Continue waits for a provider")
     }
 
+    func testSwitchingFromRequiredComputerSetupKeepsItsDriverAndAsksBeforeLeaving() async throws {
+        let network = CloudNetwork()
+        let app = try await launch(Server(Self.skippedAI), network)
+        let id = try await signedIn(to: "acme", app)
+        try await app.account.switchAccount(to: id)
+        try await until("QR step") { self.step(OnboardingComputerViewController.self, over: app) != nil }
+        let computer = try XCTUnwrap(step(OnboardingComputerViewController.self, over: app))
+        let original = OnboardingScan.confirm
+        defer { OnboardingScan.confirm = original }
+        var choices: [OnboardingScan] = []
+        OnboardingScan.confirm = { destination, host in
+            XCTAssertTrue(host === computer)
+            choices.append(destination)
+            return false
+        }
+        let phone = PhonePairingLink.prefix + CanonicalBase64URL.encode(Data(repeating: 4, count: 32))
+        computer.open(phone)
+        try await until("phone sign-in choice") { choices == [.phone] }
+        let reading = Task { await computer.scan() }
+        try await until("scanner") { computer.presentedViewController is QRScannerViewController && computer.presentedViewController?.isBeingPresented == false }
+        XCTAssertTrue(app.coordinator.open(try XCTUnwrap(URL(string: phone))))
+        try await until("external link choice") { choices == [.phone, .phone] }
+        await reading.value
+        XCTAssertTrue(step(OnboardingComputerViewController.self, over: app) === computer)
+        XCTAssertNil(computer.presentedViewController)
+        XCTAssertTrue(network.paths().isEmpty)
+        XCTAssertFalse(OnboardingCache.computerSignedIn(for: id))
+        XCTAssertTrue(app.coordinator.open(try XCTUnwrap(URL(string: network.requester.text))))
+        try await until("approval on this step") { self.approval(over: computer).map(self.confirming) == true }
+        XCTAssertEqual(choices, [.phone, .phone])
+        approval(over: computer)?.primary.tapped()
+        try await until("original walk finished") { OnboardingCache.computerSignedIn(for: id) && self.home(app)?.presentedViewController == nil }
+    }
+
     func testNothingLinkedSignsTheComputerInWithNoSkipThenOpensTheServer() async throws {
         let server = Server(Self.skippedAI)
         let network = CloudNetwork()
@@ -487,8 +542,15 @@ final class HostedComputerSignInTests: XCTestCase {
         let computer = try XCTUnwrap(step(OnboardingComputerViewController.self, over: app))
         computer.view.layoutIfNeeded()
         XCTAssertEqual(computer.titleLabel.string, "Continue on your computer")
-        XCTAssertTrue(computer.bodyLabel.string.contains("happy.engineering"))
+        XCTAssertTrue(computer.bodyLabel.string.hasPrefix("Sign in to "), computer.bodyLabel.string)
+        XCTAssertTrue(computer.bodyLabel.string.hasSuffix(" on your computer with this phone. You’ll set up AI on your computer."), computer.bodyLabel.string)
+        let steps = Strings.ComputerSignIn.steps
+        XCTAssertEqual(steps.count, 3)
+        for step in steps {
+            XCTAssertNotNil(computer.content.firstDescendant { ($0 as? StyledLabel)?.string == step }, "the numbered step: \(step)")
+        }
         XCTAssertEqual(computer.primary.title, "Scan QR code")
+        XCTAssertTrue(computer.primary.rainbow, "desktop's rainbow pill")
         XCTAssertEqual(computer.secondary?.isHidden, true, "nothing linked: no Skip for now")
         XCTAssertNil(app.connections.accounts.first { $0.id == acme }?.setup, "nothing is handed to the computer to hold the phone")
         try await shot(app, "continue-on-computer-required")
@@ -534,8 +596,14 @@ final class HostedComputerSignInTests: XCTestCase {
         try await until("Continue on your computer") { self.step(OnboardingComputerViewController.self, over: app) != nil }
         let computer = try XCTUnwrap(step(OnboardingComputerViewController.self, over: app))
         computer.view.layoutIfNeeded()
+        XCTAssertEqual(computer.titleLabel.string, "Set up your computer", "optional: Steve, 2026-12-15")
+        XCTAssertTrue(computer.bodyLabel.string.hasSuffix(" on your computer with this phone."), computer.bodyLabel.string)
+        // Three numbered steps fit a current phone; on an iPhone SE the step
+        // scrolls, its anchors staying (full-screen-steps.md §2).
+        if UIScreen.main.bounds.height >= 700 { XCTAssertFalse(computer.scroll.alwaysBounceVertical, "everything fits: no rubber band") }
         XCTAssertEqual(computer.secondary?.isHidden, false)
-        XCTAssertEqual(computer.secondary?.title, "Skip for now")
+        XCTAssertEqual(computer.secondary?.title, "Skip")
+        XCTAssertEqual(computer.navigationItem.rightBarButtonItem?.accessibilityIdentifier, "onboarding-secondary", "Skip in ⋯'s place")
         try await shot(app, "continue-on-computer-optional")
         await computer.secondary?.action?()
         try await until("on to Team") { self.step(OnboardingTeammatesViewController.self, over: app) != nil }
@@ -580,6 +648,12 @@ final class HostedComputerSignInTests: XCTestCase {
         let network = CloudNetwork()
         let app = try await launch(Server(#"{"finished":true,"completed":true,"blocking":[],"gates":[]}"#), network)
         let top = try XCTUnwrap(app.navigation.topViewController)
+        let original = OnboardingScan.confirm
+        defer { OnboardingScan.confirm = original }
+        OnboardingScan.confirm = { destination, _ in
+            XCTAssertEqual(destination, .computer)
+            return true
+        }
         let none = await HappyScan.open(network.requester.text, intent: .connect, context: app.context, on: top, start: .pasteLink)
         XCTAssertEqual(none, .signingComputerIn)
         try await until("no server") { if case .failed = self.approval(over: top)?.stage { true } else { false } }

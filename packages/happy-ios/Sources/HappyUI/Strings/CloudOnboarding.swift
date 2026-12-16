@@ -10,6 +10,7 @@ extension Strings {
         static let skip = "Skip for now"
         /// Connect your AI's action while nothing is connected.
         static let skipAction = "Skip"
+        static let setUpLater = "Set up later"
         static let continueAction = "Continue"
         static let checkAgain = "Check Again"
         static let couldntSkip = "Couldn’t skip this step. Try again."
@@ -30,7 +31,6 @@ extension Strings {
         static let inferenceTitle = "Connect your AI"
         static let inferenceBody = "Use a plan you already pay for, or an API key."
         static let connectProvider = "Connect a Provider"
-        static let inferenceFailed = "Couldn’t read the providers."
 
         /// The AI step's rows and each provider's sheet, in desktop's words
         /// (CloudOnboardingProviderRows.tsx, CloudOnboardingProviderDialog.tsx).
@@ -57,12 +57,6 @@ extension Strings {
             static let addAnother = "Add another"
             static let close = "Close"
             static let done = "Done"
-
-            static func savedTeam(_ server: String) -> String { "Saved in \(server) for everyone to use." }
-            static let savedPrivate = "Private. Only you can use it."
-            static let savedBedrock = "Saved for the team. Bedrock is team only."
-            static let keepPrivate = "Keep private"
-            static let shareWithTeam = "Share with team"
 
             static let connectWith = "Connect with"
             /// Who bills a key, and where to make one.
@@ -153,18 +147,30 @@ extension Strings {
         }
 
         static let pluginsTitle = "Connect your tools"
-        /// GitHub leads where the server offers it.
-        static func pluginsBody(github: Bool) -> String {
-            github ? "Start with GitHub, so agents can work in your team’s code." : "Plugins let agents work in the tools your team already uses."
-        }
-        /// Over the other tools: who sets them up best.
-        static let pluginsMore = "Your Chief of Staff is best at setting these up: just ask it once you’re in. Or tap one to do it now."
-        /// A group of the other tools, over its pill.
-        static func toolGroup(_ group: OnboardingGate.Plugins.Group) -> String {
+        /// GitHub's card: its button, the button's spoken name, and what
+        /// agents can do once it is connected (desktop's three points,
+        /// CloudOnboardingTools.tsx).
+        static let connect = "Connect"
+        static func connectPlugin(_ name: String) -> String { "Connect \(name)" }
+        /// Under GitHub's name on its card: why.
+        static let githubPitch = "Let your agents ship"
+        static let githubPoints = ["Read and push code", "Open and merge pull requests", "Follow CI and re-run checks"]
+        /// A card of the other tools: why one would want them, on two
+        /// lines (the words say where the line turns), and a line under it.
+        /// `library`: how many plugins the last card counts, nil where it
+        /// names no number.
+        static func toolPitch(_ group: OnboardingGate.Plugins.Group, library: Int?) -> String {
             switch group {
-            case .ship: "Ship"
-            case .apps: "Apps and growth"
-            case .more: "And many more"
+            case .ship: "Manage your\ndeployments"
+            case .apps: "Send apps for review\nand view analytics"
+            case .more: library.map { "And more with our\nlibrary of \($0)+ plugins" } ?? "And more with our\nlibrary of plugins"
+            }
+        }
+        static func toolNote(_ group: OnboardingGate.Plugins.Group) -> String {
+            switch group {
+            case .ship: "Deploy, roll back and monitor from anywhere"
+            case .apps: "Ship builds, answer reviews and track revenue"
+            case .more: "You can also create your own with just a prompt"
             }
         }
         static let setUp = "Set Up"
@@ -197,6 +203,35 @@ extension Strings {
         static let openSettings = "Open Settings"
         static let notificationsUnsupported = "This build of Happy can’t get this server’s notifications. Get Happy from the App Store."
         static let notificationsFailed = "Couldn’t turn on notifications. Try again."
+
+        /// The walk's last page, for everyone: who the Chief of Staff is.
+        /// Its Start sends it its first prompt, then opens its conversation.
+        /// Never the bot's own name (Steve, 2026-12-16).
+        static let chiefTitle = "Meet your Chief of Staff"
+        static let chiefBody = "Your personal agent."
+        /// What it does, a line each, beside its icon (`chiefPointIcons`).
+        static let chiefPoints = ["Gets to know you and how you work", "Sets up repos, computers and tools", "Hands bigger jobs to other agents"]
+        static let chiefStart = "Start"
+        static let chiefStartFailed = "Couldn’t start your Chief of Staff. Try again."
+
+        /// Add a card (`paymentMethod`): Stripe's page in the browser.
+        static let cardTitle = "Add a card"
+        static let cardBody = "With a card on file, adding credit later takes one step. You won’t be charged now."
+        /// Use the available reward's amount and expiry, not the server headline.
+        static func cardBonus(_ reward: Promotion.Reward, locale: Locale = .current) -> (title: String, body: String) {
+            let exponent = Payments.exponent(reward.credit.currency)
+            var unit: Int64 = 1
+            for _ in 0..<exponent { unit *= 10 }
+            let amount = Payments.text(reward.credit, whole: reward.credit.minor % unit == 0, locale: locale)
+            let valid = reward.expiresInDays.map { ", valid for \($0) \($0 == 1 ? "day" : "days")" } ?? ""
+            return ("Get \(amount) free credit", "Add a card to claim\(valid). You won’t be charged now.")
+        }
+        static let addCard = "Add card"
+        static let cardWaiting = "Finish in your browser. This page moves on by itself."
+        static let cardFailed = "Couldn’t open the card page. Try again."
+        static func cardUnavailable(skippable: Bool) -> String {
+            "This server can’t take a card right now." + (skippable ? " Skip for now and add one later." : " Try again later.")
+        }
 
         static let updateTitle = "Update Happy to continue"
         static let updateBody = "This server asks for a step this version of Happy can’t show. Install the latest Happy, then sign in again. You’ll pick up right here."

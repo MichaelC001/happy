@@ -1,7 +1,15 @@
 package com.slopus.happy.ui.gates
 
+import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -9,8 +17,11 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.slopus.happy.agent.Money
+import com.slopus.happy.agent.Promotion
 import com.slopus.happy.onboarding.CloudOnboarding
 import com.slopus.happy.onboarding.OnboardingGate
 import com.slopus.happy.onboarding.OnboardingGate.Kind
@@ -19,13 +30,32 @@ import com.slopus.happy.onboarding.OnboardingGate.Scope
 import com.slopus.happy.onboarding.OnboardingGate.Status
 import com.slopus.happy.onboarding.OnboardingPlan
 import com.slopus.happy.ui.PHONE
+import com.slopus.happy.ui.assertBox
+import com.slopus.happy.ui.assertDp
+import com.slopus.happy.ui.bounds
+import com.slopus.happy.ui.components.HeaderTags
+import com.slopus.happy.ui.components.RoundButtonSize
+import com.slopus.happy.ui.components.ToastTags
+import com.slopus.happy.ui.connection.CloudSpec
+import com.slopus.happy.ui.node
 import com.slopus.happy.ui.connection.CloudTags
+import com.slopus.happy.ui.start.StartSpec
 import com.slopus.happy.ui.setHappyContent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import kotlin.math.abs
+
+/** Check the unmerged tree for both toolbar icons and text actions, including the old exit tag. */
+internal fun SemanticsNodeInteractionsProvider.assertNoOnboardingExit() {
+    val controls = hasTestTag(HeaderTags.LEFT) or hasTestTag(CloudTags.CLOSE) or hasTestTag("cloudOnboarding.saveExit")
+    val labels = listOf("Back", "Go back", "Save and exit", "Close")
+    val forbidden = labels.fold(controls) { matcher, label -> matcher or hasText(label) or hasContentDescription(label) }
+    onNode(forbidden, useUnmergedTree = true).assertDoesNotExist()
+}
 
 /** The onboarding flow's screens, each from the plan's gate on screen, doing what the server is asked, in desktop's words. */
 @RunWith(AndroidJUnit4::class)
@@ -41,26 +71,26 @@ class CloudOnboardingFlowTest {
         inference: InferenceHost? = null,
         teammates: TeammatesHost? = null,
         notifications: NotificationsHost? = null,
-        onComputer: (() -> Unit)? = null,
+        card: CardHost? = null,
     ) = OnboardingActions(
         skip = { asked += "skip $it" },
         check = { asked += "check"; if (checkFails) error("offline") },
         saveName = { asked += "name $it" },
         savePhoto = { asked += "photo" },
         web = "https://acme.example/",
-        exit = { asked += "exit" },
         done = plan.currentDone && plan.stance == OnboardingPlan.Stance.Act,
         skippable = plan.skippable,
         leave = { asked += "leave" },
         inference = inference,
         teammates = teammates,
         notifications = notifications,
-        onComputer = onComputer,
+        card = card,
     )
 
     private fun show(onboarding: CloudOnboarding, passed: Set<String> = emptySet(), pinned: String? = null, build: (OnboardingPlan) -> OnboardingActions = { actions(it) }) {
         val plan = OnboardingPlan.of(onboarding, passed, pinned)
         rule.setHappyContent { CloudOnboardingFlow(onboarding, plan, "@acme", "acme", "Olga", build(plan)) }
+        rule.assertNoOnboardingExit()
     }
 
     private fun aiHost(
@@ -69,11 +99,11 @@ class CloudOnboardingFlowTest {
         added: MutableList<String> = mutableListOf(),
     ) = InferenceHost(
         providers = kotlinx.coroutines.flow.MutableStateFlow(com.slopus.happy.agent.CloudProvidersSource.State.Loaded(connections)),
-        capabilities = kotlinx.coroutines.flow.MutableStateFlow(com.slopus.happy.agent.CloudCapabilities(apiKeys = true, claudeSetupToken = true, codexSignIn = true, claudeSignIn = true)),
+        capabilities = kotlinx.coroutines.flow.MutableStateFlow(com.slopus.happy.agent.CloudCapabilities(apiKeys = true, claudeSetupToken = true, codexSignIn = true)),
         customCount = kotlinx.coroutines.flow.MutableStateFlow(0),
         allowed = allowed,
         addCredential = { to, vendor, kind, _ -> added += "${to.id} $vendor $kind" },
-        signIn = { _, _, _ -> error("not asked") },
+        signIn = { _, _ -> error("not asked") },
         defineCustom = {},
         saveBedrockRegion = {},
         changed = { added += "changed" },
@@ -88,15 +118,13 @@ class CloudOnboardingFlowTest {
         rule.onNodeWithText("Open Google Play").assertIsDisplayed()
     }
 
-    /** A required step after another: ✕ closes the walk like any other step's, and there is no way back to the step before. */
     @Test
-    fun aRequiredStepHasExitAndNoBack() {
+    fun aRequiredStepAfterAnotherHasNoExitBackOrSkip() {
         val inference = OnboardingGate("inference", Scope.Server, Requirement.Required, Status.Open, blocking = true, kind = Kind.Inference(emptyList(), freeModel = true))
         show(CloudOnboarding(false, gates = listOf(profileDone, inference)), passed = setOf("profile")) { actions(it, inference = aiHost()) }
-        rule.onNodeWithTag(com.slopus.happy.ui.components.HeaderTags.LEFT).assertDoesNotExist()
+        rule.onNodeWithText("Continue").assertIsNotEnabled()
+        rule.onNodeWithText("Skip").assertDoesNotExist()
         rule.onNodeWithText("Skip for now").assertDoesNotExist()
-        rule.onNodeWithTag(CloudOnboardingTags.SAVE_EXIT).performClick()
-        assertEquals(listOf("exit"), asked)
     }
 
     @Test
@@ -107,25 +135,25 @@ class CloudOnboardingFlowTest {
         rule.onNodeWithText("ChatGPT").assertIsDisplayed()
     }
 
-    /** Before an account is linked: Set up AI on your computer hands setup over, Skip for now still under it; neither completes nor skips anything by itself. */
+    /**
+     * Before an account is linked: no Set up AI on your computer (iOS's, Steve
+     * 2026-12-14). The one action, Skip, sits alone where every step's last
+     * action does, with nothing under it.
+     */
     @Test
-    fun theAiStepOffersTheComputerUntilAnAccountIsLinked() {
+    fun theAiStepHasNoWayToTheComputer() {
         val inference = OnboardingGate("inference", Scope.Server, Requirement.Optional, Status.Open, kind = Kind.Inference(emptyList(), freeModel = true))
-        show(CloudOnboarding(false, gates = listOf(inference))) { actions(it, inference = aiHost(), onComputer = { asked += "computer" }) }
-        rule.onNodeWithTag(OnboardingStepTags.ON_COMPUTER).assertIsDisplayed()
-        rule.onNodeWithText("Set up AI on your computer").assertIsDisplayed()
-        rule.onNodeWithText("Skip for now").assertIsDisplayed()
-        rule.onNodeWithText("Continue").assertIsNotEnabled()
-        rule.onNodeWithText("Set up AI on your computer").performClick()
-        assertEquals(listOf("computer"), asked)
-    }
-
-    @Test
-    fun theAiStepDropsTheComputerOnceAnAccountIsLinked() {
-        val inference = OnboardingGate("inference", Scope.Server, Requirement.Optional, Status.Open, kind = Kind.Inference(emptyList(), freeModel = true))
-        val linked = listOf(com.slopus.happy.agent.CloudConnection("openai", "OpenAI", "private", "tenant", listOf("openai"), emptyList(), 1, emptyList(), true))
-        show(CloudOnboarding(false, gates = listOf(inference))) { actions(it, inference = aiHost(connections = linked), onComputer = { asked += "computer" }) }
-        rule.onNodeWithTag(OnboardingStepTags.ON_COMPUTER).assertDoesNotExist()
+        show(CloudOnboarding(false, gates = listOf(inference))) { actions(it, inference = aiHost()) }
+        rule.onAllNodesWithText("Set up AI on your computer").assertCountEquals(0)
+        rule.onAllNodesWithTag(CloudTags.SECONDARY).assertCountEquals(0)
+        // The one action is Skip while nothing is linked; no Skip for now beside it.
+        rule.onNodeWithText("Skip").assertIsDisplayed()
+        rule.onAllNodesWithText("Skip for now").assertCountEquals(0)
+        rule.onAllNodesWithText("Continue").assertCountEquals(0)
+        assertDp("Skip's foot", rule.onRoot().bounds.bottom - StartSpec.bottomPadding, rule.node(CloudTags.PRIMARY).bounds.bottom)
+        rule.onNodeWithText("Skip").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("skip inference"), asked)
     }
 
     @Test
@@ -141,7 +169,7 @@ class CloudOnboardingFlowTest {
         val rows = pluginRows(gate, loaded)
         assertEquals(listOf("github" to true, "linear" to false), rows.map { it.id to it.active })
         assertEquals(listOf(false, true), rows.map { it.required })
-        assertEquals(listOf(null to listOf("slack")), toolSections(gate, loaded).map { it.title to it.plugins.map { p -> p.id } })
+        assertEquals(listOf(ToolJob.More to listOf("slack")), toolSections(gate, loaded).map { it.job to it.tools.map { t -> t.id } })
         // Before the catalog answers: the gate's own word.
         assertEquals(listOf(PluginRow("linear", "linear", "Linear", required = true, active = false)), pluginRows(gate, com.slopus.happy.plugins.PluginsState.Loading))
     }
@@ -156,9 +184,11 @@ class CloudOnboardingFlowTest {
         val invited = mutableListOf<String?>()
         show(teammatesGate, build = teammates({ email -> invited += email; com.slopus.happy.onboarding.TeamInvite("i1", "https://acme.example/join/x", if (email == "bo@acme.com") "failed" else "sent") }, mutableListOf()))
         rule.onNodeWithText("Invite your team").assertIsDisplayed()
-        rule.onNodeWithTag(CloudTags.PRIMARY).assertIsNotEnabled()
         rule.onNodeWithTag(OnboardingStepTags.INVITE_EMAIL).performTextInput("olga@acme")
-        rule.onNodeWithTag(CloudTags.PRIMARY).assertIsNotEnabled()
+        // Not an address yet: Send invite is on, and sends nothing.
+        rule.onNodeWithText("Invite").performClick()
+        rule.waitForIdle()
+        assertEquals(emptyList<String?>(), invited)
         rule.onNodeWithTag(OnboardingStepTags.INVITE_EMAIL).performTextInput(".com")
         rule.onNodeWithText("Invite").performClick()
         rule.waitForIdle()
@@ -176,6 +206,69 @@ class CloudOnboardingFlowTest {
         rule.onNodeWithText("Share").assertIsDisplayed()
         rule.onNodeWithText("Continue").performClick()
         assertEquals(listOf("check", "check", "leave"), asked)
+    }
+
+    /** iOS's: Send invite is always on; without an address it shakes the field, 8 each way, and puts the cursor in it. */
+    @Test
+    fun sendInviteWithoutAnAddressShakesTheFieldAndFocusesIt() {
+        val invited = mutableListOf<String?>()
+        show(teammatesGate, build = teammates({ email -> invited += email; com.slopus.happy.onboarding.TeamInvite("i1", null, "sent") }, mutableListOf()))
+        val rest = rule.node(OnboardingStepTags.INVITE_EMAIL).bounds
+        rule.onNodeWithTag(CloudTags.PRIMARY).assertIsEnabled()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag(CloudTags.PRIMARY).performClick()
+        // Frame by frame through the shake: it swings sideways only, as far as 8.
+        var widest = 0f
+        repeat(30) {
+            rule.mainClock.advanceTimeByFrame()
+            val swung = rule.node(OnboardingStepTags.INVITE_EMAIL).bounds
+            assertEquals(rest.top, swung.top)
+            widest = maxOf(widest, abs((swung.left - rest.left).value))
+        }
+        assertTrue("widest swing $widest", widest > 6f && widest <= INVITE_SHAKE + 0.34f)
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertEquals(rest, rule.node(OnboardingStepTags.INVITE_EMAIL).bounds)
+        rule.onNodeWithTag(OnboardingStepTags.INVITE_EMAIL).assertIsFocused()
+        assertEquals(emptyList<String?>(), invited)
+    }
+
+    /** Skip for now is a ghost pill under Send invite (iOS's), as tall and wide as it, a pill's gap under it. */
+    @Test
+    fun skipForNowIsAPillUnderSendInvite() {
+        show(teammatesGate, build = teammates({ error("not sent") }, mutableListOf()))
+        val send = rule.node(CloudTags.PRIMARY).bounds
+        val skip = rule.node(CloudTags.SECONDARY).bounds
+        rule.onNodeWithText("Skip for now").assertIsDisplayed()
+        assertBox("skip", skip, send.left, send.bottom + CloudSpec.pillGap, send.right - send.left, RoundButtonSize.Large.height)
+    }
+
+    private fun computer(linked: Boolean) = CloudOnboarding(false, gates = listOf(OnboardingGate(
+        OnboardingGate.CONTINUE_ON_COMPUTER, Scope.Member, if (linked) Requirement.Optional else Requirement.Required, Status.Open,
+        blocking = false, canComplete = true, kind = Kind.ContinueOnComputer(linked),
+    )))
+
+    /** With AI linked the step is optional: Set up your desktop, Scan QR code, and Skip for now a pill as Invite your team's. */
+    @Test
+    fun theOptionalComputerStepIsSetUpYourDesktopWithSkipAPill() {
+        show(computer(linked = true))
+        rule.onNodeWithText("Set up your desktop").assertIsDisplayed()
+        rule.onNodeWithText("Continue on your computer").assertDoesNotExist()
+        rule.onNodeWithText("Scan QR code").assertIsDisplayed()
+        val scan = rule.node(CloudTags.PRIMARY).bounds
+        assertBox("skip", rule.node(CloudTags.SECONDARY).bounds, scan.left, scan.bottom + CloudSpec.pillGap, scan.right - scan.left, RoundButtonSize.Large.height)
+        rule.onNodeWithText("Skip for now").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("skip ${OnboardingGate.CONTINUE_ON_COMPUTER}"), asked)
+    }
+
+    /** Without AI linked the computer is the way on: Continue on your computer, and no Skip. */
+    @Test
+    fun theRequiredComputerStepIsContinueOnYourComputer() {
+        show(computer(linked = false))
+        rule.onNodeWithText("Continue on your computer").assertIsDisplayed()
+        rule.onNodeWithText("Set up your desktop").assertDoesNotExist()
+        rule.onNodeWithText("Skip for now").assertDoesNotExist()
     }
 
     @Test
@@ -230,6 +323,140 @@ class CloudOnboardingFlowTest {
         rule.waitForIdle()
         rule.onNodeWithText("Open Google Play").performClick()
         assertEquals(listOf("store"), opened)
+    }
+
+    private val cardGate = OnboardingGate("paymentMethod", Scope.Server, Requirement.Optional, Status.Open, kind = Kind.PaymentMethod)
+
+    @Test
+    fun afterSkippingAiTheRequiredCardOffersRetryButNeverSkip() {
+        val skipped = OnboardingGate("inference", Scope.Server, Requirement.Optional, Status.Skipped, kind = Kind.Inference(emptyList(), freeModel = false))
+        val required = cardGate.copy(requirement = Requirement.Required, blocking = true)
+        showCard(CloudOnboarding(false, gates = listOf(skipped, required)), cardHost(null, start = { throw com.slopus.happy.agent.PaymentsUnavailable() }))
+        rule.onNodeWithText("Skip for now").assertDoesNotExist()
+        rule.onNodeWithText("Add card").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Couldn't open the card page. Try again.").assertIsDisplayed()
+        rule.onNodeWithText("Try again").assertIsDisplayed()
+        rule.onNodeWithText("Skip for now").assertDoesNotExist()
+        assertEquals(emptyList<String>(), asked)
+    }
+
+    @Test
+    fun afterConnectingAiTheCardCanBeSkipped() {
+        val connected = OnboardingGate("inference", Scope.Server, Requirement.Optional, Status.Done, kind = Kind.Inference(listOf("openai"), freeModel = false))
+        showCard(CloudOnboarding(false, gates = listOf(connected, cardGate)), cardHost(null))
+        rule.onNodeWithText("Skip for now").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("skip paymentMethod"), asked)
+    }
+
+    private fun bonus(status: Promotion.Status) = Promotion(
+        Promotion.CARD_BONUS, "Card bonus", "", "", Promotion.Reward(Money(1000, "usd"), 30), status,
+        headline = "$10 to try everything",
+        perks = listOf(Promotion.Perk("🎨", "Image generation", "Nano Banana Pro, Seedream and more"), Promotion.Perk("📦", "Sandboxes", "Run code safely in the cloud")),
+    )
+
+    private fun cardHost(promotion: Promotion?, start: suspend () -> String = { asked += "setup"; "https://checkout.stripe.com/x" }) =
+        CardHost(promotion, start = start, open = { asked += "open $it" }, sync = { asked += "sync" })
+
+    /** Its own lifecycle, so the test can send the person to Stripe's page and back. */
+    private class Owner : androidx.lifecycle.LifecycleOwner {
+        val registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(this).apply { currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+        override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
+    }
+
+    private fun showCard(onboarding: CloudOnboarding, host: CardHost?, owner: Owner = Owner(), pinned: String? = null) {
+        val plan = OnboardingPlan.of(onboarding, pinned = pinned)
+        rule.setHappyContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
+                CloudOnboardingFlow(onboarding, plan, "@acme", "acme", "Olga", actions(plan, card = host))
+            }
+        }
+    }
+
+    /** The card step with the bonus available: its words from the reward, Add card to Stripe's page, a wait, and a sync on the way back. */
+    @Test
+    fun theCardStepOpensStripeWaitsAndSyncsOnReturn() {
+        val owner = Owner()
+        showCard(CloudOnboarding(false, gates = listOf(cardGate)), cardHost(bonus(Promotion.Status.Available)), owner)
+        rule.assertNoOnboardingExit()
+        // The selling page: the headline as the title, the reward line, the perks, Skip for now in the bar.
+        rule.onNodeWithText("Get $10 free credit").assertIsDisplayed()
+        rule.onNodeWithText("Add a card to claim, valid for 30 days. You won't be charged now.").assertIsDisplayed()
+        rule.onNodeWithText("Image generation").assertIsDisplayed()
+        rule.onNodeWithText("Nano Banana Pro, Seedream and more").assertIsDisplayed()
+        rule.onNodeWithText("Sandboxes").assertExists()
+        rule.onNodeWithTag(com.slopus.happy.ui.connection.CloudTags.BAR_ACTION, useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Skip for now").assertIsDisplayed()
+        val perks = rule.node(OnboardingStepTags.PERKS).bounds
+        rule.onNodeWithText("Add card").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("setup", "open https://checkout.stripe.com/x"), asked)
+        rule.node(ToastTags.TEXT).assertTextEquals("Finish adding your card in the browser. This page moves on by itself.")
+        assertEquals(perks, rule.node(OnboardingStepTags.PERKS).bounds)
+        rule.runOnIdle { owner.registry.currentState = androidx.lifecycle.Lifecycle.State.STARTED }
+        rule.runOnIdle { owner.registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+        rule.waitForIdle()
+        assertEquals(listOf("setup", "open https://checkout.stripe.com/x", "sync"), asked)
+        rule.node(ToastTags.TOAST).assertDoesNotExist()
+        assertEquals(perks, rule.node(OnboardingStepTags.PERKS).bounds)
+    }
+
+    /** Claimed, not eligible, or no promotion at all: plain words, no credit promised. */
+    @Test
+    fun withoutAnAvailableBonusTheCardStepPromisesNothing() {
+        showCard(CloudOnboarding(false, gates = listOf(cardGate)), cardHost(bonus(Promotion.Status.Claimed)))
+        rule.onNodeWithText("Add a card").assertIsDisplayed()
+        rule.onNodeWithText("Keep a card on file so adding credit later takes one step. You won't be charged now.").assertIsDisplayed()
+        rule.onAllNodesWithText("Get $10", substring = true).assertCountEquals(0)
+        rule.onNodeWithText("Image generation").assertDoesNotExist()
+        rule.onNodeWithTag(OnboardingStepTags.PERKS).assertDoesNotExist()
+    }
+
+    /** `503 payments_unavailable`: the server takes no card now, so it says so and Skip for now stays. */
+    @Test
+    fun aServerWithoutPaymentsLeavesTheCardStepToSkip() {
+        showCard(CloudOnboarding(false, gates = listOf(cardGate)), cardHost(bonus(Promotion.Status.Available), start = { throw com.slopus.happy.agent.PaymentsUnavailable() }))
+        val perks = rule.node(OnboardingStepTags.PERKS).bounds
+        rule.onNodeWithText("Add card").performClick()
+        rule.waitForIdle()
+        val message = "This server can't take a card right now. You can skip this step and add one later."
+        rule.node(ToastTags.TEXT).assertTextEquals(message)
+        assertEquals(perks, rule.node(OnboardingStepTags.PERKS).bounds)
+        assertTrue(rule.node(CloudTags.BAR_ACTION).bounds.bottom <= rule.node(ToastTags.TOAST).bounds.top)
+        rule.node(ToastTags.CLOSE).performClick()
+        rule.node(ToastTags.TOAST).assertDoesNotExist()
+        rule.onNodeWithText("Try again").performClick()
+        rule.node(ToastTags.TEXT).assertTextEquals(message)
+        rule.onNodeWithText("Skip for now").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("skip paymentMethod"), asked)
+    }
+
+    @Test
+    fun aFailedSetupLeavesTheOfferInPlaceAndCanBeRetried() {
+        var attempts = 0
+        val host = cardHost(bonus(Promotion.Status.Available)) {
+            if (++attempts == 1) error("offline")
+            "https://checkout.stripe.com/x"
+        }
+        showCard(CloudOnboarding(false, gates = listOf(cardGate)), host)
+        val perks = rule.node(OnboardingStepTags.PERKS).bounds
+        rule.onNodeWithText("Add card").performClick()
+        rule.node(ToastTags.TEXT).assertTextEquals("Couldn't open the card page. Try again.")
+        assertEquals(perks, rule.node(OnboardingStepTags.PERKS).bounds)
+        rule.onNodeWithText("Add card").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("open https://checkout.stripe.com/x"), asked)
+    }
+
+    /** Once the server has the card, the step moves on by itself. */
+    @Test
+    fun aCardOnFileMovesTheStepOn() {
+        val done = cardGate.copy(status = Status.Done)
+        showCard(CloudOnboarding(true, gates = listOf(done)), cardHost(null), pinned = "paymentMethod")
+        rule.waitForIdle()
+        assertEquals(listOf("leave"), asked)
     }
 
     @Test

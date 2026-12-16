@@ -70,7 +70,7 @@ final class ModelState {
     private func startFollowing() {
         guard let store else { return readUsage() }
         following = Task { [weak self] in
-            let events = await store.events(matching: ["provider.usage.", "config.updated"])
+            let events = await store.events(matching: ["provider.usage.", "config.updated", "plugins.changed"])
             guard !Task.isCancelled else { return }
             self?.readUsage()
             for await event in events {
@@ -80,7 +80,8 @@ final class ModelState {
                     load(again: true)
                     readUsage()
                 case .event(let envelope):
-                    if envelope["type"]?.stringValue == "config.updated" { load(again: true) }
+                    // A plugin's provider added or taken away changes the list.
+                    if ["config.updated", "plugins.changed"].contains(envelope["type"]?.stringValue) { load(again: true) }
                     readUsage()
                 }
             }
@@ -279,11 +280,13 @@ enum ModelPickers {
 
     // MARK: Lists
 
-    /// The model list: a notice about the account first, then each service
-    /// under its heading (its name, the account it lists, the window it is
-    /// running low on, and a chevron to its accounts), a hairline between
-    /// them, the selected model checked.
-    static func modelContent(_ menus: ModelMenus, usage: [String: AccountUsage], pools: [String: [CloudProvider.Credential]] = [:], pinned: String? = nil, now: Date = Date()) -> PickerContent {
+    /// The model list: a notice about the account first, then each group
+    /// under its heading (the name the server gives it, the account it
+    /// lists when it has a choice of them, the window it is running low on,
+    /// and a chevron to its accounts), a hairline between them, the
+    /// selected model checked.
+    static func modelContent(_ menus: ModelMenus, usage: [String: AccountUsage], pools: [String: [CloudProvider.Credential]] = [:], pinned: String? = nil,
+                             now: Date = Date()) -> PickerContent {
         var lines: [Line] = []
         func block() { if !lines.isEmpty { lines.append(.separator) } }
         if let notice = notice(menus) { lines.append(.notice(notice, warning: menus.notice != .hidden)) }
@@ -306,7 +309,7 @@ enum ModelPickers {
             let warning = account.flatMap { usage[$0.id]?.warning }
             let gauges = warning.map { [gauge($0.window, blocked: $0.window.blocking)] } ?? []
             let named = headingAccount(service, menus: menus, pools: pools, pinned: pinned)
-            let label = Strings.headingLabel(service.label, named ?? service.label, warning.map { [Strings.usageWarning($0, now: now)] } ?? [])
+            let label = Strings.headingLabel(service.label, named, warning.map { [Strings.usageWarning($0, now: now)] } ?? [])
             lines.append(.heading(service: service.label, account: named, gauges: gauges, opens: service.accounts.isEmpty ? nil : service.id, label: label))
             for model in account?.models ?? [] {
                 lines.append(.option(
@@ -322,25 +325,24 @@ enum ModelPickers {
         )
     }
 
-    /// What a service's heading says after its name (desktop's header): a
-    /// Happy Cloud connection that is its family's only one names the
-    /// account a chat starts on, the pinned one or "Any account"; other
-    /// connections are named only when there is a choice of them; anything
-    /// else names the account it lists.
+    /// What a heading says after the group's name: for a Happy Cloud
+    /// connection alone in it whose accounts are known, the account a chat
+    /// starts on, the pinned one or "Any account"; with a choice of
+    /// accounts, the one it lists; nothing for a sole account.
     static func headingAccount(_ service: ModelMenus.Service, menus: ModelMenus, pools: [String: [CloudProvider.Credential]], pinned: String?) -> String? {
         if let pool = routed(service, pools: pools) {
             let pin = service.accounts[0].id == menus.selection.providerId ? pinned.flatMap { id in pools[pool]?.first { $0.id == id } } : nil
             return pin.map(memberName) ?? Strings.anyAccount
         }
-        if service.cloud, service.accounts.count < 2 { return nil }
-        return service.shown?.label
+        return service.accounts.count > 1 ? service.shown?.label : nil
     }
 
     /// The connection a service is, when it is a Happy Cloud connection
-    /// alone in its family whose accounts are known (desktop's `routedOf`):
-    /// which of its accounts a chat starts on is then the choice.
+    /// alone in a group that pools its sign-ins (a subscription's) whose
+    /// accounts are known (desktop's `routedOf`): which of its accounts a
+    /// chat starts on is then the choice.
     static func routed(_ service: ModelMenus.Service, pools: [String: [CloudProvider.Credential]]) -> String? {
-        guard service.accounts.count == 1, let only = service.accounts.first, pools[only.id]?.isEmpty == false else { return nil }
+        guard service.pools, service.accounts.count == 1, let only = service.accounts.first, pools[only.id]?.isEmpty == false else { return nil }
         return only.id
     }
 
@@ -647,7 +649,8 @@ final class PickerPresenter {
         place(opening: false)
     }
 
-    /// The chip moved (the keyboard, the card growing): the panels follow.
+    /// The chip moved (the keyboard, the card growing):
+    /// the panels follow.
     func follow() {
         guard isOpen else { return }
         place(opening: false)

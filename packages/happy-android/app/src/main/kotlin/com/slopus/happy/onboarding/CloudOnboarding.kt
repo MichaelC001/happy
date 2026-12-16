@@ -31,12 +31,28 @@ data class CloudOnboarding(
 ) {
     fun gate(id: String): OnboardingGate? = gates.firstOrNull { it.id == id }
 
+    /**
+     * The person already has a computer: Happy Desktop signed in to this server, as the server says,
+     * else (a server that doesn't say) one of their own computers running work. Nothing to set up.
+     */
+    val hasDesktop: Boolean get() = desktopHandoff?.desktop
+        ?: (gates.firstNotNullOfOrNull { it.kind as? OnboardingGate.Kind.Computer }?.own == true)
+
     /** Only this sign-in's redeemed pair may finish silently after an interrupted approval. */
     val canFinishPair: Boolean get() = desktopHandoff?.let { it.state == DesktopHandoff.State.None && it.pairRedeemed && !it.required } == true &&
         blocking.isEmpty() && gates.none { it.blocking }
 
-    /** Its conversation, and whether the reader may send to it: the server's creator lands in it once onboarding is done, where they may. */
-    data class ChiefOfStaff(val agentId: String?, val canTalk: Boolean)
+    /**
+     * Onboarding is finished and the person's Chief of Staff waits for its first prompt: the walk ends on
+     * its intro page ([Screen.Intro]), whose Start sends it ([OnboardingApi.startChief]).
+     */
+    val introducesChief: Boolean get() = !legacy && finished && chiefOfStaff?.started == false
+
+    /**
+     * Its conversation, and whether the reader may send to it: the server's creator lands in it once onboarding is done, where they may.
+     * [started]: the person's first prompt has been sent to it; an older server doesn't say, which is true.
+     */
+    data class ChiefOfStaff(val agentId: String?, val canTalk: Boolean, val started: Boolean = true)
 
     companion object {
         /**
@@ -72,7 +88,9 @@ data class CloudOnboarding(
                 desktopHandoff = handoff,
                 gates = gates.mapNotNull { it.obj?.let(OnboardingGate::parse) }.filter { it.id !in OnboardingGate.RETIRED },
                 owners = json["owners"].arr.orEmpty().mapNotNull { it.obj?.get("name").str?.trim()?.takeIf(String::isNotEmpty) },
-                chiefOfStaff = json["steps"].obj?.get("chiefOfStaff").obj?.let { ChiefOfStaff(it["agentId"].str, it["canTalk"].bool ?: false) },
+                chiefOfStaff = json["steps"].obj?.get("chiefOfStaff").obj?.let {
+                    ChiefOfStaff(it["agentId"].str, it["canTalk"].bool ?: false, it["started"].bool ?: true)
+                },
             )
         }
     }
@@ -103,13 +121,21 @@ data class OnboardingGate(
         data class Plugins(val required: List<String>, val plugins: List<Plugin>) : Kind {
             data class Plugin(val id: String, val name: String, val required: Boolean, val active: Boolean)
         }
-        /** One of the person's computers runs their agents' work: added on a computer, so a phone passes it over ([OnboardingPlan.passesOver]). */
-        data object Computer : Kind
+        /**
+         * One of the person's computers runs their agents' work: added on a computer, so a phone passes it over
+         * ([OnboardingPlan.passesOver]). [own]: one of the person's own computers runs work now.
+         */
+        data class Computer(val own: Boolean = false) : Kind
         data class Teammates(val invited: Boolean, val members: Int) : Kind
         /** [registered]: a live push registration from a phone. */
         data class MobileApp(val registered: Boolean, val appStoreUrl: String?, val playStoreUrl: String?) : Kind
-        /** Payment is set up on a computer; a phone passes it over ([OnboardingPlan.passesOver]). */
+        /**
+         * A card on file for the server (`hasPaymentMethod`), added on Stripe's
+         * page; only an owner (`payments.manage`) can. Any credit for it is the
+         * server's promotion ([com.slopus.happy.agent.Promotion.CARD_BONUS]), read as the step shows.
+         */
         data object PaymentMethod : Kind
+        /** Credit bought on a computer; a phone passes it over ([OnboardingPlan.passesOver]). */
         data object Payment : Kind
         /**
          * The phone's own step, never the server's ([CloudOnboarding.withComputerStep]):
@@ -163,7 +189,7 @@ data class OnboardingGate(
 
         private fun kind(id: String, data: JsonObject): Kind = when (id) {
             "profile" -> Kind.Profile
-            "computer" -> Kind.Computer
+            "computer" -> Kind.Computer(data["own"].bool ?: false)
             "inference" -> Kind.Inference(data["connected"].strings.orEmpty(), data["freeModel"].bool ?: false)
             "plugins" -> Kind.Plugins(
                 data["required"].strings.orEmpty(),
@@ -181,6 +207,14 @@ data class OnboardingGate(
     }
 }
 
+/**
+ * The phone's notification permission is decided, allowed or turned off: Turn on notifications
+ * has nothing to ask, so the mobileApp gate is passed over unless it holds the person back. Allowed,
+ * the phone registers on its own and the server marks the gate done; finishing skips it otherwise.
+ */
+fun CloudOnboarding.withNotificationsDecided(decided: Boolean): CloudOnboarding =
+    if (!decided) this else copy(gates = gates.filterNot { it.kind is OnboardingGate.Kind.MobileApp && !it.blocking })
+
 /** How far this phone has taken Continue on your computer for a server ([CloudOnboardingMarks.computerStep]). */
 enum class ComputerStepMark { SignedIn, Skipped }
 
@@ -189,7 +223,8 @@ enum class ComputerStepMark { SignedIn, Skipped }
  * from a prior login. Only servers without the handoff contract infer readiness from providers.
  */
 fun CloudOnboarding.withComputerStep(mark: ComputerStepMark?): CloudOnboarding {
-    if (legacy || gates.any { it.id == OnboardingGate.CONTINUE_ON_COMPUTER }) return this
+    // One already signed in is set up there, as the server's gates say.
+    if (legacy || hasDesktop || gates.any { it.id == OnboardingGate.CONTINUE_ON_COMPUTER }) return this
     val handoff = desktopHandoff
     if (handoff != null && (handoff.state != DesktopHandoff.State.None || handoff.pairRedeemed && !handoff.required)) return this
     if (handoff == null && (finished || gates.none { it.kind is OnboardingGate.Kind.Inference || it.kind is OnboardingGate.Kind.Plugins })) return this
@@ -219,8 +254,8 @@ fun CloudOnboarding.withComputerStep(mark: ComputerStepMark?): CloudOnboarding {
  * OnboardingPlan: desktop's flow (happy-desktop
  * `happyAgentOnboardingFlowDerive`) over the gates a phone shows, so the
  * steps and their order are desktop's. A phone passes over what is
- * only done on a computer ([passesOver]: adding a computer, payment): never
- * a step, never waited on.
+ * only done on a computer ([passesOver]: adding a computer, buying credit):
+ * never a step, never waited on.
  *
  * The gate on screen stays there after it turns done until the person
  * continues ([pinned]), so a step finished in the background still says so
@@ -291,9 +326,15 @@ data class OnboardingPlan(
             )
         }
 
-        /** Done on a computer, so a phone never shows or waits on it: adding a computer, and payment (none on phones for now). */
+        /**
+         * Done on a computer, so a phone never shows or waits on it: adding a
+         * computer, and buying credit. Adding a card is a step here: Steve
+         * decided on 2026-12-15 that Cloud onboarding asks owners
+         * to add a card (for the server's credit promotion), on Android in
+         * every country, accepting Google Play's billing-policy risk.
+         */
         fun passesOver(gate: OnboardingGate): Boolean = when (gate.kind) {
-            OnboardingGate.Kind.Computer, OnboardingGate.Kind.PaymentMethod, OnboardingGate.Kind.Payment -> true
+            is OnboardingGate.Kind.Computer, OnboardingGate.Kind.Payment -> true
             else -> false
         }
 

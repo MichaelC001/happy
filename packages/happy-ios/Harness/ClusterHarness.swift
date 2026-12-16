@@ -252,7 +252,7 @@ actor ClusterServer: AgentTransport {
     /// Each one's thumbhash, as the server would make it.
     nonisolated static let jumpHashes: [String: String] = jumpPictures.compactMapValues { picture in
         guard let bytes = ClusterServer.picture(size: picture.size, colors: picture.colors) else { return nil }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hash-\(ClientID.make()).png")
+        let url = TestScratch.directory.appendingPathComponent("hash-\(ClientID.make()).png")
         try? bytes.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         return MessagingDraftMedia.thumbhash(url)
@@ -282,7 +282,7 @@ actor ClusterServer: AgentTransport {
     private var jumpPosted: [MessagingWire.Message] = []
     /// The photo the harness sends: 1200×900 pixels whose EXIF turns it
     /// upright to 900×1200, as a phone's camera writes one.
-    nonisolated static let jumpSent = FileManager.default.temporaryDirectory.appendingPathComponent("jump-sent.jpg")
+    nonisolated static let jumpSent = TestScratch.directory.appendingPathComponent("jump-sent.jpg")
 
     nonisolated static func writeJumpSent() -> Int {
         let format = UIGraphicsImageRendererFormat()
@@ -503,12 +503,28 @@ actor ClusterServer: AgentTransport {
         String(data: try! JSONEncoder().encode([key: text]), encoding: .utf8)!
     }
 
+    /// What the `card-bonus` promotion says the credit buys.
+    static let perks = [
+        ("🎨", "Image generation", "Nano Banana Pro, Seedream and more"),
+        ("🎬", "Video models", "Veo, Kling and Seedance, from a prompt or a picture"),
+        ("🧠", "Frontier models", "Claude, GPT and Gemini, without your own keys"),
+        ("🌐", "External browsers", "Agents browse, sign in and fill in forms for you"),
+        ("📦", "Sandboxes", "Run code safely in a computer of its own"),
+        ("🎙️", "Voice and audio", "Speech, music and transcripts with speakers"),
+    ].map { #"{"emoji":"\#($0.0)","title":"\#($0.1)","detail":"\#($0.2)"}"# }.joined(separator: ",")
+
     /// Onboarding's gates (`-gates`), in order; nil: the route answers
     /// completed with none.
     private var gates: [Gate]?
     private var profileName: String?
     private var botName = "Chief of Staff"
     private var botVersion = 1
+    /// The Chief of Staff's first prompt has gone: with `-gates`, finishing
+    /// with `chiefIntro` holds it back until `chief/start`.
+    /// `-chiefstarted`: sent already; `-chieffail`: the first Start fails;
+    /// `-chiefhang`: Start never answers.
+    private var chiefStarted = true
+    private var chiefFails = ProcessInfo.processInfo.arguments.contains("-chieffail")
 
     /// One gate: `id[:required|optional][:open|done|unavailable|theirs]`,
     /// `theirs` being one the person's role can't complete.
@@ -556,6 +572,7 @@ actor ClusterServer: AgentTransport {
             ]
         }
         self.gates = gates?.split(separator: ",").map(Gate.init)
+        chiefStarted = gates == nil || ProcessInfo.processInfo.arguments.contains("-chiefstarted")
         if !nameless, self.gates?.contains(where: { $0.id == "profile" && $0.done == true }) != false { profileName = "Steve" }
     }
 
@@ -585,7 +602,8 @@ actor ClusterServer: AgentTransport {
             #"{"id":"\#(gate.id)","scope":"\#(gate.scope)","requirement":"\#(gate.required ? "required" : "optional")","status":"\#(gate.status)","blocking":\#(gate.blocking),"canComplete":\#(gate.canComplete),"data":\#(data(gate))}"#
         }
         let blocking = gates.filter(\.blocking).map { "\"\($0.id)\"" }
-        return #"{"finished":\#(!gates.contains(where: \.pending)),"completed":true,"owners":[{"userId":"olga","name":"Olga"}],"blocking":[\#(blocking.joined(separator: ","))],"gates":[\#(views.joined(separator: ","))]}"#
+        let chief = #"{"name":"\#(botName)","botId":"cos","agentId":"\#(ClusterChat.agentId)","canTalk":true,"started":\#(chiefStarted)}"#
+        return #"{"finished":\#(!gates.contains(where: \.pending)),"completed":true,"owners":[{"userId":"olga","name":"Olga"}],"blocking":[\#(blocking.joined(separator: ","))],"gates":[\#(views.joined(separator: ","))],"steps":{"chiefOfStaff":\#(chief)}}"#
     }
 
     private var profile: String {
@@ -641,13 +659,42 @@ actor ClusterServer: AgentTransport {
                 return ok(#"{"code":"onboarding_incomplete","error":"Finish onboarding first.","blocking":["\#(blocking.joined(separator: "\",\""))"]}"#, status: 409)
             }
             for index in gates?.indices ?? 0..<0 where gates?[index].pending == true { gates?[index].skipped = true }
-            return ok(#"{"completed":true}"#)
+            if sent?["chiefIntro"]?.boolValue != true { chiefStarted = true }
+            return ok(#"{"completed":true,"landOn":"chief","landingAgentId":"\#(ClusterChat.agentId)","chiefStarted":\#(chiefStarted)}"#)
+        case ("POST", "/v0/onboarding/chief/start"):
+            if let blocking = gates?.filter(\.blocking).map(\.id), !blocking.isEmpty {
+                return ok(#"{"code":"onboarding_incomplete","error":"Finish onboarding first.","blocking":["\#(blocking.joined(separator: "\",\""))"]}"#, status: 409)
+            }
+            try? await Task.sleep(for: .seconds(1))
+            if chiefFails { chiefFails = false; return refuse(503, "unavailable", "Try again.") }
+            if ProcessInfo.processInfo.arguments.contains("-chiefhang") { try? await Task.sleep(for: .seconds(600)) }
+            let sends = !chiefStarted
+            chiefStarted = true
+            return ok(#"{"agentId":"\#(ClusterChat.agentId)","messageId":\#(sends ? "\"m-first\"" : "null"),"started":true}"#)
         case ("POST", let path) where path.hasPrefix("/v0/onboarding/gates/") && path.hasSuffix("/skip"):
             let id = path.dropFirst("/v0/onboarding/gates/".count).dropLast("/skip".count)
             guard let index = gates?.firstIndex(where: { $0.id == id }) else { return refuse(404, "not_found", "No such gate.") }
             guard gates?[index].required == false else { return refuse(409, "gate_required", "This step is required.") }
             gates?[index].skipped = true
+            if id == "inference", let card = gates?.firstIndex(where: { $0.id == "paymentMethod" }) {
+                gates?[card].required = true
+                if ProcessInfo.processInfo.arguments.contains("-lostInferenceSkipReply") { throw URLError(.networkConnectionLost) }
+            }
             return ok(onboarding)
+        // Add a card: the `card-bonus` promotion (`-nopromotion`: none;
+        // `-claimedpromotion`: had already), Stripe's page, and the sync on
+        // return, which finds the card on file (`-paymentsdown`: 503).
+        case ("GET", "/v0/promotions/card-bonus"):
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("-nopromotion") { return refuse(404, "promotion_not_found", "No such promotion.") }
+            let status = arguments.contains("-claimedpromotion") ? "claimed" : "available"
+            return ok(#"{"id":"card-bonus","title":"Card bonus","description":"Credit for adding a card.","howTo":"Add a card.","headline":"$10 to try everything","perks":[\#(Self.perks)],"reward":{"credit":{"minor":1000,"currency":"usd"},"expiresInDays":30},"status":"\#(status)","claimedAt":null,"reason":null,"endsAt":null}"#)
+        case ("POST", "/v0/payments/setup"):
+            if ProcessInfo.processInfo.arguments.contains("-paymentsdown") { return refuse(503, "payments_unavailable", "Payments are unavailable.") }
+            return ok(#"{"url":"https://checkout.stripe.com/c/pay/cs_test_harness"}"#)
+        case ("POST", "/v0/payments/sync"):
+            mark("paymentMethod")
+            return ok(#"{"synced":true}"#)
         case ("GET", "/v0/bots/cos"):
             return ok(#"{"bot":{"id":"cos","name":"\#(botName)","version":"v\#(botVersion)","systemKey":"chief_of_staff"}}"#)
         case ("PATCH", "/v0/bots/cos"):
@@ -808,7 +855,9 @@ actor ClusterServer: AgentTransport {
 /// plugin (`-open plugin:github`), as a member who can't manage them
 /// (`-member`) or with nothing installed (`-fresh`), in dark (`-dark`);
 /// a member yet to give their name on a server without gates (`-nameless`);
-/// onboarding's gates as `-gates profile:required,avatar,…` (`ClusterServer.Gate`);
+/// onboarding's gates as `-gates profile:required,avatar,…` (`ClusterServer.Gate`),
+/// ending on Meet your Chief of Staff (`-chiefstarted`: its prompt sent
+/// already; `-chieffail`: its first Start fails; `-chiefhang`: it never answers);
 /// a server that doesn't serve plugins (`-noplugins`); its pipelines
 /// (`-open pipelines`, `ClusterPipelines`; `-bottom` scrolls to its last run, `-select <row>` taps a row), moving on over the events
 /// stream (`-livepipelines`), or a server without them (`-nopipelines`);
@@ -1232,7 +1281,7 @@ final class ClusterHarness {
                     lines.append("\(row.row.plan.id) \(kind) x=\(frame.minX) y=\(frame.minY) w=\(frame.width) h=\(frame.height) maxX=\(frame.maxX) fromRight=\(channel.view.bounds.width - frame.maxX)")
                 }
             }
-            try? lines.joined(separator: "\n").write(to: FileManager.default.temporaryDirectory.appendingPathComponent("measure.txt"), atomically: true, encoding: .utf8)
+            try? lines.joined(separator: "\n").write(to: TestScratch.driver.appendingPathComponent("measure.txt"), atomically: true, encoding: .utf8)
         }
         if let key = value("-media", in: arguments) {
             try? await Task.sleep(for: .seconds(1.5))
@@ -1323,7 +1372,8 @@ final class ClusterHarness {
     /// `photo` picks a profile picture, `plugin:<id>` opens a plugin from the
     /// plugins step, `install` and `setup:<method>` act on its page and
     /// `submit` sends a form, `email:<address>` invites (typed only with a
-    /// trailing `+`), `back` goes back, `skip` and `primary` tap the
+    /// trailing `+`), `focus` gives the invite field the keyboard and
+    /// `keys:<text>` types into it a key at a time, `back` goes back, `skip` and `primary` tap the
     /// screen's actions.
     private func walk(_ steps: String, home: UIViewController, window: UIWindow, arguments: [String]) async {
         for step in steps.split(separator: ",") {
@@ -1361,6 +1411,14 @@ final class ClusterHarness {
                 teammates.emailField.text.text = String(address.hasSuffix("+") ? address.dropLast() : address)
                 teammates.edited()
                 if !address.hasSuffix("+") { teammates.primary.tapped() }
+            } else if step == "focus", let teammates = top as? OnboardingTeammatesViewController {
+                teammates.emailField.text.becomeFirstResponder()
+            } else if step.hasPrefix("keys:"), let field = (top as? OnboardingTeammatesViewController)?.emailField.text {
+                // As typed: a key at a time through the field's input.
+                for key in step.dropFirst("keys:".count) {
+                    field.insertText(String(key))
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
             } else if step.hasPrefix("shot:") {
                 Self.keep(window, as: String(step.dropFirst("shot:".count)))
             } else if step == "back" {
@@ -1468,7 +1526,7 @@ private extension UIView {
 /// (`-slowmedia`) brings the pictures in and the reader's own send is
 /// replaced by the server's copy. A tile is known by its row and its place
 /// in it, so the same tile before and after the replacement is one.
-/// Writes `jump.txt` to the app's tmp: per tile, its first frame, the most
+/// Writes `jump.txt` in the run folder: per tile, its first frame, the most
 /// it moved from it, and when its picture was drawn.
 @MainActor
 private final class JumpRecorder: NSObject {
@@ -1559,7 +1617,7 @@ private final class JumpRecorder: NSObject {
             lines.append("tile \(id) keys=\(track.keys.joined(separator: ">")) frame=\(f.minX),\(f.minY),\(f.width)x\(f.height) frames=\(track.frames) "
                 + "seenAt=\(String(format: "%.2f", track.seenAt)) loads=\(track.loads.joined(separator: ",")) screenMaxDelta=\(track.maxDelta) contentMaxDelta=\(track.maxContentDelta)")
         }
-        try? lines.joined(separator: "\n").write(to: FileManager.default.temporaryDirectory.appendingPathComponent("jump.txt"), atomically: true, encoding: .utf8)
+        try? lines.joined(separator: "\n").write(to: TestScratch.driver.appendingPathComponent("jump.txt"), atomically: true, encoding: .utf8)
     }
 }
 extension ClusterHarness {
@@ -1584,7 +1642,7 @@ extension ClusterHarness {
         let lines = found.sorted { ($0.1.minY, $0.1.minX) < ($1.1.minY, $1.1.minX) }.map { kind, f in
             String(format: "%@ x=%.2f y=%.2f w=%.2f h=%.2f fromRight=%.2f", kind, f.minX, f.minY - top, f.width, f.height, window.bounds.width - f.maxX)
         }
-        try? lines.joined(separator: "\n").write(to: FileManager.default.temporaryDirectory.appendingPathComponent("bubbles.txt"), atomically: true, encoding: .utf8)
+        try? lines.joined(separator: "\n").write(to: TestScratch.driver.appendingPathComponent("bubbles.txt"), atomically: true, encoding: .utf8)
     }
 }
 #endif

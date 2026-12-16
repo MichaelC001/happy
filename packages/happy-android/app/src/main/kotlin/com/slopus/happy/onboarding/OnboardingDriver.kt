@@ -21,17 +21,21 @@ data class OnboardingGrant(val generation: Long, val binding: String?)
 
 class OnboardingDriver(
     private val read: suspend (Long) -> CloudOnboarding,
-    private val complete: suspend (OnboardingGrant) -> String?,
+    private val complete: suspend (OnboardingGrant) -> OnboardingCompletion?,
     events: SharedFlow<AgentEvent>,
     active: Flow<Boolean>,
     private val scope: CoroutineScope,
     initial: CloudOnboarding? = null,
     private val completeLimit: Long = 10_000L,
     private val mark: () -> ComputerStepMark? = { null },
+    /** Whether the phone's notification permission is decided ([CloudOnboarding.withNotificationsDecided]). */
+    private val notificationsDecided: () -> Boolean = { false },
     private val generation: () -> Long = { 0L },
     private val received: suspend (CloudOnboarding, Long) -> Unit = { _, _ -> },
     private val waiting: () -> Boolean = { false },
     private val now: () -> Long = System::currentTimeMillis,
+    /** Keeps [OnboardingFlow.walks] for the next launch, each time it is known. */
+    private val keepWalking: (Boolean) -> Unit = {},
 ) {
     private val state = MutableStateFlow(OnboardingFlow(onboarding = initial))
     val flow = state.asStateFlow()
@@ -101,11 +105,13 @@ class OnboardingDriver(
         grantChanged()
         val next = step(state.value, event)
         state.value = next.flow
+        next.flow.walks?.let(keepWalking)
         val request = next.complete ?: return
         // Old servers can drop the phone step on their last read. The wait may clear before
         // the coroutine runs, so suppress the effect here, while we still own that answer.
         if (waiting() && live.value?.desktopHandoff == null) {
             state.value = step(next.flow, Event.Completed(request.ticket, null)).flow
+            state.value.walks?.let(keepWalking)
             return
         }
         val current = OnboardingGrant(grant, live.value?.desktopHandoff?.sessionBinding)
@@ -135,7 +141,8 @@ class OnboardingDriver(
                     // If a reply was lost, read back immediately. Only a later, fresh pairRedeemed
                     // may retry a failed POST. A successful POST or durable completion never retries.
                     retryAt.value = if (result.isFailure && live.value?.desktopHandoff?.state == DesktopHandoff.State.None) now() + 5_000L else null
-                    send(Event.Completed(request.ticket, result.getOrNull()))
+                    val completion = result.getOrNull()
+                    send(Event.Completed(request.ticket, completion?.agent, intro = completion?.chiefStarted == false))
                 }
             }
             asks.trySend(Unit)
@@ -152,7 +159,7 @@ class OnboardingDriver(
     }
 
     private suspend fun answer(current: Long, onboarding: CloudOnboarding) {
-        val answer = onboarding.withComputerStep(mark())
+        val answer = onboarding.withNotificationsDecided(notificationsDecided()).withComputerStep(mark())
         synchronized(this) {
             grantChanged()
             if (current != grant) return
@@ -177,7 +184,7 @@ class OnboardingDriver(
     suspend fun pending(current: Long, pending: DesktopHandoff) = reads.withLock {
         val previous = live.value ?: return@withLock
         if (previous.desktopHandoff?.state == DesktopHandoff.State.None && flow.value.pinned == OnboardingGate.CONTINUE_ON_COMPUTER) {
-            answer(current, previous.copy(desktopHandoff = pending.copy(sessionBinding = previous.desktopHandoff.sessionBinding)))
+            answer(current, previous.copy(desktopHandoff = pending.copy(sessionBinding = previous.desktopHandoff.sessionBinding, desktop = previous.desktopHandoff.desktop)))
         }
         asks.trySend(Unit)
     }
@@ -188,6 +195,24 @@ class OnboardingDriver(
             cancel()
         } finally {
             if (generation() == current && authorized()) asks.trySend(Unit)
+        }
+    }
+
+    /**
+     * The intro's Start: sends the Chief of Staff its first prompt ([start] answers its conversation), then lands
+     * there. Throws what [start] throws, the intro staying for another press; a refusal reads onboarding again.
+     */
+    suspend fun startChief(start: suspend (OnboardingGrant) -> String) {
+        val current = currentGrant() // Capture before waiting on any in-flight read or account change.
+        try {
+            reads.withLock {
+                grantChanged()
+                if (current != currentGrant() || state.value.screen != Screen.Intro) return@withLock
+                val agent = start(current)
+                if (current == currentGrant()) send(Event.Started(agent))
+            }
+        } finally {
+            asks.trySend(Unit)
         }
     }
 
@@ -203,8 +228,23 @@ class OnboardingDriver(
             val flow = state.value
             if (current != currentGrant() || flow.pinned != gate || flow.screen != Screen.Walking) return@withLock
             if (flow.plan?.currentDone == false) {
+                if (flow.plan?.skippable != true) return@withLock
                 try {
-                    answer(current.generation, skip(current))
+                    val result = try {
+                        skip(current)
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (failed: Exception) {
+                        // A lost reply isn't a refusal. Leave only if this grant's fresh read
+                        // confirms the exact gate was skipped; never replay the mutation.
+                        if (current != currentGrant()) throw failed
+                        val fresh = read(current.generation)
+                        answer(current.generation, fresh)
+                        if (current != currentGrant() || fresh.gates.none { it.id == gate && it.status == OnboardingGate.Status.Skipped }) throw failed
+                        send(Event.Leave(gate))
+                        return@withLock
+                    }
+                    answer(current.generation, result)
                 } finally {
                     asks.trySend(Unit)
                 }

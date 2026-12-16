@@ -404,8 +404,9 @@ public actor SyncEngine {
         guard !stopped else { return }
         let wasBackgrounded = backgrounded
         // Past its deadline, or ended while away, the held run is over.
+        // It winds down behind the new run, which never waits on it.
         if backgrounded, holdDeadline.map({ ContinuousClock.now >= $0 }) == true || (runner != nil && eventStream == nil) {
-            guard await pause() else { return }
+            pauseSoon()
         }
         backgrounded = false
         await viewers.setForeground(true)
@@ -427,6 +428,27 @@ public actor SyncEngine {
     /// or start came while it wound down.
     @discardableResult
     public func pause() async -> Bool {
+        await windDown(halt())
+    }
+
+    /// Pauses without waiting for the run to wind down: it is cancelled
+    /// now, before this returns, and winds down in the background. A
+    /// switch to another server never waits on this one, and a start
+    /// meanwhile owns the engine, as with `pause`.
+    public func pauseSoon() {
+        let halted = halt()
+        Task { await windDown(halted) }
+    }
+
+    private struct Halted: Sendable {
+        let generation: Int
+        let release: (@Sendable () async -> Void)?
+        let events: EventStreamRace?
+        let tasks: [Task<Void, Never>]
+    }
+
+    /// `pause`'s part that waits on nothing.
+    private func halt() -> Halted {
         generation += 1
         verified = false
         heldVerification = false
@@ -445,8 +467,13 @@ public actor SyncEngine {
         refreshingSpaces?.cancel(); refreshingSpaces = nil
         deriving?.cancel(); deriving = nil
         tasks.forEach { $0.cancel() }
-        await events?.close()
-        await release?()
+        return Halted(generation: pausedGeneration, release: release, events: events, tasks: tasks)
+    }
+
+    private func windDown(_ halted: Halted) async -> Bool {
+        let pausedGeneration = halted.generation, tasks = halted.tasks
+        await halted.events?.close()
+        await halted.release?()
         guard generation == pausedGeneration else { return false }
         await feed.disconnected()
         guard generation == pausedGeneration else { return false }

@@ -20,6 +20,32 @@ class OnboardingDriverTest {
     private fun event(type: String) = AgentEvent(null, type, JsonObject(emptyMap()))
 
     @Test
+    fun aLostSkipReplyAdvancesOnlyWhenTheServerConfirmsThatGateWasSkipped() = kotlinx.coroutines.test.runTest {
+        for (committed in listOf(false, true)) {
+            val ai = OnboardingGate("inference", OnboardingGate.Scope.Server, OnboardingGate.Requirement.Optional, OnboardingGate.Status.Open, kind = OnboardingGate.Kind.Inference(emptyList(), false))
+            val card = OnboardingGate("paymentMethod", OnboardingGate.Scope.Server, OnboardingGate.Requirement.Required, OnboardingGate.Status.Open, blocking = true, kind = OnboardingGate.Kind.PaymentMethod)
+            var snapshot = CloudOnboarding(false, gates = listOf(ai, card))
+            val driver = OnboardingDriver({ snapshot }, { null }, MutableSharedFlow(), MutableStateFlow(false), backgroundScope)
+            driver.check()
+            driver.send(Event.Opened(joined = true))
+            driver.send(Event.Shown(Top.Home))
+            driver.send(Event.Shown(Top.Walk))
+            assertEquals(ai.id, driver.flow.value.pinned)
+            var posts = 0
+            val result = runCatching {
+                driver.skip(ai.id) {
+                    posts++
+                    if (committed) snapshot = snapshot.copy(gates = listOf(ai.copy(status = OnboardingGate.Status.Skipped), card))
+                    throw java.io.IOException("reply lost")
+                }
+            }
+            assertEquals(1, posts)
+            assertEquals(committed, result.isSuccess)
+            assertEquals(if (committed) card.id else ai.id, driver.flow.value.pinned)
+        }
+    }
+
+    @Test
     fun itIsReadOnTheContractsEventsAndOnReturning() {
         val scope = TestScope(StandardTestDispatcher())
         val events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 8)
@@ -127,10 +153,33 @@ class OnboardingDriverTest {
         scope.runCurrent()
         assertEquals(Screen.Away, cancelled.flow.value.screen)
         assertFalse(cancelled.flow.value.covered)
-        val landing = OnboardingDriver({ joined }, { "chief" }, events, MutableStateFlow(true), scope, initial = joined)
+        val landing = OnboardingDriver({ joined }, { OnboardingCompletion("chief") }, events, MutableStateFlow(true), scope, initial = joined)
         landing.send(Event.Opened(joined = true))
         landing.send(Event.Shown(Top.Home))
         scope.runCurrent()
         assertEquals(Screen.Landing("chief"), landing.flow.value.screen)
+    }
+
+    /** What the next launch is told: a walk under way while it is, nothing left once the server says so, untouched while unknown. */
+    @Test
+    fun theWalkUnderWayIsKeptForTheNextLaunch() {
+        val scope = TestScope(StandardTestDispatcher())
+        val events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 8)
+        val profile = OnboardingGate("profile", OnboardingGate.Scope.Member, OnboardingGate.Requirement.Optional, OnboardingGate.Status.Open, kind = OnboardingGate.Kind.Profile)
+        var answer = CloudOnboarding(false, gates = listOf(profile))
+        val kept = mutableListOf<Boolean>()
+        val source = OnboardingDriver({ answer }, { null }, events, MutableStateFlow(true), scope, keepWalking = { kept += it })
+        source.send(Event.Opened(resumed = true))
+        source.send(Event.Shown(Top.Home))
+        assertEquals("nothing read: nothing kept", emptyList<Boolean>(), kept)
+        assertTrue(source.flow.value.covered)
+        scope.runCurrent()
+        assertEquals(Screen.Walking, source.flow.value.screen)
+        assertEquals(true, kept.last())
+        answer = CloudOnboarding(true, gates = listOf(profile.copy(status = OnboardingGate.Status.Done)))
+        source.send(Event.Exit)
+        events.tryEmit(event("onboarding.updated"))
+        scope.runCurrent()
+        assertEquals(false, kept.last())
     }
 }

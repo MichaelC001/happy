@@ -7,6 +7,9 @@ import com.slopus.happy.chat.obj
 import com.slopus.happy.chat.str
 import com.slopus.happy.chat.strings
 import com.slopus.happy.connection.AgentConnectionException
+import com.slopus.happy.conversation.ProviderGroup
+import com.slopus.happy.plugins.ClusterPlugins
+import com.slopus.happy.plugins.PluginImage
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -58,6 +61,8 @@ data class CloudConnection(
      * models keep their own speed menus.
      */
     val serviceTiers: Map<String, List<String>>? = null,
+    /** The model picker's section it goes under, as the server groups it. */
+    val group: ProviderGroup? = null,
 ) {
     val included: Boolean get() = source == "operator"
     val private: Boolean get() = scope == "private"
@@ -90,6 +95,7 @@ data class CloudConnection(
                 enabled = json["enabled"].bool ?: models.isNotEmpty(),
                 credentialsListed = json["credentials"] is kotlinx.serialization.json.JsonArray,
                 serviceTiers = json["serviceTiers"].obj?.mapValues { (_, tiers) -> tiers.strings.orEmpty() },
+                group = ProviderGroup.parse(json["group"]),
             )
         }
     }
@@ -101,9 +107,8 @@ class CloudProviderException(val kind: String, override val message: String) : E
 /**
  * A subscription sign-in under way (onboarding contract §4/§5, the
  * `/v0/provider-clis` operation): a ChatGPT device code to enter at [url],
- * ChatGPT's own page at [url] that comes back to this phone's loopback
- * ([method] `browser`), or a Claude page at [url] whose code is pasted back
- * ([acceptsCode]). The tokens stay on the server.
+ * or ChatGPT's own page at [url] that comes back to this phone's loopback
+ * ([method] `browser`). The tokens stay on the server.
  */
 data class CloudSignIn(
     val id: String,
@@ -112,7 +117,6 @@ data class CloudSignIn(
     val status: Status,
     val url: String? = null,
     val userCode: String? = null,
-    val acceptsCode: Boolean = false,
     val expiresAt: Long? = null,
     val errorCode: String? = null,
     val errorMessage: String? = null,
@@ -145,7 +149,6 @@ data class CloudSignIn(
                 },
                 url = authorization?.get("url").str,
                 userCode = authorization?.get("userCode").str,
-                acceptsCode = authorization?.get("acceptsCode").bool == true,
                 expiresAt = authorization?.get("expiresAt").num?.toLong(),
                 errorCode = error?.get("code").str,
                 errorMessage = error?.get("message").str ?: operation["message"].str.takeIf { error != null },
@@ -157,15 +160,14 @@ data class CloudSignIn(
 
 /**
  * What a server lets people add (contract v1.5, `capabilities` beside the
- * connections). A server that doesn't say yet offers API keys, the
- * sign-ins `/v0/provider-clis` lists, and no setup token.
+ * connections). Where a server doesn't say, or can't be read, everything
+ * the app knows is offered ([Permissive]): the server refuses what it
+ * can't do. Claude connects only through a setup token or an API key.
  */
 data class CloudCapabilities(
     val apiKeys: Boolean,
     val claudeSetupToken: Boolean,
     val codexSignIn: Boolean,
-    /** Claude's plan signed in on its page, its code pasted back (desktop's `claudeSignIn`). */
-    val claudeSignIn: Boolean = false,
 ) {
     companion object {
         fun parse(json: JsonObject?): CloudCapabilities? = json?.let {
@@ -173,30 +175,63 @@ data class CloudCapabilities(
                 apiKeys = it["apiKeys"].bool == true,
                 claudeSetupToken = it["claudeSetupToken"].bool == true,
                 codexSignIn = it["codexSignIn"].bool == true,
-                claudeSignIn = it["claudeSignIn"].bool == true,
             )
         }
 
-        /** Before `capabilities`: by the sign-ins listed ([CloudProviders.signIns]). */
-        fun listed(signIns: Set<String>) = CloudCapabilities(
-            apiKeys = true,
-            claudeSetupToken = false,
-            codexSignIn = CloudProviders.CODEX in signIns,
-            claudeSignIn = CloudProviders.CLAUDE in signIns,
-        )
+        /** Every way the app knows, until or unless the server says otherwise (Kirill, 2026-12-15). */
+        val Permissive = CloudCapabilities(apiKeys = true, claudeSetupToken = true, codexSignIn = true)
     }
-
-    /**
-     * With Claude's plan offered where the server lists its sign-in, as
-     * desktop reads it, and ChatGPT's only where a phone can finish it: the
-     * server says where its browser sign-in comes back ([CloudProviders.phoneSignIns]).
-     */
-    fun withSignIns(signIns: Set<String>): CloudCapabilities =
-        copy(codexSignIn = codexSignIn && CloudProviders.CODEX in signIns, claudeSignIn = claudeSignIn || CloudProviders.CLAUDE in signIns)
 }
 
-/** `GET /v0/cloud/providers`: the connections, and what may be added where the server says. */
-data class CloudProviderList(val connections: List<CloudConnection>, val capabilities: CloudCapabilities?)
+/**
+ * A plugin's models a manager may offer everyone on the server
+ * (`pluginProviders[]` of `GET /v0/cloud/providers`): [models] is what the
+ * plugin serves, [modelIds] those chosen for the picker; none chosen, it is
+ * not added yet.
+ */
+data class PluginProvider(
+    val id: String,
+    val name: String,
+    val pluginId: String,
+    val pluginName: String,
+    val models: List<Model>,
+    val modelIds: List<String>,
+    val canManage: Boolean,
+    val image: PluginImage? = null,
+    val group: ProviderGroup? = null,
+) {
+    data class Model(val id: String, val name: String, val contextWindow: Long? = null)
+
+    val added: Boolean get() = modelIds.isNotEmpty()
+
+    companion object {
+        fun parse(json: JsonObject): PluginProvider? {
+            val id = json["id"].str?.takeIf { it.isNotEmpty() } ?: return null
+            val name = json["name"].str?.takeIf { it.isNotBlank() } ?: id
+            return PluginProvider(
+                id = id,
+                name = name,
+                pluginId = json["pluginId"].str.orEmpty(),
+                pluginName = json["pluginName"].str?.takeIf { it.isNotBlank() } ?: name,
+                models = json["models"].arr.orEmpty().mapNotNull { it.obj }.mapNotNull { model ->
+                    val modelId = model["id"].str?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                    Model(modelId, model["name"].str?.takeIf { it.isNotBlank() } ?: modelId, model["contextWindow"].num?.toLong())
+                },
+                modelIds = json["modelIds"].strings.orEmpty(),
+                canManage = json["canManage"].bool == true,
+                image = ClusterPlugins.image(json["image"]),
+                group = ProviderGroup.parse(json["group"]),
+            )
+        }
+    }
+}
+
+/** `GET /v0/cloud/providers`: the connections, what may be added where the server says, and the plugins' providers. */
+data class CloudProviderList(
+    val connections: List<CloudConnection>,
+    val capabilities: CloudCapabilities?,
+    val pluginProviders: List<PluginProvider> = emptyList(),
+)
 
 /** Where something added is kept: the person's own connection, or the server's default for its vendor. */
 enum class CloudDestination(val id: String) {
@@ -314,12 +349,27 @@ object CloudProviders {
         return CloudProviderList(
             answer["providers"].arr.orEmpty().mapNotNull { it.obj }.mapNotNull(CloudConnection::parse),
             CloudCapabilities.parse(answer["capabilities"].obj),
+            answer["pluginProviders"].arr.orEmpty().mapNotNull { it.obj }.mapNotNull(PluginProvider::parse),
         )
     }
 
-    /** What this server lets people add: its own word, else what [signIns] lists. */
+    /**
+     * Offers plugin provider [id]'s [modelIds] to everyone on the server
+     * (`PUT /v0/cloud/providers/plugins/:id`); none takes it out of the
+     * picker, the plugin staying installed. The provider as it is now.
+     */
+    suspend fun setPluginModels(client: AgentClient, id: String, modelIds: List<String>): PluginProvider? = refusals {
+        val answer = client.decode<JsonObject>(
+            "PUT",
+            "/v0/cloud/providers/plugins/${AgentClient.escape(id)}",
+            buildJsonObject { put("modelIds", kotlinx.serialization.json.buildJsonArray { modelIds.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }) },
+        )
+        answer["provider"].obj?.let(PluginProvider::parse)
+    }
+
+    /** What this server lets people add: its own word, else [CloudCapabilities.Permissive]. */
     suspend fun capabilities(client: AgentClient): CloudCapabilities =
-        read(client).capabilities ?: CloudCapabilities.listed(signIns(client))
+        read(client).capabilities ?: CloudCapabilities.Permissive
 
     /**
      * Checks [secret] (an API key, or a Claude setup token as `oauth_token`)
@@ -365,19 +415,6 @@ object CloudProviders {
         if (e.status == 404 || e.status == 501) null else throw e
     }
 
-    /**
-     * The sign-ins a phone can finish here: [signIns], but `codex` only
-     * where its browser sign-in says where it comes back ([CloudLoopback]):
-     * a phone has no device code.
-     */
-    suspend fun phoneSignIns(client: AgentClient): Set<String> = try {
-        client.decode<JsonObject>("GET", "/v0/provider-clis")["providerClis"].arr.orEmpty().mapNotNull { it.obj }
-            .filter { it["id"].str != CODEX || CloudLoopback.parse(it) != null }
-            .mapNotNull { it["id"].str }.toSet()
-    } catch (e: AgentApiException) {
-        if (e.status == 404 || e.status == 501) emptySet() else throw e
-    }
-
     /** AWS access keys as a credential's secret: the JSON text Happy Cloud reads them from. */
     fun awsKeys(accessKeyId: String, secretAccessKey: String, region: String?): String = buildJsonObject {
         put("accessKeyId", accessKeyId.trim())
@@ -407,25 +444,20 @@ object CloudProviders {
 
     private val CUSTOM_PROTOCOLS = setOf("openai_responses", "openai_chat", "anthropic_messages")
 
-    /** The CLI a vendor signs in with: `codex` for ChatGPT, `claude` for Claude. */
-    fun cli(vendor: String): String = if (vendor == OPENAI) CODEX else CLAUDE
-
     /**
-     * Starts [vendor]'s sign-in into [destination]: for ChatGPT its page,
-     * coming back to [loopbackPort] where this phone listens; a browser page
-     * and a pasted code for Claude.
+     * Starts ChatGPT's sign-in into [destination]: its page, coming back to
+     * [loopbackPort] where this phone listens, or a device code without one.
      */
-    suspend fun startSignIn(client: AgentClient, vendor: String, destination: CloudDestination, loopbackPort: Int? = null): CloudSignIn = refusals {
-        val cli = cli(vendor)
+    suspend fun startSignIn(client: AgentClient, destination: CloudDestination, loopbackPort: Int? = null): CloudSignIn = refusals {
         val answer = client.decode<JsonObject>(
             "POST",
-            "/v0/provider-clis/$cli/sign-in",
+            "/v0/provider-clis/$CODEX/sign-in",
             buildJsonObject {
-                put("method", if (cli == CODEX && loopbackPort == null) "device" else "browser")
-                if (cli == CODEX && loopbackPort != null) put("loopbackPort", loopbackPort)
+                put("method", if (loopbackPort == null) "device" else "browser")
+                if (loopbackPort != null) put("loopbackPort", loopbackPort)
                 put("target", buildJsonObject {
                     if (destination == CloudDestination.Private) put("scope", "private")
-                    else put("providerId", if (cli == CODEX) "codex" else "claude-code")
+                    else put("providerId", "codex")
                 })
                 put("mutationId", AgentClient.newId())
             },
@@ -436,20 +468,6 @@ object CloudProviders {
     /** [cli]'s operation as it stands now; null when it has none. */
     suspend fun signIn(client: AgentClient, cli: String): CloudSignIn? = refusals {
         CloudSignIn.parse(client.decode<JsonObject>("GET", "/v0/provider-clis/$cli"))
-    }
-
-    /** Claude's pasted code, which the server exchanges itself; never stored or logged here. */
-    suspend fun sendCode(client: AgentClient, code: String): CloudSignIn? = refusals {
-        CloudSignIn.parse(
-            client.decode<JsonObject>(
-                "POST",
-                "/v0/provider-clis/$CLAUDE/sign-in/code",
-                buildJsonObject {
-                    put("code", code.trim())
-                    put("mutationId", AgentClient.newId())
-                },
-            ),
-        )
     }
 
     /**
@@ -480,8 +498,9 @@ object CloudProviders {
     fun container(destination: CloudDestination, vendor: String): String =
         if (destination == CloudDestination.Private) CloudConnection.PRIVATE else vendor
 
-    /** Events after which the connections may have changed: a credential stored or removed, a sign-in done, and every reconnect. */
-    fun changes(event: AgentEvent): Boolean = event.type == AgentEvent.HELLO || event.type == "config.updated" || event.type == "provider_cli.updated"
+    /** Events after which the connections may have changed: a credential stored or removed, a sign-in done, a plugin changed, and every reconnect. */
+    fun changes(event: AgentEvent): Boolean = event.type == AgentEvent.HELLO || event.type == "config.updated" || event.type == "provider_cli.updated" ||
+        event.type == "plugins.changed"
 
     /**
      * Defines the team's own endpoint [draft] with its key (`PUT
@@ -551,31 +570,31 @@ object CloudProviders {
 
 /**
  * A server's connections as a screen shows them: read at once, and again on
- * every event that may change them ([CloudProviders.changes]); with what
- * the server lets people add: its `capabilities`, or until it sends them,
- * the sign-ins `/v0/provider-clis` lists, read once.
+ * every event that may change them ([CloudProviders.changes]); a failed
+ * read is tried again after [retryMillis], doubling, up to [retries] times.
+ * What the server lets people add is its `capabilities` beside them, else
+ * [CloudCapabilities.Permissive]: null only before the first answer.
  */
 class CloudProvidersSource(
     private val read: suspend () -> CloudProviderList,
-    private val readSignIns: suspend () -> Set<String>,
     events: kotlinx.coroutines.flow.SharedFlow<AgentEvent>,
     private val scope: kotlinx.coroutines.CoroutineScope,
     /** The team's own endpoints, counted ([CloudProviders.customCount]) with each read; none asked for when null. */
     private val readCustom: (suspend () -> Int)? = null,
+    private val retries: Int = 3,
+    private val retryMillis: Long = 1_000,
 ) {
     sealed interface State {
         data object Loading : State
-        data class Loaded(val connections: List<CloudConnection>) : State
+        data class Loaded(val connections: List<CloudConnection>, val pluginProviders: List<PluginProvider> = emptyList()) : State
         data object Failed : State
     }
 
     private val state = kotlinx.coroutines.flow.MutableStateFlow<State>(State.Loading)
     val connections: kotlinx.coroutines.flow.StateFlow<State> = state
 
-    private var reported: CloudCapabilities? = null
-    private var listed: Set<String>? = null
     private val capabilityState = kotlinx.coroutines.flow.MutableStateFlow<CloudCapabilities?>(null)
-    /** What may be added here; null until known. */
+    /** What may be added here; null until the first answer, [CloudCapabilities.Permissive] where there is none. */
     val capabilities: kotlinx.coroutines.flow.StateFlow<CloudCapabilities?> = capabilityState
 
     private val customState = kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -587,16 +606,6 @@ class CloudProvidersSource(
             events.collect { if (CloudProviders.changes(it)) reload() }
         }
         scope.launch { reload() }
-        scope.launch {
-            listed = try {
-                readSignIns()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptySet()
-            }
-            capabilityState.value = (reported ?: CloudCapabilities.listed(listed.orEmpty())).withSignIns(listed.orEmpty())
-        }
     }
 
     fun retry() {
@@ -615,17 +624,24 @@ class CloudProvidersSource(
                 }
             }
         }
-        state.value = try {
-            val list = read()
-            reported = list.capabilities
-            // Only once the sign-ins are known: what a sheet offers never changes under it.
-            listed?.let { signIns -> capabilityState.value = (reported ?: CloudCapabilities.listed(signIns)).withSignIns(signIns) }
-            State.Loaded(list.connections)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            state.value.takeIf { it is State.Loaded } ?: State.Failed
+        var wait = retryMillis
+        for (attempt in 0..retries) {
+            try {
+                val list = read()
+                capabilityState.value = list.capabilities ?: CloudCapabilities.Permissive
+                state.value = State.Loaded(list.connections, list.pluginProviders)
+                return
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (attempt < retries) {
+                    kotlinx.coroutines.delay(wait)
+                    wait *= 2
+                }
+            }
         }
+        if (capabilityState.value == null) capabilityState.value = CloudCapabilities.Permissive
+        state.value = state.value.takeIf { it is State.Loaded } ?: State.Failed
     }
 }
 
@@ -633,7 +649,6 @@ class CloudProvidersSource(
 interface CloudSignInHandle {
     val current: kotlinx.coroutines.flow.StateFlow<CloudSignInRun.State>
     fun start()
-    fun sendCode(code: String)
     /** The app back in front while ChatGPT's page was open: closed without a callback, it is cancelled. */
     fun browserClosed() {}
     /** A failure seen (its dialog closed): ChatGPT's button is back as it was. */
@@ -642,7 +657,7 @@ interface CloudSignInHandle {
 }
 
 /**
- * One subscription sign-in from start to its end, as its screen follows
+ * One ChatGPT sign-in from start to its end, as its screen follows
  * it: started, then read every [pollMillis] until it succeeds, fails or is
  * cancelled. Left before then, [close] cancels it on the server.
  *
@@ -656,7 +671,6 @@ interface CloudSignInHandle {
 class CloudSignInRun(
     private val client: AgentClient,
     private val scope: kotlinx.coroutines.CoroutineScope,
-    val vendor: String,
     private val destination: CloudDestination,
     private val pollMillis: Long = 3_000,
     /** Where leaving's cancel is sent from: it outlives [scope], which goes with the page. */
@@ -673,15 +687,10 @@ class CloudSignInRun(
         /** Not started: ChatGPT's button, before its tap. */
         data object Idle : State
         data object Starting : State
-        /**
-         * ChatGPT's page at [url] ([browser]), which calls the app back, or
-         * Claude's page whose code is pasted here ([acceptsCode]).
-         */
+        /** ChatGPT's page at [url] ([browser]), which calls the app back. */
         data class Waiting(
             val url: String?,
             val userCode: String?,
-            val acceptsCode: Boolean,
-            val sendingCode: Boolean = false,
             val browser: Boolean = false,
         ) : State
         data object Done : State
@@ -691,7 +700,6 @@ class CloudSignInRun(
 
     private val state = kotlinx.coroutines.flow.MutableStateFlow<State>(State.Idle)
     override val current: kotlinx.coroutines.flow.StateFlow<State> = state
-    private val cli = CloudProviders.cli(vendor)
     private var operation: String? = null
     private var job: kotlinx.coroutines.Job? = null
     private var listener: LoopbackListener? = null
@@ -702,26 +710,22 @@ class CloudSignInRun(
     override fun start() {
         job?.cancel()
         closeListener()
+        operation = null
         called = false
         state.value = State.Starting
         job = scope.launch {
             try {
-                val bound = if (cli == CloudProviders.CODEX) listen() ?: throw CloudProviderException(UNAVAILABLE, "") else null
-                val started = CloudProviders.startSignIn(client, vendor, destination, bound?.port)
+                val bound = listen() ?: throw CloudProviderException(UNAVAILABLE, "")
+                val started = CloudProviders.startSignIn(client, destination, bound.port)
                 operation = started.id
-                if (bound != null) {
-                    if (!started.browser && !started.finished) {
-                        // A server that answered with something a phone can't finish.
-                        cancelOnServer()
-                        throw CloudProviderException(UNAVAILABLE, "")
-                    }
-                    awaitCallback(started, bound)
-                }
-                show(started)
-                while (state.value !is State.Done && state.value !is State.Failed) {
+                val ready = browserReady(started)
+                if (!ready.finished) awaitCallback(ready, bound)
+                show(ready)
+                while (state.value is State.Starting || state.value is State.Waiting) {
                     kotlinx.coroutines.delay(pollMillis)
+                    if (state.value !is State.Starting && state.value !is State.Waiting) break
                     try {
-                        CloudProviders.signIn(client, cli)?.takeIf { it.id == operation }?.let(::show)
+                        CloudProviders.signIn(client, CloudProviders.CODEX)?.takeIf { it.id == operation }?.let(::show)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: CloudProviderException) {
@@ -733,8 +737,10 @@ class CloudSignInRun(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: CloudProviderException) {
+                trace("Sign-in refused or unavailable")
                 state.value = State.Failed(e.kind, e.message.takeIf { it.isNotBlank() })
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                trace("Sign-in failed: ${e.javaClass.simpleName}")
                 state.value = State.Failed(null, null)
             } finally {
                 closeListener()
@@ -744,17 +750,62 @@ class CloudSignInRun(
         }
     }
 
+    private fun trace(event: String) {
+        callbacks?.trace(event)
+    }
+
+    /** The start may acknowledge a running operation before it has an authorization.
+     * Keep the same socket and poll that operation until we can arm its callback once. */
+    private suspend fun browserReady(started: CloudSignIn): CloudSignIn {
+        var current = started
+        val ready = kotlinx.coroutines.withTimeoutOrNull(30_000L) {
+            while (!current.finished && current.url.isNullOrBlank() && (current.method == null || current.browser)) {
+                trace("Awaiting authorization: ${current.status}")
+                kotlinx.coroutines.delay(pollMillis.coerceAtMost(1_000L))
+                val next = try {
+                    CloudProviders.signIn(client, CloudProviders.CODEX)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: CloudProviderException) {
+                    throw e
+                } catch (e: Exception) {
+                    trace("Startup poll failed: ${e.javaClass.simpleName}")
+                    continue
+                }
+                if (next?.id == started.id) current = next else trace("No matching operation yet")
+            }
+            current
+        }
+        if (ready == null || (!ready.finished && (!ready.browser || ready.url?.let(CloudLoopback::stateOf) == null))) {
+            trace(if (ready == null) "Startup timed out" else "Invalid authorization: browser=${ready.browser}, url=${ready.url != null}")
+            cancelOnServer()
+            throw CloudProviderException(UNAVAILABLE, "")
+        }
+        if (ready.finished) return ready
+        trace("Browser authorization ready")
+        return ready.copy(status = CloudSignIn.Status.Waiting)
+    }
+
     /** ChatGPT's loopback, bound on the first of its ports that is free; null where there is none. */
     private suspend fun listen(): LoopbackListener? {
         val callbacks = callbacks ?: return null
+        trace("Fetching callback configuration")
         val loopback = try {
             CloudProviders.codexLoopback(client)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            trace("Configuration request failed: ${e.javaClass.simpleName}")
             null
-        } ?: return null
-        return callbacks.bind(loopback)?.also { listener = it }
+        }
+        if (loopback == null) {
+            trace("No callback configuration")
+            return null
+        }
+        val bound = callbacks.bind(loopback)
+        trace(if (bound == null) "All callback ports unavailable" else "Listening on port ${bound.port}")
+        listener = bound
+        return bound
     }
 
     /**
@@ -777,6 +828,7 @@ class CloudSignInRun(
                 return@launch
             }
             called = true
+            trace("Callback received")
             forward(url)
         }
         started.expiresAt?.let { at ->
@@ -808,24 +860,6 @@ class CloudSignInRun(
             } catch (_: Exception) {
                 kotlinx.coroutines.delay(wait)
                 wait = (wait * 2).coerceAtMost(10_000)
-            }
-        }
-    }
-
-    /** Claude's pasted code; what comes of it arrives as the sign-in goes on. */
-    override fun sendCode(code: String) {
-        val waiting = state.value as? State.Waiting ?: return
-        if (code.isBlank() || waiting.sendingCode) return
-        state.value = waiting.copy(sendingCode = true)
-        scope.launch {
-            try {
-                CloudProviders.sendCode(client, code)?.takeIf { it.id == operation }?.let(::show)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: CloudProviderException) {
-                state.value = State.Failed(e.kind, e.message)
-            } catch (_: Exception) {
-                (state.value as? State.Waiting)?.let { state.value = it.copy(sendingCode = false) }
             }
         }
     }
@@ -863,9 +897,9 @@ class CloudSignInRun(
         if (operation == null) return
         leaving.launch {
             try {
-                CloudProviders.cancel(client, cli)
+                CloudProviders.cancel(client, CloudProviders.CODEX)
             } catch (e: Exception) {
-                android.util.Log.w("CloudSignIn", "Couldn't cancel the $cli sign-in: ${e.javaClass.simpleName}")
+                android.util.Log.w("CloudSignIn", "Couldn't cancel the ChatGPT sign-in: ${e.javaClass.simpleName}")
             }
         }
     }
@@ -876,16 +910,17 @@ class CloudSignInRun(
     }
 
     private fun show(signIn: CloudSignIn) {
+        if (signIn.finished) trace("Operation finished: ${signIn.status}")
         if (signIn.status == CloudSignIn.Status.Succeeded && state.value !is State.Done) signedIn()
         val shown = state.value as? State.Waiting
         state.value = when (signIn.status) {
             CloudSignIn.Status.Succeeded -> State.Done
             CloudSignIn.Status.Failed -> State.Failed(signIn.errorCode, signIn.errorMessage)
             // Cancelled is the person's own doing: ChatGPT's button is back as before, with nothing said.
-            CloudSignIn.Status.Cancelled -> if (cli == CloudProviders.CODEX) State.Idle else State.Failed(CANCELLED, signIn.errorMessage)
-            // Exchanging a pasted code or a callback: the page stays as it is.
+            CloudSignIn.Status.Cancelled -> State.Idle
+            // Exchanging the callback: the page stays as it is.
             CloudSignIn.Status.Running -> shown ?: State.Starting
-            CloudSignIn.Status.Waiting -> State.Waiting(signIn.url, signIn.userCode, signIn.acceptsCode, browser = signIn.browser)
+            CloudSignIn.Status.Waiting -> State.Waiting(signIn.url, signIn.userCode, browser = signIn.browser)
         }
         if (signIn.finished) closeListener()
     }
@@ -893,7 +928,6 @@ class CloudSignInRun(
     companion object {
         /** ChatGPT can't sign in on this phone now: the server offers no loopback, or none of its ports is free. */
         const val UNAVAILABLE = "unavailable_on_phone"
-        const val CANCELLED = "cancelled"
         private const val CONFLICT = "conflict"
 
         /** A page's scope is cancelled as it goes; a sign-in left open would keep waiting on the server. */

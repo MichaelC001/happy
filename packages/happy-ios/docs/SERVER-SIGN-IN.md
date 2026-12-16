@@ -749,11 +749,16 @@ split contract (v1, frozen 2026-11-15).
   and has no Skip for now (Connect your AI no longer offers "Set up AI on
   your computer", Steve, 2026-12-14); once the computer is signed in the phone passes over
   AI, which is set up on the computer, and keeps that per server
-  (`OnboardingCache.computerSignedIn`). With AI linked, Skip for now
-  goes on. It replaced handing the server's setup to the computer
+  (`OnboardingCache.computerSignedIn`). With AI linked it is optional,
+  titled Set up your computer (Steve, 2026-12-15), and Skip for now goes on. It replaced handing the server's setup to the computer
   (Continue setup on your computer with Continue on this phone): a
   server is never held for its computer now, and a mark an older build
   left is cleared when it opens (`SetupWait` is a pairing's alone).
+  Someone who already has a desktop never sees it (`Onboarding.hasDesktop`):
+  the server says Happy Desktop is signed in to it for them
+  (`desktopHandoff.desktop`), or, from a server that doesn't say, the
+  computer gate says one of their own computers runs work (`data.own`).
+  Their AI and the rest are set up there, as the server's gates say.
 
 ## Sign-in
 
@@ -1055,12 +1060,12 @@ exchange and at refresh, refresh-and-retry, a single shared refresh, the WebSock
 framing, and tunnel classification.
 
 `scripts/edge-sso-mock/server.mjs` plays the load balancer, the identity
-provider and the daemon in one Node process: HTTPS on 8443 (certificates
-from `certs.sh`) and the same on plain HTTP on 8444. Without a valid
+provider and the daemon in one Node process: HTTPS (certificates
+from `certs.sh`) and plain HTTP on separate assigned loopback ports. Without a valid
 bearer everything but discovery is a `302` to the IdP, CONNECT is a `405`
 HTML page, and `/control/expire`, `/control/revoke` and `/control/restore`
 expire every access token, end the SSO session, or let it sign in again.
-Access tokens are unsigned JWTs for `https://localhost:8443/`;
+Access tokens are unsigned JWTs for the assigned HTTPS origin;
 `/control/audience?aud=…` mints them for another server and
 `/control/split` advertises a token URL on another site (`/control/bind`
 undoes it).
@@ -1107,12 +1112,11 @@ that link's grammar too (`testTheServersLink`).
 `scripts/cloud-email-mock/server.mjs` plays the accounts service's email
 routes (`/v2/auth/email/*`, identity tokens; `/v1/auth/*` answers `410
 update_required`) and the API's session, `/token`, `/revoke`, servers
-list and the two invite calls over plain HTTP on 8790 (a fixed code,
+list and the two invite calls over plain HTTP on an assigned loopback port (a fixed code,
 `123456`; special addresses for each refusal; a `429` after three codes a
 minute or three wrong codes; an invite token's first letters pick a
 refusal). `scripts/cloud-email-mock/run-device-test.sh` (on a Mac) starts it
-and runs `CloudEmailSignInUITests` on a connected phone or a simulator
-(`DEVICE`) in the chat harness, whose `-cloudAccounts <origin>` sends the
+and runs `CloudEmailSignInUITests` on a fresh simulator in the chat harness, whose `-cloudAccounts <origin>` sends the
 welcome's sign-ins and the API's calls there, then exports the
 screenshots. Its second test opens an invite (`-cloudScreen invite
 -cloudName happy://cloud/join#<token>`), signs in by email with the code
@@ -1130,10 +1134,10 @@ formatting, and every malformed form. `ScanRouteTests` routes it from any
 scan.
 
 - `EdgeMockInteropTests` runs the real code flow, rotation, an edge
-  refusal and a WebSocket tunnel against it: start the mock, then
-  `HAPPY_EDGE_MOCK_PORT=8444 swift test --filter EdgeMockInteropTests`.
+  refusal and a WebSocket tunnel against it. Run
+  `scripts/run-mock-test.sh edge-sso-mock swift test --filter EdgeMockInteropTests`.
 - `scripts/edge-sso-mock/run-ui-test.sh` (on a Mac) runs
-  `ServerSignInUITests` in a freshly erased simulator that trusts the
+  `ServerSignInUITests` in a new simulator that trusts the
   mock's CA. The
   simulator has no camera, so each launch hands the scanner its code with
   `HAPPY_SIMULATED_SCAN` (debug builds only). A code under a path prefix is

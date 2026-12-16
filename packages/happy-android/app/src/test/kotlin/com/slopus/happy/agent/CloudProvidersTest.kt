@@ -84,46 +84,44 @@ class CloudProvidersTest {
     }
 
     @Test
-    fun whatMayBeAddedIsTheServersWordElseTheListedSignIns() = runBlocking {
+    fun whatMayBeAddedIsTheServersWordElseEverything() = runBlocking {
         val said = AgentClient(Server(mapOf("GET /v0/cloud/providers" to listOf(200 to """{"providers":[],"capabilities":{"apiKeys":true,"claudeSetupToken":true,"codexSignIn":false,"claudeSignIn":true}}"""))), "t")
-        assertEquals(CloudCapabilities(apiKeys = true, claudeSetupToken = true, codexSignIn = false, claudeSignIn = true), CloudProviders.capabilities(said))
-        val silent = AgentClient(
-            Server(
-                mapOf(
-                    "GET /v0/cloud/providers" to listOf(200 to listing),
-                    "GET /v0/provider-clis" to listOf(200 to """{"providerClis":[{"id":"codex"},{"id":"claude"}]}"""),
-                ),
-            ),
-            "t",
-        )
-        assertEquals(CloudCapabilities(apiKeys = true, claudeSetupToken = false, codexSignIn = true, claudeSignIn = true), CloudProviders.capabilities(silent))
+        assertEquals(CloudCapabilities(apiKeys = true, claudeSetupToken = true, codexSignIn = false), CloudProviders.capabilities(said))
+        val silent = AgentClient(Server(mapOf("GET /v0/cloud/providers" to listOf(200 to listing))), "t")
+        assertEquals(CloudCapabilities.Permissive, CloudProviders.capabilities(silent))
     }
 
     @Test
-    fun chatGptsPlanIsOfferedOnAPhoneOnlyWhereItsBrowserSignInComesBack() = runTest {
-        val older = """{"providerClis":[{"id":"codex","signIn":{"methods":["device"]}},{"id":"claude"}]}"""
-        assertEquals(setOf("claude"), CloudProviders.phoneSignIns(AgentClient(Server(mapOf("GET /v0/provider-clis" to listOf(200 to older))), "t")))
-        assertEquals(setOf("codex", "claude"), CloudProviders.phoneSignIns(AgentClient(Server(mapOf("GET /v0/provider-clis" to listOf(200 to clis))), "t")))
-        val said = CloudCapabilities(apiKeys = true, claudeSetupToken = false, codexSignIn = true)
-        assertFalse(said.withSignIns(setOf("claude")).codexSignIn)
-        assertTrue(said.withSignIns(setOf("codex")).codexSignIn)
-        // The source says nothing until it knows, so a sheet never changes under the person.
-        for ((answer, offered) in listOf(older to false, clis to true)) {
-            val server = Server(
-                mapOf(
-                    "GET /v0/cloud/providers" to listOf(200 to """{"providers":[],"capabilities":{"apiKeys":true,"claudeSetupToken":false,"codexSignIn":true}}"""),
-                    "GET /v0/provider-clis" to listOf(200 to answer),
+    fun theSourceReadsOnlyTheProvidersAndTriesAgainThenOffersEverything() = runTest {
+        val server = Server(
+            mapOf(
+                "GET /v0/cloud/providers" to listOf(
+                    500 to """{"error":"internal","code":"internal"}""",
+                    200 to """{"providers":[],"capabilities":{"apiKeys":true,"claudeSetupToken":false,"codexSignIn":true}}""",
                 ),
-            )
-            val client = AgentClient(server, "t")
-            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-            val source = CloudProvidersSource({ CloudProviders.read(client) }, { CloudProviders.phoneSignIns(client) }, kotlinx.coroutines.flow.MutableSharedFlow(), scope)
-            assertEquals(null, source.capabilities.value)
-            runCurrent()
-            assertEquals(offered, source.capabilities.value!!.codexSignIn)
-            assertTrue(source.capabilities.value!!.apiKeys)
-            scope.cancel()
-        }
+            ),
+        )
+        val client = AgentClient(server, "t")
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val source = CloudProvidersSource({ CloudProviders.read(client) }, kotlinx.coroutines.flow.MutableSharedFlow(), scope)
+        runCurrent()
+        // The first read failed: nothing said yet, tried again in a second.
+        assertEquals(null, source.capabilities.value)
+        advanceTimeBy(1_001)
+        assertEquals(CloudCapabilities(apiKeys = true, claudeSetupToken = false, codexSignIn = true), source.capabilities.value)
+        assertTrue(source.connections.value is CloudProvidersSource.State.Loaded)
+        assertEquals(listOf("GET /v0/cloud/providers", "GET /v0/cloud/providers"), server.asked.map { it.first })
+        scope.cancel()
+
+        // Never readable: everything the app knows, once the tries are spent.
+        val down = Server(mapOf("GET /v0/cloud/providers" to listOf(500 to """{"error":"internal","code":"internal"}""")))
+        val failing = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val failed = CloudProvidersSource({ CloudProviders.read(AgentClient(down, "t")) }, kotlinx.coroutines.flow.MutableSharedFlow(), failing)
+        advanceTimeBy(7_001)
+        assertEquals(CloudCapabilities.Permissive, failed.capabilities.value)
+        assertEquals(CloudProvidersSource.State.Failed, failed.connections.value)
+        assertEquals(4, down.asked.size)
+        failing.cancel()
     }
 
     @Test
@@ -132,53 +130,6 @@ class CloudProvidersTest {
         assertEquals(emptySet<String>(), CloudProviders.signIns(client))
         val live = AgentClient(Server(mapOf("GET /v0/provider-clis" to listOf(200 to """{"providerClis":[{"id":"codex"},{"id":"claude"}]}"""))), "t")
         assertEquals(setOf("codex", "claude"), CloudProviders.signIns(live))
-    }
-
-    @Test
-    fun claudesPastedCodeGoesToTheServerAndAnExpiredOneSaysSo() = runTest {
-        val browser = """{"method":"browser","url":"https://claude.com/cai/oauth/authorize?x=1","userCode":null,"acceptsCode":true,"expiresAt":1}"""
-        val server = Server(
-            mapOf(
-                "POST /v0/provider-clis/claude/sign-in" to listOf(200 to operation("waiting", browser)),
-                "GET /v0/provider-clis/claude" to listOf(200 to operation("waiting", browser)),
-                "POST /v0/provider-clis/claude/sign-in/code" to listOf(200 to operation("failed", error = """{"code":"expired","message":"The sign-in code expired. Start again."}""")),
-            ),
-        )
-        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudProviders.ANTHROPIC, CloudDestination.Private)
-        run.start()
-        runCurrent()
-        assertTrue((run.current.value as CloudSignInRun.State.Waiting).acceptsCode)
-        assertEquals("""{"scope":"private"}""", server.asked.first().second!!["target"].toString())
-        assertEquals("browser", server.asked.first().second!!["method"].toString().trim('"'))
-        run.sendCode("  pasted-code \n")
-        runCurrent()
-        val code = server.asked.first { it.first.endsWith("/sign-in/code") }.second!!
-        assertEquals("pasted-code", code["code"].toString().trim('"'))
-        assertEquals(CloudSignInRun.State.Failed("expired", "The sign-in code expired. Start again."), run.current.value)
-        scope.cancel()
-    }
-
-    @Test
-    fun leavingASignInUnderWayCancelsIt() = runTest {
-        val browser = """{"method":"browser","url":"https://claude.com/cai/oauth/authorize?x=1","userCode":null,"acceptsCode":true,"expiresAt":1}"""
-        val server = Server(
-            mapOf(
-                "POST /v0/provider-clis/claude/sign-in" to listOf(200 to operation("waiting", browser)),
-                "POST /v0/provider-clis/claude/cancel" to listOf(200 to operation("cancelled")),
-            ),
-        )
-        val page = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        val leaving = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        val run = CloudSignInRun(AgentClient(server, "t"), page, CloudProviders.ANTHROPIC, CloudDestination.Private, leaving = leaving)
-        run.start()
-        runCurrent()
-        // As a page goes: its effects end, then its scope.
-        run.close()
-        page.cancel()
-        runCurrent()
-        assertTrue(server.asked.any { it.first == "POST /v0/provider-clis/claude/cancel" })
-        leaving.cancel()
     }
 
     /** A loopback the test calls back itself; [bound] is every port it was asked to listen on. */
@@ -239,7 +190,7 @@ class CloudProvidersTest {
         )
         val callbacks = Callbacks()
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudProviders.OPENAI, CloudDestination.Team, callbacks = callbacks, now = { 0 })
+        val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudDestination.Team, callbacks = callbacks, now = { 0 })
         run.start()
         runCurrent()
         assertEquals(listOf("GET /v0/provider-clis", "POST /v0/provider-clis/codex/sign-in"), server.asked.map { it.first })
@@ -248,7 +199,7 @@ class CloudProvidersTest {
             """{"method":"browser","loopbackPort":1455,"target":{"providerId":"codex"}}""",
             JsonObject(server.asked[1].second!! - "mutationId").toString(),
         )
-        assertEquals(CloudSignInRun.State.Waiting(authorize, null, acceptsCode = false, browser = true), run.current.value)
+        assertEquals(CloudSignInRun.State.Waiting(authorize, null, browser = true), run.current.value)
         val listener = callbacks.listener!!
         assertEquals("st/a1", listener.awaited)
         listener.called.complete(callback)
@@ -264,12 +215,65 @@ class CloudProvidersTest {
     }
 
     @Test
+    fun chatGptKeepsThePortUntilTheSameOperationHasItsBrowserPage() = runTest {
+        val server = Server(mapOf(
+            "GET /v0/provider-clis" to listOf(200 to clis),
+            "POST /v0/provider-clis/codex/sign-in" to listOf(200 to operation("running")),
+            "GET /v0/provider-clis/codex" to listOf(
+                200 to operation("waiting", browser).replace("q1", "another"),
+                200 to operation("waiting"),
+                200 to operation("waiting", browser),
+            ),
+            "POST /v0/provider-clis/codex/sign-in/callback" to listOf(200 to operation("succeeded")),
+        ))
+        val callbacks = Callbacks()
+        val run = CloudSignInRun(AgentClient(server, "t"), backgroundScope, CloudDestination.Team,
+            pollMillis = 100, leaving = backgroundScope, callbacks = callbacks, now = { 0 })
+        run.start()
+        advanceTimeBy(250)
+        val listener = callbacks.listener!!
+        assertEquals(CloudSignInRun.State.Starting, run.current.value)
+        assertFalse(listener.closed)
+        assertEquals(null, listener.awaited)
+        advanceTimeBy(260)
+        assertEquals(CloudSignInRun.State.Waiting(authorize, null, browser = true), run.current.value)
+        assertEquals("st/a1", listener.awaited)
+        listener.called.complete(callback)
+        runCurrent()
+        assertEquals(CloudSignInRun.State.Done, run.current.value)
+        assertEquals(1, callbacks.bound.size)
+        assertEquals(1, server.asked.count { it.first.endsWith("/callback") })
+        assertTrue(server.asked.none { it.first.endsWith("/cancel") })
+        assertTrue(listener.closed)
+    }
+
+    @Test
+    fun aStartupThatNeverReturnsABrowserPageTimesOutAndReleasesThePort() = runTest {
+        val server = Server(mapOf(
+            "GET /v0/provider-clis" to listOf(200 to clis),
+            "POST /v0/provider-clis/codex/sign-in" to listOf(200 to operation("running")),
+            "GET /v0/provider-clis/codex" to listOf(200 to operation("running")),
+            "POST /v0/provider-clis/codex/cancel" to listOf(200 to operation("cancelled")),
+        ))
+        val callbacks = Callbacks()
+        val run = CloudSignInRun(AgentClient(server, "t"), backgroundScope, CloudDestination.Team,
+            leaving = backgroundScope, callbacks = callbacks)
+        run.start()
+        advanceTimeBy(3_001)
+        assertEquals(CloudSignInRun.State.Starting, run.current.value)
+        advanceTimeBy(30_000)
+        assertEquals(CloudSignInRun.State.Failed(CloudSignInRun.UNAVAILABLE, null), run.current.value)
+        assertTrue(callbacks.listener!!.closed)
+        assertEquals(1, server.asked.count { it.first.endsWith("/cancel") })
+    }
+
+    @Test
     fun withNoPortFreeOrAnOlderServerChatGptFailsWithoutStarting() = runTest {
         for ((clisAnswer, free) in listOf(clis to false, """{"providerClis":[{"id":"codex","signIn":{"methods":["device"]}}]}""" to true)) {
             val server = Server(mapOf("GET /v0/provider-clis" to listOf(200 to clisAnswer)))
             val callbacks = Callbacks(free)
             val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-            val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudProviders.OPENAI, CloudDestination.Private, callbacks = callbacks)
+            val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudDestination.Private, callbacks = callbacks)
             assertEquals(CloudSignInRun.State.Idle, run.current.value)
             run.start()
             runCurrent()
@@ -282,7 +286,7 @@ class CloudProvidersTest {
         // Without a listener at all, not even the loopback is asked for.
         val server = Server(emptyMap())
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudProviders.OPENAI, CloudDestination.Private)
+        val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudDestination.Private)
         run.start()
         runCurrent()
         assertTrue(server.asked.isEmpty())
@@ -303,7 +307,7 @@ class CloudProvidersTest {
         )
         val callbacks = Callbacks()
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudProviders.OPENAI, CloudDestination.Team, leaving = scope, callbacks = callbacks, now = { 0 })
+        val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudDestination.Team, leaving = scope, callbacks = callbacks, now = { 0 })
         run.start()
         runCurrent()
         callbacks.listener!!.called.complete(callback)
@@ -335,7 +339,7 @@ class CloudProvidersTest {
         )
         val callbacks = Callbacks()
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudProviders.OPENAI, CloudDestination.Team, leaving = scope, callbacks = callbacks, now = { 0 })
+        val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudDestination.Team, leaving = scope, callbacks = callbacks, now = { 0 })
         run.start()
         runCurrent()
         // Back with the callback still on its way: it comes within the grace, and nothing is cancelled.
@@ -371,7 +375,7 @@ class CloudProvidersTest {
         val leaving = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         val expiring = Callbacks()
         // `expiresAt` is 1,000,000: closed a million milliseconds from now.
-        val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudProviders.OPENAI, CloudDestination.Team, leaving = leaving, callbacks = expiring, now = { 0 })
+        val run = CloudSignInRun(AgentClient(server, "t"), scope, CloudDestination.Team, leaving = leaving, callbacks = expiring, now = { 0 })
         run.start()
         runCurrent()
         advanceTimeBy(999_000)
@@ -380,7 +384,7 @@ class CloudProvidersTest {
         assertTrue(expiring.listener!!.closed)
         run.close()
         val left = Callbacks()
-        val again = CloudSignInRun(AgentClient(server, "t"), scope, CloudProviders.OPENAI, CloudDestination.Team, leaving = leaving, callbacks = left, now = { 0 })
+        val again = CloudSignInRun(AgentClient(server, "t"), scope, CloudDestination.Team, leaving = leaving, callbacks = left, now = { 0 })
         again.start()
         runCurrent()
         again.close()
@@ -406,6 +410,54 @@ class CloudProvidersTest {
         val picked = catalog.pick(catalog.defaults!!, "private", "openai/gpt-6.1-terra")
         assertEquals("private", picked.providerId)
         assertEquals("medium", picked.effort)
+    }
+
+    @Test
+    fun pluginProvidersAndGroupsAreReadAndModelsChosenByPut() = runBlocking {
+        val group = """{"id":"plugin:acme","name":"Acme","kind":"plugin","image":{"digest":"acme-logo","mime":"image/png","thumbhash":"abc"}}"""
+        val acme = """{"id":"acme-inference","name":"Acme","pluginId":"acme","pluginName":"Acme AI",
+            "models":[{"id":"acme-inference/acme/rocket-2","name":"Acme Rocket 2","contextWindow":400000},{"id":"acme-inference/acme/turbo","name":"Acme Turbo"}],
+            "modelIds":%s,"canManage":true,"image":{"digest":"acme-logo","mime":"image/png","thumbhash":"abc"},"group":$group}"""
+        val server = Server(
+            mapOf(
+                "GET /v0/cloud/providers" to listOf(
+                    200 to """{"providers":[{"id":"codex","name":"Team","scope":"team","source":"tenant","vendors":["codex"],"models":["m"],"enabled":true,
+                        "group":{"id":"subscription:chatgpt","name":"ChatGPT","kind":"subscription"}}],"pluginProviders":[${acme.format("[]")}]}""",
+                ),
+                "PUT /v0/cloud/providers/plugins/acme-inference" to listOf(200 to """{"provider":${acme.format("[\"acme-inference/acme/turbo\"]")}}"""),
+            ),
+        )
+        val client = AgentClient(server, "t")
+        val list = CloudProviders.read(client)
+        assertEquals(com.slopus.happy.conversation.ProviderGroup("subscription:chatgpt", "ChatGPT", "subscription"), list.connections.single().group)
+        val provider = list.pluginProviders.single()
+        assertFalse(provider.added)
+        assertTrue(provider.canManage)
+        assertEquals("Acme AI", provider.pluginName)
+        assertEquals(listOf("Acme Rocket 2", "Acme Turbo"), provider.models.map { it.name })
+        assertEquals("/v0/plugins/images/acme-logo", provider.image?.path)
+        assertEquals("/v0/plugins/images/acme-logo", provider.group?.image?.path)
+        val saved = CloudProviders.setPluginModels(client, provider.id, listOf("acme-inference/acme/turbo"))
+        assertEquals("""{"modelIds":["acme-inference/acme/turbo"]}""", server.asked.last().second.toString())
+        assertEquals(listOf("acme-inference/acme/turbo"), saved?.modelIds)
+        // An older server sends none.
+        val older = Server(mapOf("GET /v0/cloud/providers" to listOf(200 to listing)))
+        assertTrue(CloudProviders.read(AgentClient(older, "t")).pluginProviders.isEmpty())
+        assertTrue(CloudProviders.changes(AgentEvent(null, "plugins.changed", kotlinx.serialization.json.JsonObject(emptyMap()))))
+    }
+
+    @Test
+    fun thePickerKeepsThePluginsProvidersBesideTheConnections() {
+        val config = Json.parseToJsonElement(
+            """{"config":{"models":{"m":{"name":"M"},"p":{"name":"P"}},
+               "providers":{
+                 "openai":{"type":"openai","models":[{"id":"m"}]},
+                 "happy-inference":{"name":"Happy","type":"happy","models":[{"id":"p"}],"group":{"id":"plugin:happy","name":"Happy","kind":"plugin"}}}}}""",
+        ).jsonObject
+        val connections = Json.parseToJsonElement(listing).jsonObject["providers"]!!.let { it as kotlinx.serialization.json.JsonArray }.map { CloudConnection.parse(it.jsonObject)!! }
+        val catalog = ModeCatalog.withConnections(ModeCatalog.parse(config), connections)
+        assertEquals(listOf("operator:openai", "private", "anthropic", "happy-inference"), catalog.providers.map { it.id })
+        assertEquals("plugin:happy", catalog.provider("happy-inference")!!.group?.id)
     }
 
     @Test

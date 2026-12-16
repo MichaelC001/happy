@@ -77,9 +77,39 @@ public struct ModelCatalog: Equatable, Sendable {
         }
     }
 
+    /// What the server groups a provider under in the pickers (`group`):
+    /// one section per group, titled with its name. Sections go
+    /// subscriptions, then API keys, then plugins.
+    public struct Group: Equatable, Sendable {
+        public enum Kind: String, Sendable { case subscription, api, plugin }
+
+        public var id: String
+        public var name: String
+        /// Nil for a kind this app doesn't know: it sorts after the rest.
+        public var kind: Kind?
+        public var image: PluginImage?
+
+        public init(id: String, name: String, kind: Kind?, image: PluginImage? = nil) {
+            self.id = id
+            self.name = name
+            self.kind = kind
+            self.image = image
+        }
+
+        /// A `group` object as the server sends it; nil without an id.
+        public init?(_ value: JSONValue?) {
+            guard let value, let id = value["id"]?.stringValue, !id.isEmpty else { return nil }
+            self.init(
+                id: id, name: value["name"]?.stringValue ?? id, kind: value["kind"]?.stringValue.flatMap(Kind.init(rawValue:)),
+                image: value["image"]?["digest"]?.stringValue.map { PluginImage(digest: $0, thumbhash: value["image"]?["thumbhash"]?.stringValue) }
+            )
+        }
+    }
+
     public struct Provider: Equatable, Sendable {
         public var id: String
-        /// The account's friendly name ("Current CLI"), when it has one.
+        /// What the server calls it ("Current CLI", "Happy"): the pickers'
+        /// heading for it, shown as it is. Its ID when it has none.
         public var name: String?
         /// The service it is an account of ("claude", "codex").
         public var type: String
@@ -90,11 +120,11 @@ public struct ModelCatalog: Equatable, Sendable {
         /// Its switched-on models the daemon keeps out of the pickers (a
         /// reference's `hidden`); a selection on one still works.
         public var hiddenModels: [String]
-        /// A Happy Cloud connection (desktop's `cloudPoolLabel`): grouped by
-        /// its vendor's family, and named on its heading only beside another.
-        public var cloud: Bool
+        /// The pickers' section it is in; nil from an older server: then
+        /// it is a section of its own.
+        public var group: Group?
 
-        public init(id: String, name: String?, type: String, enabled: Bool, hidden: Bool, models: [Model], hiddenModels: [String] = [], cloud: Bool = false) {
+        public init(id: String, name: String?, type: String, enabled: Bool, hidden: Bool, models: [Model], hiddenModels: [String] = [], group: Group? = nil) {
             self.id = id
             self.name = name
             self.type = type
@@ -102,7 +132,7 @@ public struct ModelCatalog: Equatable, Sendable {
             self.hidden = hidden
             self.models = models
             self.hiddenModels = hiddenModels
-            self.cloud = cloud
+            self.group = group
         }
 
         /// Switched off, or on with nothing to offer: its models can't be picked.
@@ -175,7 +205,8 @@ public struct ModelCatalog: Equatable, Sendable {
                     models: references.compactMap { reference in
                         reference["id"]?.stringValue.flatMap { model($0, reference) }
                     },
-                    hiddenModels: references.filter { $0["hidden"]?.boolValue == true }.compactMap { $0["id"]?.stringValue }
+                    hiddenModels: references.filter { $0["hidden"]?.boolValue == true }.compactMap { $0["id"]?.stringValue },
+                    group: Group(provider["group"])
                 )
             }
         )
@@ -248,10 +279,12 @@ public struct ModelCatalog: Equatable, Sendable {
 }
 
 /// Desktop's `happyAgentComposerModelControlProps`, flattened for a phone:
-/// the services (one per provider type) with their accounts in catalog
-/// order, the models each lists, and what is selected. Desktop nests the
-/// accounts in the model menu and the efforts as its second row; the phone
-/// shows Model, Provider and Effort as three pickers of their own.
+/// one section per group the server puts providers in (`Group`), titled
+/// with its name, subscriptions first, then API keys, then plugins, then
+/// each provider without a group on its own; its accounts are its
+/// providers, by their names, and it lists the models of the one shown.
+/// Desktop nests the efforts as its model menu's second row; the phone
+/// shows Model and Effort as pickers of their own.
 public struct ModelMenus: Equatable, Sendable {
     public struct Choice: Equatable, Sendable {
         public var id: String
@@ -282,9 +315,9 @@ public struct ModelMenus: Equatable, Sendable {
         /// The account whose models the service lists: the selected one when
         /// it is this service's, else the first that is switched on.
         public var account: String
-        /// Happy Cloud's connections (desktop's `omitSoleAccountName`): the
-        /// heading names an account only when there is a choice of them.
-        public var cloud = false
+        /// Its accounts pool their sign-ins (a subscription's), so which a
+        /// chat starts on is a choice; an older server's, without groups, too.
+        public var pools = true
 
         public var shown: Account? { accounts.first { $0.id == account } ?? accounts.first }
     }
@@ -308,6 +341,7 @@ public struct ModelMenus: Equatable, Sendable {
     public init(catalog: ModelCatalog, selection: AgentWire.Mode) {
         self.selection = selection
         var services: [Service] = []
+        var ranks: [String: Int] = [:]
         var current: Choice?
         for provider in catalog.providers {
             let choices = provider.models.map { Self.choice($0, disabled: provider.isDisabled) }
@@ -322,14 +356,15 @@ public struct ModelMenus: Equatable, Sendable {
             }
             guard !offered.isEmpty else { continue }
             let account = Account(id: provider.id, label: provider.name ?? provider.id, models: offered)
-            // Happy Cloud's connections group by their vendor's family (desktop's `serviceOf`).
-            let id = provider.cloud ? Self.family(provider.type) : provider.type
+            // The server's group, else the provider alone.
+            let id = provider.group?.id ?? provider.id
             if let index = services.firstIndex(where: { $0.id == id }) {
                 services[index].accounts.append(account)
                 if provider.id == selection.providerId { services[index].account = provider.id }
             } else {
-                let label = provider.cloud ? Self.familyName(id) : Self.serviceName(provider.type)
-                services.append(Service(id: id, label: label, accounts: [account], account: provider.id, cloud: provider.cloud))
+                services.append(Service(id: id, label: provider.group?.name ?? account.label, accounts: [account], account: provider.id,
+                                        pools: provider.group.map { $0.kind == .subscription } ?? true))
+                ranks[id] = Self.rank(provider.group)
             }
             // A switched-off account is listed, but a service opens on one that works.
             if let index = services.firstIndex(where: { $0.id == id }), !provider.isDisabled,
@@ -338,6 +373,8 @@ public struct ModelMenus: Equatable, Sendable {
                 services[index].account = provider.id
             }
         }
+        // Subscriptions, API keys, plugins, then the rest, each in the server's order.
+        services = services.enumerated().sorted { (ranks[$0.element.id] ?? 3, $0.offset) < (ranks[$1.element.id] ?? 3, $1.offset) }.map(\.element)
         let selected = catalog.provider(selection.providerId)
         // An account removed from the configuration still names its model.
         if current == nil, let model = catalog.models.first(where: { $0.id == selection.modelId }) {
@@ -352,6 +389,17 @@ public struct ModelMenus: Equatable, Sendable {
             notice = !selected.enabled ? .off(name) : selected.hidden ? .hidden : nil
         } else {
             notice = .removed(name)
+        }
+    }
+
+    /// Where a group's sections stand: subscriptions, API keys, plugins,
+    /// then a kind this app doesn't know and providers without a group.
+    static func rank(_ group: ModelCatalog.Group?) -> Int {
+        switch group?.kind {
+        case .subscription: 0
+        case .api: 1
+        case .plugin: 2
+        case nil: 3
         }
     }
 
@@ -399,29 +447,6 @@ public struct ModelMenus: Equatable, Sendable {
         case "grok": "Grok"
         default:
             type.split(whereSeparator: { $0 == "_" || $0 == "-" }).map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
-        }
-    }
-
-    /// The family a Happy Cloud vendor belongs to (desktop's `familyOf`):
-    /// Claude's subscription and API are one, ChatGPT's is OpenAI's.
-    public static func family(_ type: String) -> String {
-        switch type {
-        case "claude-code", "claude_code", "anthropic": "claude"
-        case "codex": "openai"
-        default: type
-        }
-    }
-
-    /// A family's name (desktop's `happyAgentServiceName`).
-    public static func familyName(_ family: String) -> String {
-        switch family {
-        case "claude": "Claude"
-        case "openai": "OpenAI"
-        case "anthropic": "Anthropic"
-        case "bedrock": "Amazon Bedrock"
-        case "grok": "Grok"
-        case "xai": "xAI"
-        default: serviceName(family)
         }
     }
 

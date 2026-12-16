@@ -145,7 +145,10 @@ final class CloudFlowDriver {
             begin(inPlaceOf: controller)
         }
         let home = await read()
-        if case .signedOut = screen { return }
+        if case .signedOut = screen {
+            Analytics.shared.cloudSignInCancelled(provider: method)
+            return
+        }
         CloudLastSignIn.remember(email: home?.account?.email, method: method)
         Analytics.shared.cloudSignedIn(listed: home?.servers.count, provider: method)
     }
@@ -233,9 +236,12 @@ final class CloudFlowDriver {
             if home.waitlist { return over(home, (top as? CloudWaitlistViewController).flatMap { $0.reserved == nil ? $0 : nil } ?? made(CloudWaitlistViewController(context: context, email: home.account?.email))) }
             return over(home, top as? CloudCreateViewController ?? made(CloudCreateViewController(context: context, first: home.servers.isEmpty)))
         case .connecting(let home, let server, _), .keeping(let home, let server, _):
-            // A handle just reserved: its form stays, spinning.
+            // A handle just reserved, or a server just made: its form stays, spinning.
             if let form = top as? CloudWaitlistViewController, form.reserved == nil { return over(home, form) }
+            if let form = top as? CloudCreateViewController { return over(home, form) }
             return over(home, connectingScreen(server))
+        case .entering(let home, _, _) where top is CloudCreateViewController:
+            return over(home, top!)
         case .entering(nil, _, _) where top is CloudWaitlistViewController:
             return [top].compactMap { $0 }
         case .entering(let home, let server, _), .failed(let home, let server):
@@ -295,8 +301,9 @@ final class CloudFlowDriver {
         case (let form as CloudCreateViewController, .naming(let home, let problem)):
             form.show(first: home.servers.isEmpty, busy: false)
             if let problem, answered { form.say(problem, why: why) }
-        case (let form as CloudCreateViewController, .creating(let home, _, _)):
-            form.show(first: home.servers.isEmpty, busy: true)
+        case (let form as CloudCreateViewController, _):
+            // Made and being opened: still spinning, until the server's first step.
+            form.show(first: screen.home?.servers.isEmpty ?? true, busy: true)
         case (let waitlist as CloudWaitlistViewController, .reserved(let home, let server, _)):
             if let email = home?.account?.email { waitlist.show(email: email, busy: false) }
             waitlist.join(server.server, connection: server.kept ?? entered[server.server.id])
@@ -417,6 +424,7 @@ final class CloudFlowDriver {
         } catch CloudAccountError.signInRequired where server.kept == nil {
             return (.expired, nil)
         } catch {
+            if server.kept == nil { joinFailed(error, server) }
             return (.failed, error)
         }
     }
@@ -435,8 +443,17 @@ final class CloudFlowDriver {
             }
             return (.ready, nil)
         } catch {
+            joinFailed(error, server)
             return (.failed, error)
         }
+    }
+
+    /// Joining `server` failed, past the person leaving it (its profile
+    /// left unsaved, the flow gone).
+    private func joinFailed(_ error: any Error, _ server: CloudFlowServer) {
+        if error is CloudScreens.NameNeeded || error is CancellationError { return }
+        if let origin = server.server.origin, OnboardingPresenter.created.contains(origin) { return }
+        Analytics.shared.cloudServerJoinFailed(error, invite: invited == server.server.id)
     }
 
     func keep(_ server: CloudFlowServer, with pass: CloudFlowPass, email: String?) async -> Answer {

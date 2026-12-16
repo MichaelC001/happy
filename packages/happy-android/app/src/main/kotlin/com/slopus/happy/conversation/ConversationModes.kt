@@ -7,6 +7,9 @@ import com.slopus.happy.chat.num
 import com.slopus.happy.chat.obj
 import com.slopus.happy.chat.str
 import com.slopus.happy.chat.strings
+import com.slopus.happy.plugins.ClusterPlugins
+import com.slopus.happy.plugins.PluginImage
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 
@@ -75,20 +78,33 @@ data class ModeProvider(
     val hidden: Boolean,
     val models: List<ModelChoice>,
     val hiddenModels: Set<String> = emptySet(),
-    /** A Happy Cloud connection's pool, which the picker names it by; none for a computer's own account. */
-    val pool: CloudPool? = null,
+    /** The picker's section it is listed under, as the server groups it; none from an older server. */
+    val group: ProviderGroup? = null,
 ) {
     /** Switched off, or on with nothing to offer: its models can't be picked. */
     val isDisabled: Boolean get() = !enabled || models.isEmpty()
 }
 
 /**
- * How the model picker names a Happy Cloud connection (desktop's
- * `cloudPoolLabel`): a connection the team named by its [name], a default one
- * (Claude Code, Codex…) as the team's or the reader's own, Team or Personal.
+ * A section of the model picker as the server names it (`group` on `/v0/config`'s
+ * providers and on `/v0/cloud/providers`' connections): its [id], the [name]
+ * its heading says, its [kind] (`subscription`, `api` or `plugin`), and for a
+ * plugin's, the plugin's picture.
  */
 @Immutable
-data class CloudPool(val name: String?, val team: Boolean)
+data class ProviderGroup(val id: String, val name: String, val kind: String, val image: PluginImage? = null) {
+    companion object {
+        const val SUBSCRIPTION = "subscription"
+        const val API = "api"
+        const val PLUGIN = "plugin"
+
+        fun parse(json: JsonElement?): ProviderGroup? {
+            val group = json.obj ?: return null
+            val id = group["id"].str?.takeIf { it.isNotEmpty() } ?: return null
+            return ProviderGroup(id, group["name"].str?.takeIf { it.isNotBlank() } ?: id, group["kind"].str.orEmpty(), ClusterPlugins.image(group["image"]))
+        }
+    }
+}
 
 /**
  * What a message can run with (API.md `GET /v0/config`): [models] is every
@@ -195,6 +211,7 @@ data class ModeCatalog(
                     hidden = provider["hidden"].bool ?: false,
                     models = refs.mapNotNull { ref -> ref["id"].str?.let { choice(providerId, shownName, type, it, ref) } },
                     hiddenModels = refs.filter { it["hidden"].bool == true }.mapNotNull { it["id"].str }.toSet(),
+                    group = ProviderGroup.parse(provider["group"]),
                 )
             }.orEmpty()
             val models = providers.filter { it.enabled && !it.hidden }.flatMap { it.models }
@@ -216,13 +233,14 @@ data class ModeCatalog(
         /**
          * [catalog] on a Happy Cloud server, whose pickers offer connections
          * (onboarding contract §1), not `/v0/config`'s vendors: each of
-         * [connections] is an account whose id goes out as the mode's
+         * [connections] is an account, under the name the server gives it, whose id goes out as the mode's
          * `providerId` exactly, with the models it lists as the computer
          * defines them. One that can't serve now is listed switched off. Each
          * model's speeds are the connection's own (`serviceTiers`), as
          * eligibility is per account; a server that doesn't send them leaves
-         * the model's own menu. The team's own endpoints are not connections:
-         * [catalog]'s entries for them follow, under their own ids.
+         * the model's own menu. The team's own endpoints and the server's
+         * plugin providers are not connections: [catalog]'s entries for them
+         * follow, under their own ids.
          */
         fun withConnections(catalog: ModeCatalog, connections: List<com.slopus.happy.agent.CloudConnection>): ModeCatalog {
             // The words the configuration gives each tier, wherever it names one.
@@ -238,7 +256,7 @@ data class ModeCatalog(
                     type = type,
                     enabled = connection.enabled,
                     hidden = false,
-                    pool = CloudPool(connection.name.takeIf { connection.id !in DEFAULT_CONNECTIONS }, team = connection.scope == "team"),
+                    group = connection.group,
                     models = connection.models.map { modelId ->
                         val choice = (catalog.defined[modelId] ?: ModelChoice("", "", null, modelId, modelId, emptyList(), null, emptyList()))
                             .copy(providerId = connection.id, providerName = connection.name, providerType = type)
@@ -248,7 +266,7 @@ data class ModeCatalog(
             }
             val ids = providers.map { it.id }.toSet()
             val endpoints = catalog.providers.filter {
-                it.type in ENDPOINT_TYPES && it.id !in ids && !it.id.startsWith("operator:")
+                it.id !in ids && (it.group?.kind == ProviderGroup.PLUGIN || (it.type in ENDPOINT_TYPES && !it.id.startsWith("operator:")))
             }
             val all = providers + endpoints
             return catalog.copy(models = all.filter { it.enabled }.flatMap { it.models }, providers = all)
@@ -256,16 +274,6 @@ data class ModeCatalog(
 
         /** The provider types of an endpoint a team defined itself, which is not a connection. */
         private val ENDPOINT_TYPES = setOf("openai_compatible", "anthropic_compatible")
-
-        /** Happy Cloud's own connections, which go by Team or Personal rather than their names (desktop's `DEFAULT_CONNECTION_IDS`). */
-        private val DEFAULT_CONNECTIONS = setOf("openai", "anthropic", "codex", "grok", "bedrock", "claude-code")
-
-        /** The model family a Happy Cloud connection's type serves, which the picker groups it under: Claude, not the CLI (desktop's `familyOf`). */
-        fun family(type: String): String = when (type) {
-            "claude-code", "claude_code", "anthropic" -> "claude"
-            "codex" -> "openai"
-            else -> type
-        }
 
         /** The service a provider type names ("Claude", "Codex"), titled when unknown. */
         fun providerName(type: String): String = when (type) {

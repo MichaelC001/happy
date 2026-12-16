@@ -1,6 +1,10 @@
 package com.slopus.happy.onboarding
 
 import com.slopus.happy.agent.AgentClient
+import com.slopus.happy.agent.CardSetup
+import com.slopus.happy.agent.Money
+import com.slopus.happy.agent.PaymentsUnavailable
+import com.slopus.happy.agent.Promotion
 import com.slopus.happy.connection.RequestCategory
 import com.slopus.happy.connection.Transport
 import com.slopus.happy.connection.TransportResponse
@@ -55,7 +59,7 @@ class CloudOnboardingTest {
         assertEquals("https://play.google.com/x", (onboarding.gate("mobileApp")!!.kind as Kind.MobileApp).playStoreUrl)
         assertEquals(Kind.PaymentMethod, onboarding.gate("paymentMethod")!!.kind)
         assertEquals(Status.Skipped, onboarding.gate("teammates")!!.status)
-        assertEquals(Kind.Computer, parse("""{"finished":false,"gates":[{"id":"computer","scope":"member","requirement":"required","status":"open","blocking":true,"canComplete":true,"data":{}}]}""").gates.single().kind)
+        assertEquals(Kind.Computer(), parse("""{"finished":false,"gates":[{"id":"computer","scope":"member","requirement":"required","status":"open","blocking":true,"canComplete":true,"data":{}}]}""").gates.single().kind)
     }
 
     @Test
@@ -121,6 +125,79 @@ class CloudOnboardingTest {
         assertEquals(listOf("POST /v0/onboarding/gates/teammates/skip", "POST /v0/onboarding/complete"), server.asked)
     }
 
+    /** Adding a card is a phone step (Steve, 2026-12-15), for an owner; buying credit is still a computer's. */
+    @Test
+    fun theCardIsAStepAndCreditIsPassedOver() {
+        val owner = parse("""{"finished":false,"gates":[
+            {"id":"payment","scope":"server","requirement":"optional","status":"open","blocking":false,"canComplete":true,"data":{}},
+            {"id":"paymentMethod","scope":"server","requirement":"optional","status":"open","blocking":false,"canComplete":true,"data":{"hasPaymentMethod":false}}
+        ]}""")
+        val plan = OnboardingPlan.of(owner)
+        assertEquals("paymentMethod", plan.current?.id)
+        assertEquals(listOf("paymentMethod"), plan.sequence)
+        assertEquals(Stance.Act, plan.stance)
+        assertTrue(plan.skippable)
+        // A member without payments.manage can't add one: an optional card is never their step.
+        val member = parse("""{"finished":false,"gates":[
+            {"id":"paymentMethod","scope":"server","requirement":"optional","status":"open","blocking":false,"canComplete":false,"data":{}}
+        ]}""")
+        assertNull(OnboardingPlan.of(member).current)
+        // Once the server has a card, the step on screen is done and Continue (or the step itself) leaves it.
+        val done = parse("""{"finished":true,"gates":[
+            {"id":"paymentMethod","scope":"server","requirement":"optional","status":"done","blocking":false,"canComplete":true,"data":{"hasPaymentMethod":true}}
+        ]}""")
+        assertTrue(OnboardingPlan.of(done, pinned = "paymentMethod").currentDone)
+    }
+
+    @Test
+    fun theCardBonusIsReadAndAnythingElseIsNone() = runBlocking {
+        val path = "GET /v0/promotions/card-bonus"
+        val available = Server(mapOf(path to (200 to """{"id":"card-bonus","title":"Card bonus","description":"d","howTo":"h",
+            "reward":{"credit":{"minor":1000,"currency":"usd"},"expiresInDays":30},"status":"available","claimedAt":null,"reason":null,"endsAt":null,
+            "headline":"$10 to try everything","perks":[{"emoji":"🎨","title":"Image generation","detail":"Nano Banana Pro, Seedream and more"},{"emoji":"🎬"},
+            {"emoji":"🌐","title":"External browsers"}]}""")))
+        val promotion = Promotion.read(AgentClient(available, "t"), Promotion.CARD_BONUS)!!
+        assertEquals(listOf(path), available.asked)
+        assertEquals(Promotion.Status.Available, promotion.status)
+        assertEquals(Promotion.Reward(Money(1000, "usd"), 30), promotion.reward)
+        assertEquals("$10 to try everything", promotion.headline)
+        // A perk without a title is left out; one without a detail keeps its title.
+        assertEquals(
+            listOf(Promotion.Perk("🎨", "Image generation", "Nano Banana Pro, Seedream and more"), Promotion.Perk("🌐", "External browsers", "")),
+            promotion.perks,
+        )
+        assertEquals("$10", promotion.reward.credit.short(java.util.Locale.US))
+        assertEquals("$12.50", Money(1250, "usd").short(java.util.Locale.US))
+        val claimed = Server(mapOf(path to (200 to """{"id":"card-bonus","reward":{"credit":{"minor":1000,"currency":"usd"},"expiresInDays":30},"status":"claimed","claimedAt":1765800000000}""")))
+        val read = Promotion.read(AgentClient(claimed, "t"), Promotion.CARD_BONUS)!!
+        assertEquals(1765800000000, read.claimedAt)
+        // An older server without the page's words: no headline, no perks.
+        assertEquals("", read.headline)
+        assertEquals(emptyList<Promotion.Perk>(), read.perks)
+        // Switched off, refused, or a status this build doesn't know: no promotion.
+        assertNull(Promotion.read(AgentClient(Server(mapOf(path to (404 to """{"code":"promotion_not_found"}"""))), "t"), Promotion.CARD_BONUS))
+        assertNull(Promotion.read(AgentClient(Server(mapOf(path to (500 to """{"code":"internal"}"""))), "t"), Promotion.CARD_BONUS))
+        assertNull(Promotion.read(AgentClient(Server(mapOf(path to (200 to """{"id":"card-bonus","reward":{"credit":{"minor":1000,"currency":"usd"},"expiresInDays":30},"status":"later"}"""))), "t"), Promotion.CARD_BONUS))
+    }
+
+    @Test
+    fun addingACardAsksStripesPageForTheApp() = runBlocking {
+        val setup = "POST /v0/payments/setup"
+        val server = Server(mapOf(setup to (200 to """{"url":"https://checkout.stripe.com/c/pay/x"}"""), "POST /v0/payments/sync" to (200 to "{}")))
+        val client = AgentClient(server, "t")
+        assertEquals("https://checkout.stripe.com/c/pay/x", CardSetup.start(client))
+        assertEquals("""{"returnTo":"app"}""", server.lastBody)
+        CardSetup.sync(client)
+        assertEquals(listOf(setup, "POST /v0/payments/sync"), server.asked)
+        // A server that takes no payments now leaves only Skip for now.
+        val off = Server(mapOf(setup to (503 to """{"error":"Payments are unavailable","code":"payments_unavailable"}""")))
+        try {
+            CardSetup.start(AgentClient(off, "t"))
+            fail()
+        } catch (_: PaymentsUnavailable) {
+        }
+    }
+
     @Test
     fun reclaimNamesOnlyTheGrantThePhoneSaw() = runBlocking {
         val path = "POST /v0/onboarding/desktop/cancel"
@@ -134,11 +211,66 @@ class CloudOnboardingTest {
     fun completeAnswersWhereTheServerLandsThePerson() = runBlocking {
         // Everyone, owner or member, lands on their own Chief of Staff conversation; `home` goes home.
         val chief = Server(mapOf("POST /v0/onboarding/complete" to (200 to """{"completed":true,"landOn":"chief","landingAgentId":"a-chief"}""")))
-        assertEquals("a-chief", OnboardingApi.complete(AgentClient(chief, "t")))
+        assertEquals("a-chief", OnboardingApi.complete(AgentClient(chief, "t")).agent)
         val home = Server(mapOf("POST /v0/onboarding/complete" to (200 to """{"completed":true,"landOn":"home"}""")))
-        assertNull(OnboardingApi.complete(AgentClient(home, "t")))
+        assertNull(OnboardingApi.complete(AgentClient(home, "t")).agent)
         // An agent with no `chief` landing is not one to open.
         val other = Server(mapOf("POST /v0/onboarding/complete" to (200 to """{"completed":true,"landOn":"joy","landingAgentId":"a-joy"}""")))
-        assertNull(OnboardingApi.complete(AgentClient(other, "t")))
+        assertNull(OnboardingApi.complete(AgentClient(other, "t")).agent)
     }
+
+    /**
+     * Signed in on the phone alone, with Happy Desktop already signed in to the server (its word,
+     * `desktop`), or, from a server that doesn't say, one of the person's own computers running work:
+     * no step asks them to set up a desktop. Nothing known of one, it still asks. As iOS's.
+     */
+    @Test
+    fun aPersonWithADesktopIsNeverAskedToSetOneUp() {
+        fun read(handoff: String, computer: String = "") = parse(
+            """{"finished":false,"desktopHandoff":$handoff,"gates":[
+              {"id":"teammates","scope":"member","requirement":"optional","status":"open","canComplete":true}$computer]}""",
+        )
+        val own = """,{"id":"computer","scope":"member","requirement":"optional","status":"done","canComplete":true,"data":{"own":true}}"""
+        val none = """,{"id":"computer","scope":"member","requirement":"optional","status":"open","canComplete":true,"data":{"own":false}}"""
+        listOf(
+            read("""{"state":"none","required":false,"desktop":true}""") to false,
+            read("""{"state":"none","required":true,"desktop":true}""") to false,
+            read("""{"state":"none","required":false,"desktop":true}""", none) to false,
+            read("""{"state":"none","required":false}""", own) to false,
+            read("""{"state":"none","required":false,"desktop":false}""", own) to true,
+            read("""{"state":"none","required":false,"desktop":null}""", none) to true,
+            read("""{"state":"none","required":false}""") to true,
+        ).forEach { (onboarding, asks) ->
+            assertEquals(onboarding.desktopHandoff.toString(), asks, onboarding.withComputerStep(null).gate(OnboardingGate.CONTINUE_ON_COMPUTER) != null)
+        }
+        assertEquals(Kind.Computer(own = true), read("""{"state":"none","required":false}""", own).gate("computer")?.kind)
+        // Older servers, without the handoff, read the computer gate the same way.
+        val older = parse(
+            """{"finished":false,"gates":[
+              {"id":"inference","scope":"member","requirement":"required","status":"done","canComplete":true},
+              {"id":"computer","scope":"member","requirement":"optional","status":"done","canComplete":true,"data":{"own":true}}]}""",
+        )
+        assertNull(older.withComputerStep(null).gate(OnboardingGate.CONTINUE_ON_COMPUTER))
+        assertTrue("a desktop that isn't a boolean is a broken answer", runCatching { read("""{"state":"none","required":false,"desktop":"yes"}""") }.isFailure)
+    }
+
+    /**
+     * The notification permission already decided on this phone: Turn on notifications is passed
+     * over, never shown, unless the gate holds the person; undecided, it stays where the server put it.
+     */
+    @Test
+    fun aDecidedNotificationPermissionPassesTheMobileAppGateOver() {
+        fun read(requirement: String, blocking: Boolean) = parse(
+            """{"finished":false,"blocking":${if (blocking) "[\"mobileApp\"]" else "[]"},"gates":[
+              {"id":"mobileApp","scope":"member","requirement":"$requirement","status":"open","blocking":$blocking,"canComplete":true,"data":{"registered":false}},
+              {"id":"teammates","scope":"member","requirement":"optional","status":"open","canComplete":true}]}""",
+        )
+        val optional = read("optional", blocking = false)
+        assertEquals(listOf("mobileApp", "teammates"), optional.withNotificationsDecided(false).gates.map { it.id })
+        assertEquals(listOf("teammates"), optional.withNotificationsDecided(true).gates.map { it.id })
+        assertEquals("teammates", OnboardingPlan.of(optional.withNotificationsDecided(true)).current?.id)
+        val required = read("required", blocking = true)
+        assertEquals(listOf("mobileApp", "teammates"), required.withNotificationsDecided(true).gates.map { it.id })
+    }
+
 }

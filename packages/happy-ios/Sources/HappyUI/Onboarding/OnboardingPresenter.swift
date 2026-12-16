@@ -17,7 +17,7 @@ final class OnboardingPresenter {
     private var driver: OnboardingDriver { session.onboarding }
     private weak var home: UIViewController?
     private weak var navigation: OnboardingNavigationController?
-    private var cover: UIView?
+    private var cover: OnboardingCoverView?
     private var foreground: NSObjectProtocol?
     private var shown: Shown?
     private struct Shown {
@@ -63,25 +63,29 @@ final class OnboardingPresenter {
         driver.send(.shown(.other))
         let join = Self.joins.removeValue(forKey: id).flatMap { $0.revision == driver.revision ? $0 : nil }
         if let onboarding = join?.onboarding { driver.seed(onboarding) }
-        driver.send(.opened(joined: join?.joined == true, profiled: join?.profiled == true))
+        // A walk left under way: the cover from home's first frame, not home.
+        let resumed = session.isCloud && OnboardingCache.walking(id)
+        driver.send(.opened(joined: join?.joined == true, profiled: join?.profiled == true, resumed: resumed))
         driver.presenter = self
         coverHome()
     }
 
     /// Covers home while a step is about to come up over it, so home is
-    /// never glimpsed first; for no longer than 3 seconds.
+    /// never glimpsed first; for no longer than 3 seconds, or 6 while the
+    /// gates are still to be read (a launch into a walk under way). Its
+    /// header follows the steps' rule (`OnboardingCoverView`).
     func coverHome() {
         guard cover == nil, driver.presenter === self, driver.flow.covered, let home,
               let host = home.view.window ?? home.navigationController?.view ?? home.view else { return }
-        let cover = GrainGradientView(palette: StartViewController.Colors.grain)
+        let cover = OnboardingCoverView(context: context, home: home)
         cover.frame = host.bounds
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cover.layer.zPosition = 1000
-        cover.accessibilityIdentifier = "onboarding-cover"
         host.addSubview(cover)
         self.cover = cover
+        let wait: Duration = driver.flow.onboarding == nil ? .seconds(6) : .seconds(3)
         Task { [weak self, weak cover] in
-            try await Task.sleep(for: .seconds(3))
+            try await Task.sleep(for: wait)
             if let self, let cover, self.cover === cover, driver.presenter === self { driver.send(.settled) }
         }
     }
@@ -109,18 +113,25 @@ final class OnboardingPresenter {
         }
         guard home.presentedViewController === navigation, let stack = home.navigationController, stack.topViewController === home else { return }
         if case .landing(let agent) = flow.screen {
-            let row = session.snapshot.allRows.first { $0.agentId == agent } ?? session.home.allRows.first { $0.agentId == agent }
-            session.warm.tap(agent)
-            let chat = ChatViewController(session: session, agentId: agent, title: row?.label ?? Strings.CloudOnboarding.chiefOfStaff, spaceId: row?.spaceId, intro: nil)
-            stack.pushViewController(chat, animated: navigation == nil && cover == nil)
-            driver.send(.shown(.other))
+            // Its first prompt held back: the Chief of Staff's page comes
+            // first (the render `landed` sets off), and its Start lands.
+            if driver.chiefIntro != nil {
+                driver.send(.landed)
+                driver.send(.settled)
+                return
+            }
+            land(agent, stack: stack)
             driver.send(.landed)
             driver.send(.settled)
             return close()
         }
+        if let chief = driver.chiefIntro, flow.pinned == nil, flow.screen == .away { return introduce(chief, home: home) }
         guard flow.pinned != nil else { return close() }
         navigation?.view.isUserInteractionEnabled = flow.screen == .walking
         guard let onboarding = flow.onboarding, let plan = flow.plan, let gate = plan.current, let stance = plan.stance else { return }
+        // Connect your AI's list is read while the steps before it show.
+        let inference = { (gate: OnboardingGate) in if case .inference = gate.kind { true } else { false } }
+        if session.isCloud, !inference(gate), plan.gates.contains(where: inference) { OnboardingInferenceViewController.prefetch(session) }
         let next = Shown(gate: gate.id, stance: stance, optional: gate.requirement == .optional, done: plan.currentDone)
         if let navigation, let top = navigation.viewControllers.first, next.gate == shown?.gate, next.stance == shown?.stance,
            next.optional == shown?.optional, next.done || shown?.done == false {
@@ -131,31 +142,79 @@ final class OnboardingPresenter {
         } else {
             let screen = dressed(screen(for: gate, plan: plan, onboarding: onboarding))
             shown = next
-            if let navigation {
-                navigation.view.endEditing(true)
-                navigation.setViewControllers([screen], animated: true)
-            } else {
-                let navigation = OnboardingNavigationController(rootViewController: screen)
-                navigation.modalPresentationStyle = .fullScreen
-                AppCoordinator.applyAppearance(to: navigation.navigationBar)
-                self.navigation = navigation
-                home.present(navigation, animated: false) { [weak self] in
-                    guard let self, driver.presenter === self else { return }
-                    driver.send(.shown(.walk))
-                    driver.send(.settled)
-                }
-            }
+            put(screen, over: home)
             // The phone's own step is no gate of the server's.
             if session.isCloud, gate.id != Onboarding.computerGate { Analytics.shared.gateShown(gate, stance: stance, connection: id) }
         }
-        navigation?.progress.set(plan.sequence.count > 1 ? plan.progress : nil, animated: true)
+    }
+
+    /// `screen` as the walk's one page: in place of the one shown, else
+    /// presented over home.
+    private func put(_ screen: UIViewController, over home: UIViewController) {
+        if let navigation {
+            navigation.view.endEditing(true)
+            navigation.setViewControllers([screen], animated: true)
+        } else {
+            let navigation = OnboardingNavigationController(rootViewController: screen, context: context)
+            navigation.modalPresentationStyle = .fullScreen
+            AppCoordinator.applyAppearance(to: navigation.navigationBar)
+            self.navigation = navigation
+            home.present(navigation, animated: false) { [weak self] in
+                guard let self, driver.presenter === self else { return }
+                driver.send(.shown(.walk))
+                driver.send(.settled)
+            }
+        }
+    }
+
+    /// The person's own Chief of Staff's conversation, pushed on home.
+    private func land(_ agent: String, stack: UINavigationController) {
+        let row = session.snapshot.allRows.first { $0.agentId == agent } ?? session.home.allRows.first { $0.agentId == agent }
+        session.warm.tap(agent)
+        let chat = ChatViewController(session: session, agentId: agent, title: row?.label ?? Strings.CloudOnboarding.chiefOfStaff, spaceId: row?.spaceId, intro: nil)
+        stack.pushViewController(chat, animated: navigation == nil && cover == nil)
+        driver.send(.shown(.other))
+    }
+
+    /// The walk's last page, Meet your Chief of Staff, once onboarding is
+    /// finished and its first prompt not sent: in the last step's place,
+    /// or over home on a later launch. Its Start sends the prompt, then
+    /// its conversation opens and the page goes.
+    private func introduce(_ chief: Onboarding.ChiefOfStaff, home: UIViewController) {
+        navigation?.view.isUserInteractionEnabled = true
+        let mark = chiefMark(chief)
+        if let screen = navigation?.viewControllers.first as? OnboardingChiefViewController { return screen.show(mark) }
+        let screen = OnboardingChiefViewController(context: context, mark: mark, images: session.images)
+        screen.start = { [weak self, weak screen] in
+            guard let self, let screen else { return }
+            await start(from: screen)
+        }
+        shown = nil
+        put(dressed(screen), over: home)
+    }
+
+    /// The bot's own photo where its row is read and has one; else Happy
+    /// Cloud's default picture.
+    private func chiefMark(_ chief: Onboarding.ChiefOfStaff) -> Row.Mark {
+        let row = chief.agentId.flatMap { agent in session.snapshot.allRows.first { $0.agentId == agent } }
+        if let mark = row?.mark, case .image = mark { return mark }
+        return .happy
+    }
+
+    private func start(from screen: OnboardingChiefViewController) async {
+        let agent: String
+        do { agent = try await driver.startChiefOfStaff() }
+        catch is CancellationError { return }
+        catch { return screen.say(Strings.CloudOnboarding.chiefStartFailed) }
+        guard driver.presenter === self, let stack = home?.navigationController, navigation?.viewControllers.first === screen else { return }
+        land(agent, stack: stack)
+        close()
     }
 
     @discardableResult
     private func dressed(_ screen: UIViewController) -> UIViewController {
         // No way back to an earlier step, and no way out (Steve, 2026-12-14):
-        // the bar keeps only ⋯ with Get help. The wait has its way past it
-        // in its own words, under them (Open anyway).
+        // the bar has ⋯ with Get help, or a step's Skip in its place.
         screen.navigationItem.hidesBackButton = true
         return screen
     }
@@ -178,28 +237,39 @@ final class OnboardingPresenter {
         switch plan.stance == .act ? gate.kind : .unknown {
         case .profile: return profileScreen()
         case .inference:
-            // Its one action is Skip until something is connected: no Skip for now under it.
-            step = OnboardingInferenceViewController(context: context, session: session, handle: serverName, skip: plan.skippable ? { [driver] in
-                try await driver.read(skipping: gate)
-            } : nil)
+            step = OnboardingInferenceViewController(context: context, session: session, handle: serverName, optional: plan.skippable)
         case .plugins(let plugins):
             step = OnboardingPluginsViewController(context: context, session: session, plugins: plugins, optional: optional)
         case .mobileApp:
-            step = OnboardingNotificationsViewController(context: context, session: session, appStore: Self.appStore(onboarding), optional: optional)
+            step = OnboardingNotificationsViewController(context: context, session: session, appStore: Self.appStore(onboarding), optional: optional,
+                                                         off: driver.notifications == .denied)
         case .teammates:
             step = OnboardingTeammatesViewController(context: context, session: session, handle: serverName, optional: optional, web: web)
-        case .setup:
+        case .paymentMethod:
+            step = OnboardingCardViewController(context: context, session: session, optional: optional, skippable: plan.skippable)
+        case .setup where !session.isCloud:
+            // A pairing's wait, with Open anyway under it.
             let screen = OnboardingNoticeViewController.setupWait(context: context)
             screen.secondary?.action = { [driver] in driver.send(.exit) }
             return screen
+        case .setup where onboarding.desktopHandoff?.required == false:
+            // Happy Cloud's desktop sign-in the person may leave: Set up your
+            // computer, Scan QR code, and Skip in the bar (Steve, 2026-12-15).
+            let step = OnboardingComputerViewController(context: context, session: session, server: serverName, required: false)
+            step.secondary?.action = { [driver] in driver.send(.exit) }
+            return step
+        case .setup:
+            // Happy Cloud holds the person until the desktop's setup is done:
+            // its words alone, centred, no Skip.
+            return OnboardingNoticeViewController.setupHeld(context: context)
         case .computerSignIn(let linked):
-            let step = OnboardingComputerViewController(context: context, session: session, required: !linked)
+            let step = OnboardingComputerViewController(context: context, session: session, server: serverName, required: !linked)
             // Only a required inference handoff prevents Skip for now.
             step.secondary?.isHidden = !plan.skippable
             step.secondary?.action = { [driver] in driver.skipComputer() }
             if plan.currentDone { step.showDone { [driver] in driver.send(.leave(gate.id)) } }
             return step
-        case .computer, .paymentMethod, .payment, .unknown:
+        case .computer, .payment, .unknown:
             let screen = OnboardingNoticeViewController(context: context, notice: notice(for: gate, plan: plan))
             screen.onPrimary = { [weak screen, driver] in
                 if plan.stance == .update { await UIApplication.shared.open(Self.appStore(onboarding)); return }
@@ -292,92 +362,50 @@ final class OnboardingPresenter {
     }
 }
 
-/// The flow's navigation: a progress bar centred in the bar's place, kept
-/// across screens so it fills rather than jumps. It stays while a step
-/// scrolls (what scrolls fades before the bar, `raisesHeader`), and steps
-/// aside only for a page pushed on a step, which has its own title there.
+/// The flow's navigation: home's switcher as each step's title, centred
+/// as on an iPhone's home, so the person sees which server they are
+/// onboarding and can switch to another or add one. Only while the phone
+/// has another account (`OnboardingHeader`): a first server's walk has no
+/// title, and the title comes and goes as accounts do. A page pushed on a
+/// step (a plugin's page) has its own title there instead. As the bar's
+/// title it draws its own glass, so its menu grows from and goes back
+/// into that glass's capsule (`AccountSwitcherButton.capsulePreview`).
+/// Laid over the bar outside it instead, the face went missing for a
+/// second after its menu closed.
 final class OnboardingNavigationController: UINavigationController, UINavigationControllerDelegate, AccountAddingFlow {
-    let progress = OnboardingProgressView()
+    private let context: AppContext
+    private var header: OnboardingHeaderTitle?
+    var switcher: AccountSwitcher? { header?.switcher }
+    /// Whether the steps' title is the switcher (`OnboardingHeader`).
+    var showsHeader: Bool { header?.shows ?? false }
+
+    init(rootViewController: UIViewController, context: AppContext) {
+        self.context = context
+        super.init(rootViewController: rootViewController)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { topOrientations }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         delegate = self
-        view.addSubview(progress)
+        header = OnboardingHeaderTitle(context: context, navigation: self) { $0 is CloudStageViewController }
+    }
+
+    override func setViewControllers(_ viewControllers: [UIViewController], animated: Bool) {
+        viewControllers.forEach { header?.entitle($0) }
+        super.setViewControllers(viewControllers, animated: animated)
     }
 
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
-        // A page pushed on a step (a plugin's page) has its own title there.
-        progress.setAside(!(viewController is CloudStageViewController))
+        header?.entitle(viewController)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        view.bringSubviewToFront(progress)
-        let bar = navigationBar.frame
-        let size = OnboardingProgressView.size
-        progress.frame = CGRect(x: (view.bounds.width - size.width) / 2, y: bar.midY - size.height / 2, width: size.width, height: size.height)
-    }
-}
-
-/// How far along onboarding is: a short capsule that fills; hidden for a
-/// flow of one step.
-final class OnboardingProgressView: UIView {
-    static let size = CGSize(width: 96, height: 6)
-    private let fill = UIView()
-    private var fraction: Double?
-    /// A page with its own title is under it.
-    private var aside = false
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        clipsToBounds = true
-        layer.cornerRadius = Self.size.height / 2
-        backgroundColor = UIColor(Palette.startDot)
-        fill.backgroundColor = UIColor(Palette.startText)
-        addSubview(fill)
-        alpha = 0
-        isAccessibilityElement = true
-        accessibilityIdentifier = "onboarding-progress"
-        accessibilityTraits = .updatesFrequently
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-
-    /// Nil hides it.
-    func set(_ fraction: Double?, animated: Bool) {
-        guard fraction != self.fraction else { return }
-        let first = self.fraction == nil
-        self.fraction = fraction
-        accessibilityValue = fraction.map { "\(Int(($0 * 100).rounded()))%" }
-        let apply = {
-            self.alpha = self.shownAlpha
-            self.layoutFill()
-        }
-        guard animated, !first, !UIAccessibility.isReduceMotionEnabled else { return apply() }
-        UIView.animate(withDuration: 0.45, delay: 0.1, usingSpringWithDamping: 0.9, initialSpringVelocity: 0, options: [.beginFromCurrentState], animations: apply)
-    }
-
-    private var shownAlpha: CGFloat { fraction == nil || aside ? 0 : 1 }
-
-    /// Fades out while a page with its own title is under it; only a change moves it.
-    func setAside(_ aside: Bool) {
-        guard aside != self.aside else { return }
-        self.aside = aside
-        UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState]) { self.alpha = self.shownAlpha }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        layoutFill()
-    }
-
-    private func layoutFill() {
-        let width = bounds.width * CGFloat(min(max(fraction ?? 0, 0), 1))
-        fill.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
-        fill.layer.cornerRadius = bounds.height / 2
+        header?.layout()
     }
 }
 
@@ -421,6 +449,9 @@ final class OnboardingNoticeViewController: CloudStageViewController, Onboarding
         anchor?.place(in: view, bar: navigationController?.navigationBar)
     }
     override var artSide: CGFloat { anchor == nil ? super.artSide : letterAnchors?.art.width ?? super.artSide }
+    /// The block centred on the screen, not where the first screen has its mark.
+    private var centred = false
+    override var anchorsToStart: Bool { centred ? false : super.anchorsToStart }
 
     init(context: AppContext, notice: Notice, play: StateSceneView.Play = .onAppear) {
         super.init(context: context, scene: notice.scene, title: notice.title, body: notice.body, primary: notice.primary, secondary: notice.secondary, play: play)
@@ -459,6 +490,18 @@ final class OnboardingNoticeViewController: CloudStageViewController, Onboarding
         let anchor = InstallDesktopViewController.Anchor()
         screen.anchor = anchor
         screen.header = .letter
+        return screen
+    }
+
+    /// Continue setup on your computer, Happy Cloud's: held until the
+    /// desktop finishes, so nothing to press and no Skip; the TV and its
+    /// words in the middle (Steve, 2026-12-15).
+    static func setupHeld(context: AppContext) -> OnboardingNoticeViewController {
+        typealias Text = Strings.SetupWait
+        let screen = OnboardingNoticeViewController(context: context, notice: .init(scene: .tv, title: Text.title, body: Text.body, primary: ""), play: .still)
+        screen.keepsActionRoom = false
+        screen.primary.isHidden = true
+        screen.centred = true
         return screen
     }
 }

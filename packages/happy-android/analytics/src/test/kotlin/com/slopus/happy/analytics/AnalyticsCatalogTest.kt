@@ -234,6 +234,10 @@ class AnalyticsCatalogTest {
             }
             SignInProvider.entries.forEach { add(AnalyticsEvent.SignInCompleted(SignedInWith.HappyCloud, isNewAccount = null, OnboardingSurface.SignInAgain, it)) }
             OnboardingStep.entries.forEach { step -> OnboardingSurface.entries.forEach { add(AnalyticsEvent.OnboardingStepViewed(step, it)) } }
+            add(AnalyticsEvent.SignInStarted(SignInFlow.HappyCloud, OnboardingSurface.FirstLaunch, SignInProvider.Email))
+            add(AnalyticsEvent.SignInCancelled(SignInFlow.TeamServer, OnboardingSurface.SignInAgain))
+            add(AnalyticsEvent.PermissionResult(PermissionKind.Camera, granted = false, PermissionSurface.QrScan))
+            add(AnalyticsEvent.CloudServerJoinFailed(JoinFailedVia.InviteLink, JoinError.UsedUp))
             DurationBucket.entries.forEach { add(AnalyticsEvent.CloudServerCreated(null, it)) }
             CloudJoinVia.entries.forEach { add(AnalyticsEvent.CloudServerJoined(it)) }
             add(AnalyticsEvent.RatingLinkShown)

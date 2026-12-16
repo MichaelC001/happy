@@ -69,6 +69,9 @@ public final class AccountController {
     private let removalJournal = AccountRemovalJournal()
     private let pushQueue: PushUnregisterQueue
     private var busy = false
+    /// The account a switch was asked for last: a switch asked for while
+    /// another is under way waits for it, and a newer one supersedes it.
+    private var switchTarget: AccountSummary.ID?
     private var observers: [UUID: AccountsObserver] = [:]
     private var cancelProfileObservation: (() -> Void)?
     // Internal injection seams exercise the actual suspension and I/O paths.
@@ -312,8 +315,14 @@ public final class AccountController {
     public func beginAddingAccount() { isAddingAccount = true }
     public func cancelAddingAccount() { isAddingAccount = false }
 
+    /// Switching quickly never fails for it: this waits for whatever is
+    /// under way, and a newer switch asked for meanwhile supersedes this
+    /// one (`CancellationError`), so the last choice is the one that opens.
     public func switchAccount(to id: AccountSummary.ID) async throws {
-        guard !busy else { throw AccountSwitchError.operationInProgress }
+        switchTarget = id
+        while busy { try? await Task.sleep(for: .milliseconds(5)) }
+        guard switchTarget == id else { throw CancellationError() }
+        switchTarget = nil
         busy = true
         defer { finishOperation() }
         if showsAgentConnections, agentConnections.usable.contains(where: { $0.id == id }) {
@@ -1154,10 +1163,15 @@ public final class AccountController {
     private func activateAgentConnection(_ id: String) async throws {
         try await agentConnections.select(id)
         stopProfileObservation()
-        await session?.stop()
-        guard let account = agentConnections.active else { throw AccountSwitchError.unknownAccount }
+        let old = session
+        guard let account = agentConnections.active else {
+            await old?.stop()
+            throw AccountSwitchError.unknownAccount
+        }
         localSettings = settings(for: id)
         state = .agentConnection(account)
         notifyAccounts()
+        // The Happy account left stops behind the switch, never holding it.
+        if let old { Task { await old.stop() } }
     }
 }

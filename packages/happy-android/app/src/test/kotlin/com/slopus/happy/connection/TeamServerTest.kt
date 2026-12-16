@@ -962,13 +962,15 @@ class TeamServerTest {
         wrong.close()
         val left = ServerSignInFlow(scope, connections(), auth, record = { event, _ -> recorded += event })
         left.close()
+        val started = AnalyticsEvent.SignInStarted(com.slopus.happy.analytics.SignInFlow.TeamServer, com.slopus.happy.analytics.OnboardingSurface.AddAccount)
         assertEquals(
             listOf(
+                started,
                 AnalyticsEvent.SignInCompleted(com.slopus.happy.analytics.SignedInWith.TeamServer, isNewAccount = false, com.slopus.happy.analytics.OnboardingSurface.AddAccount),
                 // Kept for one release beside it.
                 AnalyticsEvent.TeamServerSignedIn,
+                started,
                 AnalyticsEvent.SignInFailed(SignInMethod.TeamServer, SignInError.WrongServer),
-                // Left: nothing.
             ),
             recorded,
         )

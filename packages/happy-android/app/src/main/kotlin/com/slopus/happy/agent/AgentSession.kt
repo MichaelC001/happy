@@ -4,6 +4,7 @@ import com.slopus.happy.onboarding.CloudOnboarding
 import com.slopus.happy.onboarding.OnboardingApi
 import com.slopus.happy.onboarding.OnboardingDriver
 import com.slopus.happy.onboarding.withComputerStep
+import com.slopus.happy.onboarding.withNotificationsDecided
 import com.slopus.happy.artifacts.ArtifactClient
 import com.slopus.happy.connection.AgentConnectionException
 import com.slopus.happy.connection.AgentConnections
@@ -124,6 +125,8 @@ class AgentSession internal constructor(
     private val onboardingCache: com.slopus.happy.onboarding.CloudOnboardingMarks? = null,
     /** Onboarding completed here: the agent the server landed the person in, null for home. */
     private val onboardingCompleted: (landing: String?) -> Unit = {},
+    /** Whether the phone's notification permission is decided: onboarding's Turn on notifications has nothing to ask. */
+    private val notificationsDecided: () -> Boolean = { false },
     /** A new message queued by the person on this device, once per send. */
     internal val onUserMessage: () -> Unit = {},
     /**
@@ -350,12 +353,18 @@ class AgentSession internal constructor(
      * them, read on every connect and `team.*` and `member.updated` event;
      * any other server gates nothing.
      */
-    val permissions: StateFlow<ServerPermissions> =
+    private val permissionsSource: AgentPermissionsSource? =
         if (com.slopus.happy.connection.HappyCloud.isServer(server)) {
-            AgentPermissionsSource({ client.decode<JsonObject>("GET", "/v0/permissions") }, events, scope).permissions
+            AgentPermissionsSource({ client.decode<JsonObject>("GET", "/v0/permissions") }, events, scope)
         } else {
-            MutableStateFlow(ServerPermissions.Ungated).asStateFlow()
+            null
         }
+    val permissions: StateFlow<ServerPermissions> = permissionsSource?.permissions ?: MutableStateFlow(ServerPermissions.Ungated).asStateFlow()
+
+    /** Reads the permissions now where they aren't known yet, without waiting for the next connect. */
+    fun refreshPermissions() {
+        permissionsSource?.refresh()
+    }
 
     private val gitSnapshots = MutableStateFlow<Map<String, WorkspaceLineChanges>>(emptyMap())
     private val taskChanges = MutableStateFlow(TaskLineChanges())
@@ -603,7 +612,8 @@ class AgentSession internal constructor(
 
     /**
      * The person handed the rest of this Happy Cloud server's onboarding to
-     * a computer (the AI step's Set up AI on your computer): the computer
+     * a computer (a required Continue on your computer signed it in, or an
+     * earlier build's Set up AI on your computer): the computer
      * walks them through what is left, so home here waits for that
      * ("Continue setup on your computer") rather than asking the same steps
      * on the phone, and opens by itself once the server says they are
@@ -639,15 +649,18 @@ class AgentSession internal constructor(
                 // Never from a phone that waits for the computer's setup ([awaitComputerSetup]): the computer completes it.
                 complete = { grant ->
                     if (awaitsSetup()) null else OnboardingApi.complete(onboardingClient(grant.generation), grant.binding).also {
-                        if (grant.generation == connections.grant(connectionId)) onboardingCompleted(it)
+                        if (grant.generation == connections.grant(connectionId)) onboardingCompleted(it.agent)
                     }
                 },
                 events = events, active = active, scope = scope,
                 mark = { onboardingCache?.computerStep(onboardingKey) },
+                notificationsDecided = notificationsDecided,
                 generation = { connections.grant(connectionId) },
                 received = ::cloudSetupSaid,
                 waiting = ::awaitsSetup,
-                initial = onboardingKey?.let { onboardingCache?.onboarding(it)?.withComputerStep(onboardingCache.computerStep(it)) },
+                initial = onboardingKey?.let { onboardingCache?.onboarding(it)?.withNotificationsDecided(notificationsDecided())?.withComputerStep(onboardingCache.computerStep(it)) },
+                // A walk is kept across launches, so the next one covers home before the gates are read.
+                keepWalking = { walks -> onboardingKey?.let { onboardingCache?.keepWalking(it, walks) } },
             )
         } else {
             null
@@ -712,14 +725,27 @@ class AgentSession internal constructor(
             null
         }
 
+    /**
+     * The catalog with the intents on their way, as one: a delivered intent
+     * leaves the catalog before the outbox, so the outbox is read first and
+     * never meets an older catalog. Combined as they come, a collector could
+     * see the outbox without an archive while the catalog still had the
+     * task, and home would show it again for a moment.
+     */
+    private val catalogWithIntents = combine(catalogState, intents.pending) { _, _ ->
+        val pending = intents.pending.value
+        catalogState.value to pending
+    }
+
     /** Home's rows, derived off the main thread; equal rows keep their instances. */
     val feed: StateFlow<AgentFeed> = combine(
-        combine(catalogState, pinChanges, ::Pair), intents.pending, combine(gitSnapshots, taskChanges, ::Pair),
+        combine(catalogWithIntents, pinChanges, ::Pair), combine(gitSnapshots, taskChanges, ::Pair),
         feedLibrary.state.map { if (it.available == true) it.unread else null }.distinctUntilChanged(),
         combine(team.users, pluginsAvailable, pipelinesAvailable, messaging?.list ?: MutableStateFlow(null), spacesAvailable) { users, plugins, pipelines, channels, spaces ->
             FeedExtras(users, plugins, pipelines, channels, spaces)
         },
-    ) { (catalog, changes), pending, (git, tasks), feedUnread, extras ->
+    ) { (current, changes), (git, tasks), feedUnread, extras ->
+        val (catalog, pending) = current
         val (pins, returned) = shownPins(catalog, changes)
         AgentFeed.derive(
             catalog.withSurfaceIntents(pending).withTaskIntents(pending), git = git, taskChanges = tasks, intents = IntentOverlay.of(pending), feedUnread = feedUnread, users = extras.users,
@@ -1130,7 +1156,7 @@ class AgentSession internal constructor(
     }
 
     /** Every Surface on the computer, joined or not, kept with the catalog (iOS's `SurfaceCatalogFeed`). */
-    val surfaces: StateFlow<SurfaceCatalog> = combine(catalogState, intents.pending) { catalog, pending ->
+    val surfaces: StateFlow<SurfaceCatalog> = catalogWithIntents.map { (catalog, pending) ->
         SurfaceCatalog.of(catalog.withSurfaceIntents(pending))
     }
         .distinctUntilChanged()
@@ -1275,6 +1301,13 @@ class AgentSession internal constructor(
     /** Where the reader left each agent's conversation, to open on again; read and kept on the main thread. */
     val scrollPlaces = HashMap<String, ScrollPlace>()
 
+    /** For each snapshot read under way, the events applied since it was asked for. Under [catalogLock]. */
+    private val snapshotWindows = ArrayList<MutableList<AgentEvent>>()
+
+    private val completions = CompletionWatch()
+
+    // The link starts below, on another thread, before the constructor returns:
+    // everything it reads is declared above, or it can find it still null.
     init {
         scope.coroutineContext[Job]!!.invokeOnCompletion { stopHealth(closing = true) }
         scope.coroutineContext[Job]?.invokeOnCompletion { chatStarting.value = false }
@@ -1554,9 +1587,6 @@ class AgentSession internal constructor(
         }
     }
 
-    /** For each snapshot read under way, the events applied since it was asked for. Under [catalogLock]. */
-    private val snapshotWindows = ArrayList<MutableList<AgentEvent>>()
-
     private suspend fun readSnapshot() {
         reads.update { it + 1 }
         val span = Timing.begin("link.snapshot")
@@ -1591,8 +1621,6 @@ class AgentSession internal constructor(
             reads.update { it - 1 }
         }
     }
-
-    private val completions = CompletionWatch()
 
     /** The journal from the catalog's cursor until the stream ends or fails. */
     private suspend fun follow(stream: com.slopus.happy.connection.TransportStream, snapshot: Deferred<Unit>, resumed: Boolean, onConnected: () -> Unit): Unit = coroutineScope {

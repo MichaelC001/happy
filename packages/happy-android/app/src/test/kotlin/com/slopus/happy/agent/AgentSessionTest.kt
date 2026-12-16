@@ -266,18 +266,17 @@ class AgentSessionTest {
         val releaseChat = java.util.concurrent.CountDownLatch(1)
         val used = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
         val opened = java.util.concurrent.atomic.AtomicInteger()
-        var streamAsked = false
-        var warms = 0
+        val streamAsked = java.util.concurrent.atomic.AtomicBoolean()
+        val warms = java.util.concurrent.atomic.AtomicInteger()
         val manager = sessions { object : Transport by agent {
             override suspend fun stream(path: String, credential: String, headers: Map<String, String>, silenceMillis: Long): TransportStream {
-                streamAsked = true
+                streamAsked.set(true)
                 releaseStreamHead.await()
                 return agent.stream(path, credential, headers, silenceMillis)
             }
             override suspend fun warm(count: Int) {
-                if (warms == 0) assertFalse(streamAsked) else assertTrue(streamAsked)
+                if (warms.get() == 0) assertFalse(streamAsked.get()) else assertTrue(streamAsked.get())
                 assertEquals(2, count)
-                warms++
                 pool.warm(count) {
                     val number = opened.incrementAndGet()
                     object : com.slopus.happy.connection.HttpFlow {
@@ -297,6 +296,7 @@ class AgentSessionTest {
                         override fun abort() = close()
                     }
                 }
+                warms.incrementAndGet()
                 warmed.complete(Unit)
             }
             override suspend fun request(method: String, path: String, credential: String, body: ByteArray?, headers: Map<String, String>, category: RequestCategory): TransportResponse {
@@ -329,11 +329,14 @@ class AgentSessionTest {
             session.takeChatRead("at1")!!
             assertEquals(2, pool.count)
             assertEquals(2, opened.get())
-            // Each reconnect warms again, even when the prior keepalive pool already has two.
+            // Reconnect with both flows idle. A chat left open immediately takes
+            // them for its restored reads, racing the reconnect's warm request.
+            manager.setOpenChat(null, null)
             val old = agent.frames
             agent.frames = Channel(Channel.UNLIMITED)
             old.close()
-            eventually({ warms }) { it == 2 }
+            eventually({ warms.get() }) { it == 2 }
+            assertEquals(2, pool.count)
             assertEquals(2, opened.get())
         } finally { releaseChat.countDown(); pool.shut() }
     }
@@ -861,8 +864,9 @@ class AgentSessionTest {
 
     @Test
     fun chatUpdatingClearsWithHistoryWhileHomeAndP2RemainPending(): Unit = runBlocking {
-        agent.resources["/v0/agents/at1/bootstrap"] = AgentClient.json.parseToJsonElement("""{"agent":{"id":"at1","status":"idle"},"pending":[]}""") as kotlinx.serialization.json.JsonObject
-        agent.resources["/v0/agents/at1/messages?limit=100&omitToolData=true"] = AgentClient.json.parseToJsonElement("""{"runs":[],"hasMore":false}""") as kotlinx.serialization.json.JsonObject
+        // The chat's read covers the stream's start, so its hello asks for no second read that could still be running at the end.
+        agent.resources["/v0/agents/at1/bootstrap"] = AgentClient.json.parseToJsonElement("""{"agent":{"id":"at1","status":"idle"},"pending":[],"cursor":"c0"}""") as kotlinx.serialization.json.JsonObject
+        agent.resources["/v0/agents/at1/messages?limit=100&omitToolData=true"] = AgentClient.json.parseToJsonElement("""{"runs":[],"hasMore":false,"cursor":"c0"}""") as kotlinx.serialization.json.JsonObject
         val homeStarted = CompletableDeferred<Unit>()
         val releaseHome = CompletableDeferred<Unit>()
         val messagesStarted = CompletableDeferred<Unit>()
@@ -1740,9 +1744,12 @@ class AgentSessionTest {
         agent.frames.send(Wire.hello("c0"))
         eventually({ session.feed.value.conversations.map { it.agentId } }) { "at1" in it }
         session.archive("task", "t1")
+        // Gone at once (home is derived off the test's thread, so waited for), and from then on every home is watched.
+        eventually({ session.feed.value.conversations.map { it.agentId } }) { "at1" !in it }
+        val cameBack = CompletableDeferred<Unit>()
+        val watch = scope.launch { session.feed.collect { home -> if (home.conversations.any { it.agentId == "at1" }) cameBack.complete(Unit) } }
         eventually({ session.intents.pending.value }) { it.isEmpty() }
         assertTrue("POST /v0/tasks/t1/archive" in agent.calls)
-        assertFalse("at1" in session.feed.value.conversations.map { it.agentId })
         agent.frames.send(Wire.frame("c1", "task.updated", Wire.updated("taskId", "t1", "01", "02", buildJsonObject {
             put("status", "archiving"); put("archivingAt", 5L)
         })))
@@ -1752,7 +1759,10 @@ class AgentSessionTest {
         eventually({ session.catalog.value.cursor }) { it == "c2" }
         eventually({ agent.calls }) { "GET /v0/tasks/t1" in it }
         eventually({ session.catalog.value.tasks["t1"] }) { it != null }
-        assertFalse("at1" in session.feed.value.conversations.map { it.agentId })
+        watch.cancel()
+        assertFalse("the task came back", cameBack.isCompleted)
+        // Home from the catalog the read left, whether or not it is derived yet.
+        assertFalse("at1" in AgentFeed.derive(session.catalog.value).conversations.map { it.agentId })
         assertNull(session.notice.value)
     }
 

@@ -135,12 +135,15 @@ sealed interface EmailSignIn {
  * answers what tells its `sign_in_completed`, given whether the app's own
  * first list of servers after it was empty (null: none was listed); or
  * null while analytics is off, and then nothing waits. [failed] with why.
- * Each with the way it was made (`way`), null for none of them (a test
- * account's password).
+ * [started] as one begins (a provider pressed, an email's code asked for),
+ * [cancelled] as one begun is left with no answer. Each with the way it
+ * was made (`way`), null for none of them (a test account's password).
  */
 class CloudSignInReport(
     val signedIn: (again: Boolean, way: CloudLastSignIn.Method?) -> ((isNewAccount: Boolean?) -> Unit)?,
     val failed: (SignInError, way: CloudLastSignIn.Method?) -> Unit,
+    val started: (again: Boolean, way: CloudLastSignIn.Method?) -> Unit = { _, _ -> },
+    val cancelled: (again: Boolean, way: CloudLastSignIn.Method?) -> Unit = { _, _ -> },
 )
 
 /** Where the Happy Cloud account stands. */
@@ -273,11 +276,16 @@ class CloudAccount(
      * service skip its chooser and redirect straight to that provider (an
      * unknown provider shows the chooser).
      */
-    fun browserUrl(provider: CloudProvider): String {
+    fun browserUrl(provider: CloudProvider, continuingGoogle: Boolean = false): String {
         val next = auth.begin(origin, method, ServerSignInFlow.REDIRECT_URI)
+        val way = CloudLastSignIn.Method.of(provider)
+        if (mutableState.value == CloudAccountState.InBrowser && methods[pendingAttempt] != way) browserGivenUp()
+        methods.remove(pendingAttempt)
         pending = next
         pendingAttempt = attempts.incrementAndGet()
-        methods[pendingAttempt] = CloudLastSignIn.Method.of(provider)
+        methods[pendingAttempt] = way
+        // Opened again while the page is out: the same attempt, told once.
+        if (!continuingGoogle && mutableState.value != CloudAccountState.InBrowser) report?.started?.invoke(ended, way)
         mutableState.value = CloudAccountState.InBrowser
         return next.authorizeUrl.toHttpUrl().newBuilder().addQueryParameter("provider", provider.id).build().toString()
     }
@@ -289,8 +297,10 @@ class CloudAccount(
      */
     fun browserGivenUp() {
         if (mutableState.value != CloudAccountState.InBrowser) return
+        val way = methods.remove(pendingAttempt)
         pending = null
         mutableState.value = CloudAccountState.SignedOut()
+        report?.cancelled?.invoke(ended, way)
     }
 
     /** The browser came back to the redirect URI with [uri]; one that isn't this sign-in's is ignored. */
@@ -321,9 +331,13 @@ class CloudAccount(
      * The password goes to [origin] in this one request and is kept nowhere.
      */
     suspend fun signInWithPassword(login: String, password: String): PasswordSignIn {
+        report?.started?.invoke(ended, null)
         val attempt = attempts.incrementAndGet()
         val (status, body) = try {
             send("POST", origin, "/v2/auth/password", JsonObject(mapOf("login" to JsonPrimitive(login), "password" to JsonPrimitive(password))), token = null)
+        } catch (e: CancellationException) {
+            report?.cancelled?.invoke(ended, null)
+            throw e
         } catch (e: CloudException) {
             told(e.reason, null)
             return PasswordSignIn.Failed(e.reason)
@@ -360,10 +374,12 @@ class CloudAccount(
         pending = null
         val attempt = attempts.incrementAndGet()
         methods[attempt] = CloudLastSignIn.Method.Google
+        report?.started?.invoke(ended, CloudLastSignIn.Method.Google)
         mutableState.value = CloudAccountState.Finishing
         try {
             val nonce = nonce()
             val got = credential(nonce)
+            if (got == GoogleCredential.Cancelled) report?.cancelled?.invoke(ended, CloudLastSignIn.Method.Google)
             mutableState.value = when (got) {
                 is GoogleCredential.Token -> signInNatively(CloudProvider.Google, got.idToken, nonce, attempt)
                 GoogleCredential.Cancelled, GoogleCredential.Unavailable -> CloudAccountState.SignedOut()
@@ -372,7 +388,10 @@ class CloudAccount(
             return got != GoogleCredential.Unavailable
         } finally {
             // Left before an answer (the screen went): not waiting any more.
-            if (mutableState.value == CloudAccountState.Finishing) mutableState.value = CloudAccountState.SignedOut()
+            if (mutableState.value == CloudAccountState.Finishing) {
+                report?.cancelled?.invoke(ended, CloudLastSignIn.Method.Google)
+                mutableState.value = CloudAccountState.SignedOut()
+            }
         }
     }
 
@@ -431,15 +450,24 @@ class CloudAccount(
 
     /**
      * Emails a one-time code to [email] (`POST /v2/auth/email/start`, no
-     * browser), for [verifyEmail]. Asking again sends a new one.
+     * browser), for [verifyEmail]. Asking again sends a new one: a [resend],
+     * which begins no sign-in of its own.
      */
-    suspend fun startEmail(email: String): EmailSignIn {
+    suspend fun startEmail(email: String, resend: Boolean = false): EmailSignIn {
+        if (!resend) report?.started?.invoke(ended, CloudLastSignIn.Method.Email)
         val answer = try {
             send("POST", origin, "/v2/auth/email/start", JsonObject(mapOf("email" to JsonPrimitive(email))), token = null)
         } catch (e: CloudException) {
-            return EmailSignIn.Failed(e.reason).also(::told)
+            return EmailSignIn.Failed(e.reason).also { if (!resend) told(it) }
+        } catch (e: CancellationException) {
+            if (!resend) cancelEmail()
+            throw e
         }
-        return if (answer.status in 200..299) EmailSignIn.Sent else emailRefusal(answer).also(::told)
+        return if (answer.status in 200..299) EmailSignIn.Sent else emailRefusal(answer).also { if (!resend) told(it) }
+    }
+
+    fun cancelEmail() {
+        report?.cancelled?.invoke(ended, CloudLastSignIn.Method.Email)
     }
 
     /**
@@ -447,7 +475,8 @@ class CloudAccount(
      * /v2/auth/email/verify`), for the same session as the browser's
      * sign-in, as the password's is.
      */
-    suspend fun verifyEmail(email: String, code: String): EmailSignIn {
+    suspend fun verifyEmail(email: String, code: String, retry: Boolean = false): EmailSignIn {
+        if (retry) report?.started?.invoke(ended, CloudLastSignIn.Method.Email)
         val attempt = attempts.incrementAndGet()
         methods[attempt] = CloudLastSignIn.Method.Email
         val answer = try {
@@ -500,8 +529,8 @@ class CloudAccount(
         val tell = report.signedIn(again, signInMethod) ?: return
         scope.launch {
             val empty = withTimeoutOrNull(LIST_WAIT_MILLIS) { listed.first { it?.first == attempt } }?.second
-            // Signed out or in again since: that one tells its own.
-            if (mutableSignIn.value == attempt) tell(empty)
+            // The session began even if it ended before the list arrived.
+            tell(empty)
         }
     }
 

@@ -11,10 +11,9 @@ import UIKit
 /// a chevron; one with accounts says how many, the team's and the
 /// person's own as the server lists them, and offers Add another. A row or
 /// its Add another opens that provider's sheet
-/// (`OnboardingProviderSheetViewController`). Its one action is always
-/// there: Skip, a ghost pill, while the gate is optional and nothing is
-/// connected; Continue once an account is connected or the gate is done.
-/// A required gate's Continue waits for a connection (Steve, 2026-12-14).
+/// (`OnboardingProviderSheetViewController`). Continue waits for a
+/// connection or the gate done; Skip is the bar's, in ⋯'s place, while
+/// the gate is optional and nothing is connected (Steve, 2026-12-15).
 /// After a connection the step stays for more until Continue.
 /// The whole step scrolls, its art, title and line with the rows, while
 /// the action stays put (`pinsActions`, `scrollsHeader`). The list is read
@@ -34,19 +33,25 @@ final class OnboardingInferenceViewController: CloudStageViewController, Onboard
     private var loadAgain = false
     private var watch: Task<Void, Never>?
     private var accessWatch: Watch?
-    private var listing: (offer: CloudAddOffer, providers: [CloudProvider], custom: Int)?
-    /// Skips the gate on the server and leaves it; nil while it can't be skipped.
-    private let skip: (() async throws -> Void)?
-    private var destinations: [CloudProvider.Destination] { CloudProvider.destinations(session.gate) }
+    private var listing: Listing?
+    typealias Listing = (offer: CloudAddOffer, providers: [CloudProvider], custom: Int)
+    /// The last listing each account read, the step's own or a prefetch's:
+    /// a step that comes shows it at once, and reads it again under it.
+    private static var lastListing: [String: Listing] = [:]
+    private static var prefetching: Set<String> = []
+    private var destinations: [CloudProvider.Destination] { Self.destinations(session) }
+    /// Failed reads in a row, for the next retry's wait.
+    private var failures = 0
+    private var retry: Task<Void, Never>?
     /// The gate was done when the step came, or turned done on it.
     private var gateDone = false
 
-    init(context: AppContext, session: Session, handle: String, skip: (() async throws -> Void)?) {
+    init(context: AppContext, session: Session, handle: String, optional: Bool) {
         self.session = session
         self.handle = handle
-        self.skip = skip
         super.init(context: context, scene: .llama, title: Strings.CloudOnboarding.inferenceTitle, body: Strings.CloudOnboarding.inferenceBody,
-                   primary: Strings.CloudOnboarding.continueAction)
+                   primary: Strings.CloudOnboarding.continueAction, secondary: optional ? Strings.CloudOnboarding.skipAction : nil)
+        secondaryInBar = true
         pinsActions = true
         raisesHeader = true
         scrollsHeader = true
@@ -55,12 +60,16 @@ final class OnboardingInferenceViewController: CloudStageViewController, Onboard
     deinit {
         watch?.cancel()
         loading?.cancel()
+        retry?.cancel()
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.accessibilityIdentifier = "onboarding-inference"
+        // Blurred rows over the gradient: it moves slowly, so 30 frames do.
+        gradient.maximumRate = 30
         primary.accessibilityIdentifier = "onboarding-primary"
+        secondary?.accessibilityIdentifier = "onboarding-secondary"
         primary.action = { [weak self] in await self?.continueTapped() }
         spinner.color = StartViewController.Colors.text
         content.addSubview(spinner)
@@ -74,8 +83,40 @@ final class OnboardingInferenceViewController: CloudStageViewController, Onboard
             guard let store = self?.session.store else { return }
             for await _ in await store.events(matching: ["config.updated"]) { self?.load() }
         }
+        // The last list read, or every provider: the rows draw at once, and
+        // the server's word replaces them when it comes.
+        listing = Self.lastListing[session.accountID] ?? (.everything, [], 0)
+        showProviders()
         update()
         load()
+    }
+
+    /// Where the person may add: as their permissions say once read, and
+    /// both until then. The server refuses what they may not, in its words.
+    private static func destinations(_ session: Session) -> [CloudProvider.Destination] {
+        session.isCloud && session.permissions == nil ? CloudProvider.Destination.allCases : CloudProvider.destinations(session.gate)
+    }
+
+    /// Reads the list as onboarding starts (`OnboardingPresenter`, while
+    /// an earlier step shows), so the step opens with the server's rows.
+    static func prefetch(_ session: Session) {
+        let account = session.accountID
+        guard lastListing[account] == nil, prefetching.insert(account).inserted else { return }
+        Task { @MainActor in
+            defer { prefetching.remove(account) }
+            if let read = try? await read(session.client, team: destinations(session).contains(.team)) { lastListing[account] = read }
+        }
+    }
+
+    /// What the server offers (its `capabilities` alone: `/v0/provider-clis`
+    /// is asked only when ChatGPT's plan is tapped), its connections and
+    /// the team's own endpoints, read together.
+    private static func read(_ client: AgentClient, team: Bool) async throws -> Listing {
+        async let listed = client.cloudProviderListing()
+        // The team's own endpoints, as `/v0/config` lists them.
+        async let custom = team ? try? client.customProviderIDs() : nil
+        let listing = try await listed
+        return (listing.offer ?? .everything, listing.providers, await custom?.count ?? 0)
     }
 
     /// Continue once the gate is done; more can still be connected.
@@ -85,16 +126,7 @@ final class OnboardingInferenceViewController: CloudStageViewController, Onboard
     }
 
     private var connected: Bool { providerRows.contains { $0.accounts > 0 } }
-    /// Nothing connected yet on a gate that can be skipped: the action is Skip.
-    private var skips: Bool { skip != nil && !connected && !gateDone }
-
     private func continueTapped() async {
-        if skips, let skip {
-            say(nil)
-            do { try await skip() }
-            catch { say(Strings.CloudOnboarding.couldntSkip) }
-            return
-        }
         // Connected here before the server's word: read it, then go on.
         if !gateDone { try? await session.onboarding.read() }
         session.onboarding.send(.leave("inference"))
@@ -103,9 +135,12 @@ final class OnboardingInferenceViewController: CloudStageViewController, Onboard
     // MARK: Reading
 
     /// Reads what the server offers and the connections it lists; one read
-    /// at a time, and one more if asked meanwhile.
+    /// at a time, and one more if asked meanwhile. A failed read keeps the
+    /// rows shown and is tried again, waiting longer each time.
     func load() {
         guard loading == nil else { loadAgain = true; return }
+        retry?.cancel()
+        retry = nil
         if providerRows.isEmpty { spinner.startAnimating() }
         let client = session.client
         loading = Task { @MainActor [weak self] in
@@ -114,18 +149,24 @@ final class OnboardingInferenceViewController: CloudStageViewController, Onboard
                 if self?.loadAgain == true { self?.loadAgain = false; self?.load() }
             }
             do {
-                let listing = try await client.cloudProviderListing()
-                var offer = await ProvidersViewController.offer(listing.offer, client)
-                // The team's own endpoints, as `/v0/config` lists them.
-                let custom = self?.destinations.contains(.team) == true ? try? await client.customProviderIDs() : nil
+                let team = self?.destinations.contains(.team) == true
+                var read = try await Self.read(client, team: team)
                 guard let self else { return }
-                offer.signIns.subtract(unavailable)
-                self.listing = (offer, listing.providers, custom?.count ?? 0)
+                Self.lastListing[session.accountID] = read
+                read.offer.signIns.subtract(unavailable)
+                self.listing = read
+                failures = 0
                 showProviders()
                 say(nil)
             } catch {
-                guard let self else { return }
-                if providerRows.isEmpty { say(Strings.CloudOnboarding.inferenceFailed) }
+                guard let self, !Task.isCancelled else { return }
+                failures += 1
+                let wait = min(30.0, pow(2.0, Double(failures - 1)))
+                retry = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(wait))
+                    guard !Task.isCancelled else { return }
+                    self?.load()
+                }
             }
             self?.spinner.stopAnimating()
             self?.relayout()
@@ -207,10 +248,9 @@ final class OnboardingInferenceViewController: CloudStageViewController, Onboard
     }
 
     private func update() {
-        // The same pill in the same place: a ghost Skip, then Continue.
-        primary.title = skips ? Strings.CloudOnboarding.skipAction : Strings.CloudOnboarding.continueAction
-        primary.glass = skips ? .regular : nil
-        primary.isEnabled = skips || connected || gateDone
+        primary.isEnabled = connected || gateDone
+        // Skip only while nothing is connected: the flow wires its action.
+        if connected || gateDone { secondary?.isHidden = true }
         relayout()
     }
 
