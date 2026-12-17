@@ -70,6 +70,7 @@ actor ClusterServer: AgentTransport {
         let trio = MessagingWire.Channel(id: "trio", kind: .dm, name: nil, visibility: .private, dmUserIds: ["steve", "olga", "kirill"], createdBy: "steve", lastSeq: 4, memberCount: 3, version: "preview")
         let twin = MessagingWire.Channel(id: "twin", kind: .dm, name: nil, visibility: .private, dmUserIds: ["steve", "olga", "kirill"], createdBy: "steve", lastSeq: 5, memberCount: 3, version: "preview")
         let jump = MessagingWire.Channel(id: "jump", kind: .channel, name: "media", visibility: .public, createdBy: "steve", lastSeq: 24, memberCount: 4, version: "preview")
+        let deck = MessagingWire.Channel(id: "deck", kind: .channel, name: "launch-deck", visibility: .public, createdBy: "olga", lastSeq: 3, memberCount: 3, version: "preview")
         let bakery = MessagingWire.Channel(id: "bakery", kind: .channel, name: "bakery", topic: "What should we bake next?", visibility: .public, createdBy: "sam", memberCount: 1, version: "preview")
         let items: [MessagingWire.JoinedChannel] = [
             .init(channel: general, membership: .init(role: .admin, notify: .mentions), read: .init(readSeq: 1, lastSeq: 4, unread: 3, mentions: 1)),
@@ -84,7 +85,7 @@ actor ClusterServer: AgentTransport {
             .init(channel: mine, membership: .init(notify: .all), read: .init(readSeq: 8, lastSeq: 8)),
             .init(channel: jump, membership: .init(notify: .all), read: .init(readSeq: 24, lastSeq: 24)),
             .init(channel: twin, membership: .init(notify: .all), read: .init(readSeq: 5, lastSeq: 5)),
-        ]
+        ] + (ProcessInfo.processInfo.arguments.contains("-artifacts") ? [.init(channel: deck, membership: .init(notify: .all), read: .init(readSeq: 3, lastSeq: 3))] : [])
         let people = #"{"id":"steve","name":"Steve"},{"id":"olga","name":"Olga"},{"id":"sam","name":"Sam"},{"id":"kirill","name":"Kirill Dubovitskiy"},{"id":"ada","name":"Ada Lovelace"},{"id":"noor","name":"Noor Haddad"},{"id":"member1","name":"Ines Ortega"},{"id":"member6","name":"Tomas Berg"},{"id":"member2","name":"Mira Chen"},{"id":"member7","name":"Leo Park"},{"id":"member3","name":"Ana Souza"},{"id":"member0","name":"Raj Patel"},{"id":"member5","name":"Eva Novak"}"#
         func json<T: Encodable>(_ value: T) -> String { String(decoding: (try? JSONEncoder().encode(value)) ?? Data(), as: UTF8.self) }
         switch path {
@@ -129,6 +130,7 @@ actor ClusterServer: AgentTransport {
                     .init(id: "triofour", channelId: item.id, seq: 4, authorUserId: "steve", text: "See you there.", createdAt: 1_796_413_990_000, version: "preview"),
                 ]
                 case "humans": Self.humans(item.id)
+                case "deck": Self.deck(item.id)
                 case "mine": Self.mine(item.id)
                 case "spec": Self.specimens(item.id)
                 case "jump": Self.jumps(item.id) + jumpPosted
@@ -148,6 +150,61 @@ actor ClusterServer: AgentTransport {
                 }
                 return #"{"messages":\#(json(messages)),"nextBeforeSeq":null,"nextAfterSeq":null,"cursor":"cursor-1"}"#
             }
+            return nil
+        }
+    }
+
+    /// #launch-deck (`-artifacts`): what a person's message names, as the
+    /// report showed it: an artifact's tag alone (which the phone once
+    /// drew as its raw words), one after words, and a server web link to
+    /// another; each closes its bubble with the artifact's card.
+    private static func deck(_ channelId: String) -> [MessagingWire.Message] {
+        let start: Double = 1_796_413_500_000
+        return [
+            .init(id: "deckone", channelId: channelId, seq: 1, authorUserId: "olga", text: "Here’s the desk scene for the launch page:\n<happy-artifact id=\"\(ClusterServer.modelArtifact)\"/>",
+                  createdAt: start, version: "preview"),
+            .init(id: "decktwo", channelId: channelId, seq: 2, authorUserId: "sam", text: "And the notes: https://acme.happybases.com/artifacts/\(ClusterServer.notesArtifact)",
+                  createdAt: start + 60_000, version: "preview"),
+            .init(id: "deckthree", channelId: channelId, seq: 3, authorUserId: "steve", text: "<happy-artifact id=\"\(ClusterServer.modelArtifact)\"/>",
+                  createdAt: start + 120_000, version: "preview"),
+        ]
+    }
+
+    /// The artifacts #launch-deck names: a 3D model (`model-fixture.glb`,
+    /// `scripts/generate-model-fixture.py`) and a Markdown note.
+    static let modelArtifact = "j4ukyc8hqtgxcmek239z8zjk"
+    static let notesArtifact = "notesbrief01"
+
+    private func artifactPreview(_ path: String, headers: [String: String]) -> HTTP1Response? {
+        /// The whole of `bytes`, or the part a `Range` header asks for.
+        func ranged(_ bytes: Data, type: String) -> HTTP1Response {
+            guard let range = headers.first(where: { $0.key.lowercased() == "range" })?.value, range.hasPrefix("bytes=") else {
+                return HTTP1Response(status: 200, headers: ["content-type": type, "content-length": "\(bytes.count)"], body: bytes)
+            }
+            let bounds = range.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+            let start = min(Int(bounds.first ?? "") ?? 0, max(0, bytes.count - 1))
+            let end = min(bounds.count > 1 ? Int(bounds[1]) ?? bytes.count - 1 : bytes.count - 1, bytes.count - 1)
+            return HTTP1Response(status: 206, headers: ["content-type": type, "content-range": "bytes \(start)-\(end)/\(bytes.count)"], body: bytes.subdata(in: start..<(end + 1)))
+        }
+        func json(_ text: String) -> HTTP1Response { HTTP1Response(status: 200, headers: ["content-type": "application/json"], body: Data(text.utf8)) }
+        let model = Bundle.main.url(forResource: "model-fixture", withExtension: "glb").flatMap { try? Data(contentsOf: $0) } ?? Data()
+        let notes = "# Launch notes\n\nThe desk scene is the hero of the launch page. Turn it, light it, and save it from the share menu."
+        let modelFile = #"{"path":"desk-scene.glb","mimeType":"model/gltf-binary","size":\#(model.count)}"#
+        let notesFile = #"{"path":"notes.md","mimeType":"text/markdown","size":\#(notes.utf8.count)}"#
+        switch path {
+        case "/v0/artifacts/\(Self.modelArtifact)":
+            return json(#"{"artifact":{"id":"\#(Self.modelArtifact)","type":"file","title":"Desk scene","status":"active","latestVersion":1,"entry":\#(modelFile)}}"#)
+        case "/v0/artifacts/\(Self.modelArtifact)/versions/latest", "/v0/artifacts/\(Self.modelArtifact)/versions/1":
+            return json(#"{"version":{"artifactId":"\#(Self.modelArtifact)","number":1,"title":"Desk scene","entry":\#(modelFile),"files":[\#(modelFile),\#(notesFile)]}}"#)
+        case "/v0/artifacts/\(Self.modelArtifact)/versions/1/files/desk-scene.glb":
+            return ranged(model, type: "model/gltf-binary")
+        case "/v0/artifacts/\(Self.modelArtifact)/versions/1/files/notes.md", "/v0/artifacts/\(Self.notesArtifact)/versions/1/files/notes.md":
+            return ranged(Data(notes.utf8), type: "text/markdown")
+        case "/v0/artifacts/\(Self.notesArtifact)":
+            return json(#"{"artifact":{"id":"\#(Self.notesArtifact)","type":"markdown","title":"Launch notes","status":"active","latestVersion":1,"entry":\#(notesFile)}}"#)
+        case "/v0/artifacts/\(Self.notesArtifact)/versions/latest", "/v0/artifacts/\(Self.notesArtifact)/versions/1":
+            return json(#"{"version":{"artifactId":"\#(Self.notesArtifact)","number":1,"title":"Launch notes","entry":\#(notesFile),"files":[\#(notesFile)]}}"#)
+        default:
             return nil
         }
     }
@@ -505,9 +562,9 @@ actor ClusterServer: AgentTransport {
 
     /// What the `card-bonus` promotion says the credit buys.
     static let perks = [
+        ("🤖", "AI for your agents", "Happy Inference: GPT, Gemini, Grok, DeepSeek and Kimi, no API key needed"),
         ("🎨", "Image generation", "Nano Banana Pro, Seedream and more"),
         ("🎬", "Video models", "Veo, Kling and Seedance, from a prompt or a picture"),
-        ("🧠", "Frontier models", "Claude, GPT and Gemini, without your own keys"),
         ("🌐", "External browsers", "Agents browse, sign in and fill in forms for you"),
         ("📦", "Sandboxes", "Run code safely in a computer of its own"),
         ("🎙️", "Voice and audio", "Speech, music and transcripts with speakers"),
@@ -525,6 +582,8 @@ actor ClusterServer: AgentTransport {
     /// `-chiefhang`: Start never answers.
     private var chiefStarted = true
     private var chiefFails = ProcessInfo.processInfo.arguments.contains("-chieffail")
+    /// A top-up was opened (`/v0/payments/top-ups`): the sync on return finds it paid.
+    private var toppedUp = false
 
     /// One gate: `id[:required|optional][:open|done|unavailable|theirs]`,
     /// `theirs` being one the person's role can't complete.
@@ -594,6 +653,8 @@ actor ClusterServer: AgentTransport {
             case "inference": return #"{"connected":[],"freeModel":true}"#
             case "plugins": return #"{"required":["github"],"plugins":[{"id":"github","name":"GitHub","required":true,"active":\#(githubActive)}]}"#
             case "teammates": return #"{"invited":false,"members":1}"#
+            case "payment":
+                return #"{"amounts":[500,1000,2000],"currency":"usd","requiredForInference":\#(gate.required),"hasCredit":\#(gate.done == true),"hasPaymentMethod":\#(self.gates?.first { $0.id == "paymentMethod" }?.done == true)}"#
             case "mobileApp": return #"{"registered":false,"appStoreUrl":"https://apps.apple.com/us/app/happy-claude-code-client/id6748571505","playStoreUrl":"https://play.google.com/store/apps/details?id=com.ex3ndr.happy"}"#
             default: return "{}"
             }
@@ -627,6 +688,7 @@ actor ClusterServer: AgentTransport {
             }
             return HTTP1Response(status: 200, headers: ["content-type": "image/png"], body: bytes)
         }
+        if servesMessaging, method == "GET", let artifact = artifactPreview(path.split(separator: "?").first.map(String.init) ?? path, headers: headers) { return artifact }
         if servesMessaging, method == "PUT", path.contains("/channels/jump/uploads/") { return ok(await jumpUpload(path)) }
         if servesMessaging, method == "POST", path == "/v0/messaging/channels/jump/messages" { return ok(jumpPost(sent)) }
         if servesMessaging, method == "PUT", let answer = await messagingUpload(path, headers: headers) { return ok(answer, status: 202) }
@@ -692,8 +754,17 @@ actor ClusterServer: AgentTransport {
         case ("POST", "/v0/payments/setup"):
             if ProcessInfo.processInfo.arguments.contains("-paymentsdown") { return refuse(503, "payments_unavailable", "Payments are unavailable.") }
             return ok(#"{"url":"https://checkout.stripe.com/c/pay/cs_test_harness"}"#)
+        // Add credit: Stripe's page paying the amount asked for
+        // (`-paymentsdown`: 503); the sync on return finds it paid, and the
+        // card it was paid with on file.
+        case ("POST", "/v0/payments/top-ups"):
+            if ProcessInfo.processInfo.arguments.contains("-paymentsdown") { return refuse(503, "payments_unavailable", "Payments are unavailable.") }
+            toppedUp = true
+            let minor = sent?["amount"]?["minor"]?.numberValue.map { Int($0) } ?? 0
+            return ok(#"{"topUp":{"id":"t1","amount":{"minor":\#(minor),"currency":"usd"},"state":"open","mode":"test","createdAt":0},"url":"https://checkout.stripe.com/c/pay/cs_test_topup"}"#, status: 201)
         case ("POST", "/v0/payments/sync"):
             mark("paymentMethod")
+            if toppedUp { mark("payment") }
             return ok(#"{"synced":true}"#)
         case ("GET", "/v0/bots/cos"):
             return ok(#"{"bot":{"id":"cos","name":"\#(botName)","version":"v\#(botVersion)","systemKey":"chief_of_staff"}}"#)
@@ -1242,6 +1313,11 @@ final class ClusterHarness {
         if arguments.contains("-bottom") {
             try? await Task.sleep(for: .seconds(1.5))
             channel.transcript.scrollToNewest(animated: false)
+        }
+        // `-openartifact`: the 3D model #launch-deck names, opened as its card's tap opens it.
+        if arguments.contains("-openartifact") {
+            try? await Task.sleep(for: .seconds(2))
+            channel.openArtifact(Artifact(id: ClusterServer.modelArtifact, version: 1, type: "file", title: "Desk scene", followsLatest: true), session: session)
         }
         if let up = value("-up", in: arguments).flatMap(Double.init) {
             try? await Task.sleep(for: .seconds(1.5))

@@ -107,7 +107,7 @@ final class CloudLayoutTests: XCTestCase {
     func testAStepIsCentredOverItsActions() {
         let layout = CloudStageLayout(size: phone, safeArea: barred, art: 96, title: .fixed(width: 300, height: 34), body: .fixed(width: 300, height: 48),
                                       content: .fixed(width: 0, height: 0), actions: [.init(height: 50), .init(height: 50, gap: 12)])
-        XCTAssertEqual(layout.art, CGRect(x: 148.5, y: 266.5, width: 96, height: 96))
+        XCTAssertEqual(layout.art, CGRect(x: 148.5, y: 282.5, width: 96, height: 96))
         XCTAssertEqual(layout.title, CGRect(x: 24, y: 426.5, width: 345, height: 34))
         XCTAssertEqual(layout.body, CGRect(x: 24, y: 472.5, width: 345, height: 48))
         XCTAssertEqual(layout.content.height, 0)
@@ -129,6 +129,7 @@ final class CloudLayoutTests: XCTestCase {
         XCTAssertEqual(layout.actions, [CGRect(x: 24, y: 450, width: 345, height: 50)])
         XCTAssertEqual(layout.keyboardInset, 852 - 516 - 34)
         XCTAssertEqual(layout.keyboardOffset, 0, "it fits: nothing scrolls")
+        XCTAssertEqual(layout.contentHeight + layout.keyboardInset, 852, "and a finger can't scroll it")
     }
 
     /// Placed by its steady measure, a step moves nothing above what comes
@@ -160,8 +161,8 @@ final class CloudLayoutTests: XCTestCase {
         XCTAssertEqual(layout.title.minY, 103 + 24)
         XCTAssertEqual(layout.content, CGRect(x: 24, y: 229, width: 345, height: 400))
         XCTAssertEqual(layout.actions, [CGRect(x: 24, y: 653, width: 345, height: 50)])
-        XCTAssertEqual(layout.contentHeight, 852)
-        XCTAssertGreaterThanOrEqual(layout.contentHeight + layout.keyboardInset - 516, layout.actions[0].maxY + 16 - 516)
+        XCTAssertEqual(layout.contentHeight + layout.keyboardInset - 852, layout.keyboardOffset, "it scrolls as far as the action, no further")
+        XCTAssertEqual(layout.actions[0].maxY - layout.keyboardOffset, 516 - 16)
     }
 
     func testQuickTypeChangesTheViewportButNotTheForm() {
@@ -209,7 +210,7 @@ final class CloudLayoutTests: XCTestCase {
         let layout = CloudStageLayout(size: CGSize(width: 1024, height: 1366), safeArea: LayoutInsets(top: 74, left: 0, bottom: 20, right: 0), art: 96,
                                       title: .fixed(width: 300, height: 34), body: .fixed(width: 300, height: 24), content: .fixed(width: 440, height: 164), actions: [])
         XCTAssertEqual(CloudStageLayout.column(size: CGSize(width: 1024, height: 1366), safeArea: .zero), 440)
-        XCTAssertEqual(layout.art, CGRect(x: 464, y: 553, width: 96, height: 96))
+        XCTAssertEqual(layout.art, CGRect(x: 464, y: 569, width: 96, height: 96))
         XCTAssertEqual(layout.title, CGRect(x: 292, y: 713, width: 440, height: 34))
         XCTAssertEqual(layout.content, CGRect(x: 292, y: 815, width: 440, height: 164))
         XCTAssertEqual(layout.actions, [])
@@ -464,9 +465,9 @@ final class CloudLayoutTests: XCTestCase {
         XCTAssertEqual(layout.title, CGRect(x: 24, y: 127 + 136 + 24, width: 345, height: 34))
         XCTAssertEqual(layout.content, CGRect(x: 24, y: 413, width: 345, height: 58))
         XCTAssertEqual(layout.actions, [CGRect(x: 24, y: 495, width: 345, height: 50)])
-        XCTAssertEqual(layout.contentHeight, 852)
         XCTAssertEqual(layout.keyboardInset, 302)
         XCTAssertEqual(layout.keyboardOffset, 45)
+        XCTAssertEqual(layout.contentHeight, 852 - 302 + 45)
         XCTAssertEqual(layout.actions[0].maxY - layout.keyboardOffset, 516 - 16)
     }
 
@@ -725,5 +726,19 @@ final class CloudLayoutTests: XCTestCase {
         XCTAssertEqual(layout.height, 204, "the last row is the emoji's 32 tall; 16 under it")
         XCTAssertEqual(OnboardingPerksLayout(width: 345, rows: []).height, 0)
     }
-}
 
+    /// Add credit's amounts: one row of equal pills, 12 apart, across the column.
+    func testTheAmountsShareOneRow() {
+        let layout = OnboardingAmountsLayout(width: 345, count: 3)
+        XCTAssertEqual(layout.pills, [
+            CGRect(x: 0, y: 0, width: 107, height: 56),
+            CGRect(x: 119, y: 0, width: 107, height: 56),
+            CGRect(x: 238, y: 0, width: 107, height: 56),
+        ])
+        XCTAssertEqual(layout.height, 56)
+        XCTAssertEqual(OnboardingAmountsLayout(width: 345, count: 1).pills, [CGRect(x: 0, y: 0, width: 345, height: 56)])
+        XCTAssertEqual(OnboardingAmountsLayout(width: 345, count: 0).pills, [])
+        XCTAssertEqual(OnboardingAmountsLayout(width: 345, count: 0).height, 0)
+        XCTAssertEqual(OnboardingAmountsLayout.label(in: CGSize(width: 107, height: 56), height: 24), CGRect(x: 0, y: 16, width: 107, height: 24))
+    }
+}

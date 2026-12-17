@@ -14,6 +14,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -76,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.slopus.happy.R
 import com.slopus.happy.agent.CloudCapabilities
 import com.slopus.happy.agent.CloudProvidersSource
+import com.slopus.happy.agent.Money
 import com.slopus.happy.agent.PaymentsUnavailable
 import com.slopus.happy.agent.Promotion
 import com.slopus.happy.onboarding.EmailAddress
@@ -121,6 +123,9 @@ object OnboardingStepTags {
     const val GITHUB_CONNECTED = "cloudOnboarding.github.connected"
     /** The card bonus's perk list, and each of its rows. */
     const val PERKS = "cloudOnboarding.perks"
+    /** The top-up's amounts, and each one's pill by its minor units. */
+    const val AMOUNTS = "cloudOnboarding.amounts"
+    fun amount(minor: Long) = "cloudOnboarding.amount.$minor"
     fun perk(index: Int) = "cloudOnboarding.perk.$index"
     fun plugin(id: String) = "cloudOnboarding.plugin.$id"
     /** One group of the other tools: its card. */
@@ -173,25 +178,39 @@ internal fun Problem(text: String?) {
     text?.let { Box(Modifier.testTag(CloudOnboardingTags.PROBLEM)) { NotePill(it, HappyTheme.colors.textDestructive) } }
 }
 
-/** Skip for now, on an optional step still open; the step goes once skipped. */
+/** Skip, on an optional step still open, for the bar's end ([StepBarAction]); the step goes once skipped. */
 @Composable
 internal fun skipAction(actions: OnboardingActions, runner: Runner, gateId: String?): CloudAction? {
     if (!actions.skippable || actions.done || gateId == null) return null
     val failed = stringResource(R.string.cloud_onboarding_couldnt_skip)
-    return CloudAction(stringResource(R.string.cloud_onboarding_skip), { runner.run(1, failed) { actions.skip(gateId) } }, enabled = runner.running == null)
+    return CloudAction(stringResource(R.string.cloud_onboarding_skip_action), { runner.run(1, failed) { actions.skip(gateId) } }, enabled = runner.running == null, control = skipControl(gateId))
+}
+
+/** A gate's own Skip, as `control_used` names it. */
+private fun skipControl(gateId: String): com.slopus.happy.analytics.Control = when (gateId) {
+    OnboardingGate.CONTINUE_ON_COMPUTER -> com.slopus.happy.analytics.Control.GateComputerSkip
+    else -> when (com.slopus.happy.analytics.OnboardingGateId.of(gateId)) {
+        com.slopus.happy.analytics.OnboardingGateId.Profile -> com.slopus.happy.analytics.Control.GateProfileSkip
+        com.slopus.happy.analytics.OnboardingGateId.Computer -> com.slopus.happy.analytics.Control.GateComputerSkip
+        com.slopus.happy.analytics.OnboardingGateId.MobileApp -> com.slopus.happy.analytics.Control.GateMobileAppSkip
+        com.slopus.happy.analytics.OnboardingGateId.Inference -> com.slopus.happy.analytics.Control.GateInferenceSkip
+        com.slopus.happy.analytics.OnboardingGateId.Plugins -> com.slopus.happy.analytics.Control.GatePluginsSkip
+        com.slopus.happy.analytics.OnboardingGateId.Teammates -> com.slopus.happy.analytics.Control.GateTeammatesSkip
+        com.slopus.happy.analytics.OnboardingGateId.PaymentMethod -> com.slopus.happy.analytics.Control.GatePaymentMethodSkip
+        com.slopus.happy.analytics.OnboardingGateId.Payment -> com.slopus.happy.analytics.Control.GatePaymentSkip
+        com.slopus.happy.analytics.OnboardingGateId.Unknown -> com.slopus.happy.analytics.Control.Skip
+    }
 }
 
 /**
  * The inference gate, desktop's AI step: the providers the server offers on
  * the page under the llama ([AiProviderRows]), each with how many of its
  * accounts are connected; a row or its Add another opens that provider's
- * sheet ([AiProviderSheet]), never the chooser. Its one action is always in
- * the same place (iOS's, Steve 2026-12-14): Skip, a ghost pill, while the
- * gate is optional and nothing is connected; Continue once an account is
- * connected or the server says the gate is done. A required gate's
- * Continue waits, off, for a connection, since the server takes no skip
- * there. After a connection the step stays for more accounts until
- * Continue. No Set up AI on your computer under it (iOS's, Steve
+ * sheet ([AiProviderSheet]), never the chooser. Skip is the bar's, in the
+ * ⋮'s place, while the gate is optional and nothing is connected; Continue
+ * is always there, greyed out until an account is connected or the server
+ * says the gate is done (iOS's, Kirill 2026-12-16). After a connection the step stays for more
+ * accounts until Continue. No Set up AI on your computer under it (iOS's, Steve
  * 2026-12-14): the one action sits alone where every step's last one
  * does. The gradient moves at
  * [CloudSpec.LIST_SKY_RATE] under the rows. The scene, title and body
@@ -210,9 +229,8 @@ internal fun InferenceStep(gate: OnboardingGate, actions: OnboardingActions, ser
     val accounts = { provider: AiProvider -> aiAccounts(provider, connections, custom) }
     val connected = !gate.blocking && providers.any { accounts(it) > 0 }
     var open by rememberSaveable { mutableStateOf<String?>(null) }
-    val skip = skipAction(actions, runner, gate.id)
-    // Nothing connected on a gate that can be skipped: the action is Skip.
-    val skips = skip?.takeUnless { connected }
+    // Skip only while nothing is connected.
+    StepBarAction(skipAction(actions, runner, gate.id)?.takeUnless { connected })
     CloudFrame(
         pinActions = true,
         raised = true,
@@ -220,16 +238,12 @@ internal fun InferenceStep(gate: OnboardingGate, actions: OnboardingActions, ser
         onBack = null,
         body = stringResource(R.string.cloud_onboarding_inference_body),
         art = R.raw.state_llama,
-        primary = if (skips != null) {
-            CloudAction(stringResource(R.string.cloud_onboarding_skip_action), skips.onClick, enabled = skips.enabled, loading = runner.running == 1, ghost = true)
-        } else {
-            CloudAction(stringResource(R.string.common_continue), actions.leave, enabled = (connected || actions.done) && runner.running == null)
-        },
+        primary = CloudAction(stringResource(R.string.common_continue), actions.leave, enabled = (connected || actions.done) && runner.running == null, control = com.slopus.happy.analytics.Control.GateContinue),
         // The whole step scrolls, the llama, title and words with the rows (Kirill, 2026-12-15).
         scrollsHeader = true,
         skyRate = CloudSpec.LIST_SKY_RATE,
     ) {
-        AiProviderRows(providers, accounts, onOpen = { open = it.name })
+        AiProviderRows(providers, accounts, onOpen = { com.slopus.happy.analytics.Analytics.control(com.slopus.happy.analytics.Control.GateInferenceConnect, providerKind = inferenceKind(it)); open = it.name })
         Problem(runner.problem)
     }
     val shown = open?.let { name -> AiProvider.entries.firstOrNull { it.name == name } }
@@ -247,9 +261,8 @@ internal fun InferenceStep(gate: OnboardingGate, actions: OnboardingActions, ser
  * so the phone's button matches the computer's (Kirill, 2026-12-15); once
  * the step is done it is the plain secondary. Scan QR code reads the computer's sign-in code and signs it in to this server
  * ([OnboardingActions.signInComputer]); other known codes go through Add after confirmation.
- * Skip for now, a ghost pill under Scan QR code as Invite your team's, only
- * while an AI provider is linked: without one, the computer is the way on,
- * and AI is set up there.
+ * Skip in the bar, only while an AI provider is linked: without one, the
+ * computer is the way on, and AI is set up there.
  */
 @Composable
 internal fun ContinueOnComputerStep(gate: OnboardingGate, server: String, actions: OnboardingActions) {
@@ -261,7 +274,7 @@ internal fun ContinueOnComputerStep(gate: OnboardingGate, server: String, action
     val notCode = stringResource(R.string.computer_step_not_code)
     val noCamera = stringResource(R.string.scan_no_camera)
     val unavailable = stringResource(R.string.scan_unavailable)
-    val skip = skipAction(actions, runner, gate.id)
+    StepBarAction(skipAction(actions, runner, gate.id)?.takeIf { linked })
     val scan = CloudAction(
         stringResource(R.string.onboarding_scan_button),
         {
@@ -284,6 +297,7 @@ internal fun ContinueOnComputerStep(gate: OnboardingGate, server: String, action
         enabled = runner.running == null && actions.signInComputer != null,
         loading = runner.running == 0,
         rainbow = !actions.done,
+        control = com.slopus.happy.analytics.Control.GateComputerAdd,
     )
     // Signed in from here already (a return after the computer was left to finish): Continue, and the code again if need be.
     val done = actions.done
@@ -295,7 +309,7 @@ internal fun ContinueOnComputerStep(gate: OnboardingGate, server: String, action
         body = stringResource(if (linked) R.string.computer_step_body else R.string.computer_step_body_ai, server),
         art = R.raw.state_tv,
         primary = if (done) continueAction(actions) else scan,
-        secondary = if (done) scan else skip?.takeIf { linked },
+        secondary = if (done) scan else null,
         ghostSecondary = true,
         // The whole step scrolls, the TV, title and words with the install steps (Kirill, 2026-12-15).
         scrollsHeader = true,
@@ -450,10 +464,10 @@ internal fun toolConnected(gate: OnboardingGate.Kind.Plugins, state: PluginsStat
  * job, a card each ([ToolCard]) with a few of them, each tapped into. Read
  * again on coming back.
  *
- * The one action at the bottom, while the gate is optional and nothing
- * needed is left: Set up later, a ghost pill, until a tool on the step
- * is connected; then Continue, the filled pill in the same place. Either
- * skips the gate while it is still open; done, Continue leaves it.
+ * Skip is the bar's while the gate is optional. Continue is always at the
+ * bottom, greyed out until a tool on the step is connected and nothing
+ * needed is left (iOS's, Kirill 2026-12-16): it skips the gate while it
+ * is still open; done, it leaves it.
  */
 @Composable
 internal fun PluginsStep(plugins: OnboardingGate.Kind.Plugins, actions: OnboardingActions, gateId: String = "plugins") {
@@ -465,6 +479,7 @@ internal fun PluginsStep(plugins: OnboardingGate.Kind.Plugins, actions: Onboardi
     val sections = toolSections(plugins, state)
     val connected = toolConnected(plugins, state)
     val skip = skipAction(actions, runner, gateId)
+    StepBarAction(skip)
     CloudFrame(
         pinActions = true,
         raised = true,
@@ -474,13 +489,12 @@ internal fun PluginsStep(plugins: OnboardingGate.Kind.Plugins, actions: Onboardi
         scrollsHeader = true,
         skyRate = CloudSpec.LIST_SKY_RATE,
         primary = when {
-            state == PluginsState.Failed -> CloudAction(stringResource(R.string.cloud_onboarding_try_again), { host?.refresh?.invoke() })
+            state == PluginsState.Failed -> CloudAction(stringResource(R.string.cloud_onboarding_try_again), { host?.refresh?.invoke() }, control = com.slopus.happy.analytics.Control.Retry)
             actions.done -> continueAction(actions)
-            // Past it while optional: Continue with a tool connected, else the ghost pill in the same place; the rest is for Plugins, later.
-            skip != null && rows.all { !it.required || it.active } ->
-                if (connected) CloudAction(stringResource(R.string.common_continue), skip.onClick, enabled = skip.enabled)
-                else CloudAction(stringResource(R.string.cloud_onboarding_set_up_later), skip.onClick, enabled = skip.enabled, ghost = true)
-            else -> null
+            // Past it while optional, once a tool is connected; the rest is for Plugins, later.
+            skip != null -> CloudAction(stringResource(R.string.common_continue), skip.onClick, enabled = skip.enabled && connected && rows.all { !it.required || it.active })
+            // Required and still open: greyed out until the server says it is done.
+            else -> CloudAction(stringResource(R.string.common_continue), {}, enabled = false)
         },
     ) {
         if (state == PluginsState.Loading && rows.isEmpty()) {
@@ -489,11 +503,12 @@ internal fun PluginsStep(plugins: OnboardingGate.Kind.Plugins, actions: Onboardi
         }
         Column(verticalArrangement = Arrangement.spacedBy(CloudSpec.rowGap)) {
             for (row in rows) {
-                if (row.id == GITHUB) GitHubCard(row, onConnect = { host?.open?.invoke(row.key) })
-                else PluginGateRow(row, onOpen = { host?.open?.invoke(row.key) })
+                val control = if (row.active) com.slopus.happy.analytics.Control.GatePluginsConfigure else com.slopus.happy.analytics.Control.GatePluginsInstall
+                if (row.id == GITHUB) GitHubCard(row, onConnect = { com.slopus.happy.analytics.Analytics.control(control); host?.open?.invoke(row.key) })
+                else PluginGateRow(row, onOpen = { com.slopus.happy.analytics.Analytics.control(control); host?.open?.invoke(row.key) })
             }
         }
-        if (sections.isNotEmpty()) MoreTools(sections, libraryCount(state), onOpen = { host?.open?.invoke(it.key) })
+        if (sections.isNotEmpty()) MoreTools(sections, libraryCount(state), onOpen = { com.slopus.happy.analytics.Analytics.control(com.slopus.happy.analytics.Control.GatePluginsInstall); host?.open?.invoke(it.key) })
         if (state == PluginsState.Failed) Problem(stringResource(R.string.cloud_onboarding_plugins_failed))
         Problem(runner.problem)
     }
@@ -737,8 +752,8 @@ internal data class SentInvite(val email: String?, val invite: TeamInvite)
  * Share where its email didn't go out. A server that can't send email
  * makes a link instead, shared from the share sheet; one without the
  * route sends the person to the web. The first invite completes the
- * gate, but the step stays for more until Continue. Skip for now, a ghost
- * pill under Send invite, while optional and nothing is sent. Send invite is
+ * gate, but the step stays for more until Continue. Skip in the bar while
+ * optional and nothing is sent. Send invite is
  * always on: without an address that looks like one it shakes the field and
  * puts the cursor in it (iOS's). The field asks the keyboard for no
  * suggestions, and with the keyboard up the actions ride just over it.
@@ -796,16 +811,18 @@ internal fun TeammatesStep(server: String, actions: OnboardingActions, gateId: S
     }
 
     val primary = when {
-        unsupported -> actions.web?.let { url -> CloudAction(stringResource(R.string.cloud_onboarding_open_web), { openUrl(context, url) }) }
-        linksOnly && sent.isEmpty() && !actions.done -> CloudAction(stringResource(R.string.cloud_onboarding_share_invite_link), { send(null) }, enabled = runner.running == null, loading = runner.running == 0)
-        linksOnly || (address.isEmpty() && (sent.isNotEmpty() || actions.done)) -> CloudAction(stringResource(R.string.common_continue), actions.leave, enabled = runner.running == null)
+        unsupported -> actions.web?.let { url -> CloudAction(stringResource(R.string.cloud_onboarding_open_web), { openUrl(context, url) }, control = com.slopus.happy.analytics.Control.Open) }
+        linksOnly && sent.isEmpty() && !actions.done -> CloudAction(stringResource(R.string.cloud_onboarding_share_invite_link), { send(null) }, enabled = runner.running == null, loading = runner.running == 0, control = com.slopus.happy.analytics.Control.GateTeammatesCopyLink)
+        linksOnly || (address.isEmpty() && (sent.isNotEmpty() || actions.done)) -> CloudAction(stringResource(R.string.common_continue), actions.leave, enabled = runner.running == null, control = com.slopus.happy.analytics.Control.GateContinue)
         else -> CloudAction(
             stringResource(R.string.cloud_onboarding_send_invite),
             ::invite,
             enabled = runner.running == null,
             loading = runner.running == 0,
+            control = com.slopus.happy.analytics.Control.GateTeammatesSendEmail,
         )
     }
+    StepBarAction(skipAction(actions, runner, gateId.takeIf { sent.isEmpty() }))
     CloudFrame(
         pinActions = true,
         raised = true,
@@ -814,8 +831,6 @@ internal fun TeammatesStep(server: String, actions: OnboardingActions, gateId: S
         body = stringResource(R.string.cloud_onboarding_teammates_body, server),
         art = R.raw.state_open_hands,
         primary = primary,
-        secondary = skipAction(actions, runner, gateId.takeIf { sent.isEmpty() }),
-        ghostSecondary = true,
     ) {
         if (!linksOnly && !unsupported) Box(Modifier.shake(shake)) {
             NoSuggestions {
@@ -927,7 +942,7 @@ class NotificationsHost(
  * notifications asks Android, then registers, and the server says the
  * gate is done. Turned off for Happy, it opens the settings, and coming
  * back registers quietly; a build without push offers Google Play's.
- * Once the server says the gate is done, Continue. Skip for now while
+ * Once the server says the gate is done, Continue. Skip in the bar while
  * optional. A phone whose permission is already decided never shows it
  * unless it holds the person ([com.slopus.happy.onboarding.withNotificationsDecided]).
  */
@@ -961,10 +976,12 @@ internal fun NotificationsStep(actions: OnboardingActions, gateId: String = "mob
             },
             enabled = runner.running == null,
             loading = runner.running == 0,
+            control = com.slopus.happy.analytics.Control.GateMobileAppNotifications,
         )
-        PushOutcome.Denied -> CloudAction(stringResource(R.string.cloud_onboarding_open_settings), { host?.openSettings?.invoke() })
-        PushOutcome.Unsupported -> CloudAction(stringResource(R.string.cloud_onboarding_update_action), { host?.store?.invoke() })
+        PushOutcome.Denied -> CloudAction(stringResource(R.string.cloud_onboarding_open_settings), { host?.openSettings?.invoke() }, control = com.slopus.happy.analytics.Control.GateMobileAppNotifications)
+        PushOutcome.Unsupported -> CloudAction(stringResource(R.string.cloud_onboarding_update_action), { host?.store?.invoke() }, control = com.slopus.happy.analytics.Control.GateMobileAppDownload)
     }
+    StepBarAction(skipAction(actions, runner, gateId))
     CloudFrame(
         pinActions = true,
         raised = true,
@@ -973,7 +990,6 @@ internal fun NotificationsStep(actions: OnboardingActions, gateId: String = "mob
         body = stringResource(R.string.cloud_onboarding_notifications_body),
         art = R.raw.state_owl,
         primary = primary,
-        secondary = skipAction(actions, runner, gateId),
     ) {
         note?.let { NotePill(it, null) }
         Problem(runner.problem)
@@ -984,6 +1000,8 @@ internal fun NotificationsStep(actions: OnboardingActions, gateId: String = "mob
 class CardHost(
     /** The card bonus ([Promotion.CARD_BONUS]); null while it is read, and where there is none. */
     val promotion: Promotion?,
+    /** The card bonus has been read, [promotion] or not: the perks wait for it, so they never swap. */
+    val promotionRead: Boolean = true,
     /** Stripe's setup page's address; [com.slopus.happy.agent.PaymentsUnavailable] where the server takes no card now. */
     val start: suspend () -> String,
     /** Opens Stripe's page outside the app, in a Custom Tab. */
@@ -998,16 +1016,22 @@ class CardHost(
  * back has the server read Stripe ([CardHost.sync]), as `payments.updated`
  * does, and once the server has the card the walk moves on by itself.
  *
- * With the card bonus available it is a page that sells it (Steve,
- * 2026-12-15): the 🪩 mirror ball, the promotion's headline as the title,
- * what the credit gives as the body (from its reward), and its perks as a
- * list ([PerkList]) between them and Add card. Without one it is the calm
- * step: Add a card and why. Either way Skip for now is the bar's, as iOS's.
+ * It always sells what credit buys ([PerkList]) between the words and Add
+ * card, under the 🪩 mirror ball: the card bonus's perks where the server
+ * gives them, else the app's own ([creditPerks], Kirill 2026-12-16). The
+ * bonus is read as the walk starts ([CardHost.promotionRead]), so the list
+ * is there as the step opens rather than swapped in under the person. While
+ * the bonus is available its headline is the title and what the credit
+ * gives the body, from its reward (Steve, 2026-12-15); otherwise the words
+ * are calm: Add a card and why, no amount promised. Either way Skip is the
+ * bar's, as iOS's.
  * If the server cannot take a required card, the person can retry, not skip.
  */
 @Composable
-internal fun CardStep(actions: OnboardingActions, runner: Runner) {
+internal fun CardStep(actions: OnboardingActions, gateId: String = "paymentMethod") {
     val host = actions.card
+    val runner = rememberRunner()
+    StepBarAction(skipAction(actions, runner, gateId))
     // Stripe's page is open in the browser.
     var away by rememberSaveable { mutableStateOf(false) }
     var unavailable by rememberSaveable { mutableStateOf(host == null) }
@@ -1049,8 +1073,8 @@ internal fun CardStep(actions: OnboardingActions, runner: Runner) {
     }
     val primary = when {
         actions.done -> continueAction(actions)
-        unavailable -> CloudAction(stringResource(R.string.cloud_onboarding_try_again), add, enabled = runner.running == null, loading = runner.running == 0)
-        else -> CloudAction(stringResource(R.string.cloud_onboarding_add_card), add, enabled = runner.running == null, loading = runner.running == 0)
+        unavailable -> CloudAction(stringResource(R.string.cloud_onboarding_try_again), add, enabled = runner.running == null, loading = runner.running == 0, control = com.slopus.happy.analytics.Control.Retry)
+        else -> CloudAction(stringResource(R.string.cloud_onboarding_add_card), add, enabled = runner.running == null, loading = runner.running == 0, control = com.slopus.happy.analytics.Control.GatePaymentMethodAdd)
     }
     val offer = host?.promotion?.takeIf { it.status == Promotion.Status.Available }
     val closeNotice = { runner.problem = null; status = null }
@@ -1077,11 +1101,29 @@ internal fun CardStep(actions: OnboardingActions, runner: Runner) {
         // The whole step scrolls, the mirror ball, title and words with the perks (Kirill, 2026-12-15).
         scrollsHeader = true,
     ) {
-        if (offer != null && offer.perks.isNotEmpty()) PerkList(offer.perks)
+        if (host?.promotionRead != false) PerkList(creditPerks(host?.promotion))
     }
 }
 
-/** The card bonus's perks, one card of rows on the gradient: each its emoji, then its title over its detail, in the server's words. */
+/** One thing credit buys, in the app's own words: its emoji, title and detail. */
+private class CreditPerk(val emoji: String, @StringRes val title: Int, @StringRes val detail: Int)
+
+/** What credit buys, the same on every server: static on the client, never read from a promotion (Kirill, 2026-12-16). */
+private val CREDIT_PERKS = listOf(
+    CreditPerk("🤖", R.string.cloud_onboarding_perk_ai_title, R.string.cloud_onboarding_perk_ai_detail),
+    CreditPerk("🎨", R.string.cloud_onboarding_perk_images_title, R.string.cloud_onboarding_perk_images_detail),
+    CreditPerk("🎬", R.string.cloud_onboarding_perk_video_title, R.string.cloud_onboarding_perk_video_detail),
+    CreditPerk("🌐", R.string.cloud_onboarding_perk_browsers_title, R.string.cloud_onboarding_perk_browsers_detail),
+    CreditPerk("📦", R.string.cloud_onboarding_perk_sandboxes_title, R.string.cloud_onboarding_perk_sandboxes_detail),
+    CreditPerk("🎙️", R.string.cloud_onboarding_perk_voice_title, R.string.cloud_onboarding_perk_voice_detail),
+)
+
+/** What credit buys: the card bonus's perks, in the server's words, where it gives any; else the app's own ([CREDIT_PERKS]). */
+@Composable
+private fun creditPerks(promotion: Promotion?): List<Promotion.Perk> =
+    promotion?.perks?.takeIf { it.isNotEmpty() } ?: CREDIT_PERKS.map { Promotion.Perk(it.emoji, stringResource(it.title), stringResource(it.detail)) }
+
+/** What credit buys ([creditPerks]), one card of rows on the gradient: each its emoji, then its title over its detail. */
 @Composable
 private fun PerkList(perks: List<Promotion.Perk>) {
     val dark = HappyTheme.colors.dark
@@ -1121,6 +1163,160 @@ private object CardBonusSpec {
     val listPadding = 6.dp
     val rowPadding = 10.dp
     val emoji = 40.dp
+}
+
+/** The payment gate's top-up: Stripe's page paying an amount, and the sync on the way back. */
+class CreditHost(
+    /** The card bonus, for what the credit buys ([CardHost.promotion]). */
+    val promotion: Promotion? = null,
+    /** As [CardHost.promotionRead]. */
+    val promotionRead: Boolean = true,
+    /**
+     * Stripe's page paying [amount]; null once that top-up was paid or ended, when only the sync is left.
+     * [com.slopus.happy.agent.PaymentsUnavailable] where the server takes no payments now.
+     */
+    val start: suspend (amount: Money) -> String?,
+    /** Opens Stripe's page outside the app, in a Custom Tab. */
+    val open: (url: String) -> Unit,
+    /** Has the server read the top-up from Stripe, then reads onboarding again. */
+    val sync: suspend () -> Unit,
+)
+
+/**
+ * The payment gate, Add credit, for an owner (Steve, 2026-12-16): the card
+ * step's look ([CardStep]: the 🪩 mirror ball, Skip in the bar
+ * while optional), saying the credit pays for Happy Inference, with the
+ * gate's amounts to choose from ($10 first, [AmountChoice]), what credit
+ * buys under them ([PerkList], Kirill 2026-12-16), and Add $10
+ * opening Stripe's page that pays it in a Custom Tab. Coming back has the
+ * server read Stripe ([CreditHost.sync]), and once the team holds credit
+ * the walk moves on by itself. If the server cannot take a required
+ * top-up, the person can retry, not skip.
+ */
+@Composable
+internal fun CreditStep(payment: OnboardingGate.Kind.Payment, actions: OnboardingActions, gateId: String) {
+    val host = actions.credit
+    val runner = rememberRunner()
+    StepBarAction(skipAction(actions, runner, gateId))
+    var chosen by rememberSaveable { mutableStateOf(payment.initial) }
+    var away by rememberSaveable { mutableStateOf(false) }
+    var unavailable by rememberSaveable { mutableStateOf(host == null) }
+    var status by rememberSaveable { mutableStateOf(if (host == null) R.string.cloud_onboarding_credit_unavailable else null) }
+    val failed = stringResource(R.string.cloud_onboarding_credit_failed)
+    val checkFailed = stringResource(R.string.cloud_onboarding_couldnt_check)
+    LaunchedEffect(actions.done) { if (actions.done) actions.leave() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (!away || host == null) return@LifecycleEventEffect
+        runner.run(0, checkFailed) {
+            try {
+                host.sync()
+            } finally {
+                away = false
+                status = null
+            }
+        }
+    }
+    val add = {
+        if (host == null) {
+            unavailable = true
+            runner.problem = null
+            status = R.string.cloud_onboarding_credit_unavailable
+        } else {
+            runner.run(0, failed) {
+                status = null
+                try {
+                    val url = host.start(Money(chosen, payment.currency))
+                    unavailable = false
+                    if (url == null) {
+                        // Paid already: nothing to open, only the server to ask.
+                        host.sync()
+                    } else {
+                        host.open(url)
+                        away = true
+                        status = R.string.cloud_onboarding_credit_waiting
+                    }
+                } catch (_: PaymentsUnavailable) {
+                    unavailable = true
+                    status = R.string.cloud_onboarding_credit_unavailable
+                }
+            }
+        }
+    }
+    val amount = Money(chosen, payment.currency).short()
+    val primary = when {
+        actions.done -> continueAction(actions)
+        unavailable -> CloudAction(stringResource(R.string.cloud_onboarding_try_again), add, enabled = runner.running == null, loading = runner.running == 0, control = com.slopus.happy.analytics.Control.Retry)
+        else -> CloudAction(stringResource(R.string.cloud_onboarding_add_credit, amount), add, enabled = runner.running == null, loading = runner.running == 0, control = com.slopus.happy.analytics.Control.GatePaymentBuy)
+    }
+    val closeNotice = { runner.problem = null; status = null }
+    CloudFrame(
+        pinActions = true,
+        raised = true,
+        title = stringResource(R.string.cloud_onboarding_credit_title),
+        onBack = null,
+        body = stringResource(if (payment.requiredForInference) R.string.cloud_onboarding_credit_body_required else R.string.cloud_onboarding_credit_body),
+        art = StateArt.MirrorBall.raw,
+        skyRate = CloudSpec.LIST_SKY_RATE,
+        primary = primary,
+        notice = if (actions.done) null else runner.problem?.let { CloudNotice(it, closeNotice) } ?: status?.let {
+            val message = if (it == R.string.cloud_onboarding_credit_unavailable && !actions.skippable) R.string.cloud_onboarding_credit_unavailable_later else it
+            CloudNotice(stringResource(message), closeNotice, if (it == R.string.cloud_onboarding_credit_waiting) ToastTone.Notice else ToastTone.Warning)
+        },
+        scrollsHeader = true,
+    ) {
+        AmountChoice(
+            amounts = payment.amounts.map { Money(it, payment.currency) },
+            chosen = chosen,
+            enabled = runner.running == null && !away && !actions.done,
+            onChoose = { chosen = it },
+        )
+        // What the credit buys, as the card step lists it.
+        if (host?.promotionRead != false) PerkList(creditPerks(host?.promotion))
+    }
+}
+
+/**
+ * The top-up's amounts, one pill each in a row across the column, 12
+ * apart: the theme's surface on the gradient, the chosen one filled as the
+ * primary button is ([RoundButtonFill]). iOS's OnboardingAmountsLayout.
+ */
+@Composable
+private fun AmountChoice(amounts: List<Money>, chosen: Long, enabled: Boolean, onChoose: (Long) -> Unit) {
+    val colors = HappyTheme.colors
+    val fill = com.slopus.happy.ui.components.RoundButtonFill.of(colors)
+    val ink = if (colors.dark) StartSpec.darkText else StartSpec.lightText
+    Row(
+        Modifier.fillMaxWidth().testTag(OnboardingStepTags.AMOUNTS),
+        horizontalArrangement = Arrangement.spacedBy(AmountSpec.gap),
+    ) {
+        amounts.forEach { money ->
+            val selected = money.minor == chosen
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(AmountSpec.height)
+                    .clip(RoundedCornerShape(AmountSpec.radius))
+                    .background(if (selected) fill.background else colors.surface.copy(alpha = CloudSpec.SURFACE_ALPHA))
+                    .selectable(selected = selected, enabled = enabled, role = Role.RadioButton) { onChoose(money.minor) }
+                    .testTag(OnboardingStepTags.amount(money.minor)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    money.short(),
+                    style = happyTextStyle(fontSize = 20, lineHeight = 24, weight = FontWeight.SemiBold),
+                    color = if (selected) fill.text else ink,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** The top-up's amount pills: iOS's OnboardingAmountsLayout.Metrics. */
+internal object AmountSpec {
+    val height = 56.dp
+    val gap = 12.dp
+    val radius = 18.dp
 }
 
 /**
@@ -1166,6 +1362,7 @@ internal fun ChiefIntroStep(intro: ChiefIntro) {
             },
             enabled = runner.running == null,
             loading = runner.running == 0,
+            control = com.slopus.happy.analytics.Control.Continue,
         ),
     ) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1197,4 +1394,13 @@ internal object ChiefIntroSpec {
     val pointGap = 14.dp
     /** How long Start spins before it gives up and says so. */
     const val START_LIMIT_MILLIS = 20_000L
+}
+
+/** A provider on the inference gate as `provider_kind`. */
+private fun inferenceKind(provider: AiProvider): com.slopus.happy.analytics.ProviderKind = when (provider) {
+    AiProvider.ChatGpt -> com.slopus.happy.analytics.ProviderKind.OpenAi
+    AiProvider.Claude -> com.slopus.happy.analytics.ProviderKind.Claude
+    AiProvider.Xai -> com.slopus.happy.analytics.ProviderKind.Grok
+    AiProvider.Bedrock -> com.slopus.happy.analytics.ProviderKind.Bedrock
+    AiProvider.Custom -> com.slopus.happy.analytics.ProviderKind.Other
 }

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -26,8 +27,11 @@ import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.slopus.happy.agent.AgentFeed
 import com.slopus.happy.agent.AgentFeedRow
+import com.slopus.happy.agent.AgentFeedSection
 import com.slopus.happy.agent.AgentLinkStatus
 import com.slopus.happy.agent.Wire
+import com.slopus.happy.messaging.ChannelChange
+import com.slopus.happy.messaging.ChannelView
 import com.slopus.happy.messaging.ChannelNames
 import com.slopus.happy.conversation.ConversationRow
 import com.slopus.happy.conversation.Delivery
@@ -88,7 +92,7 @@ class MessagingLayoutTest {
 
     private val opened = mutableListOf<String>()
     private val leaves = mutableListOf<String>()
-    private val levels = mutableListOf<Pair<String, NotifyLevel>>()
+    private val levels = mutableListOf<Pair<String, NotifyLevel?>>()
     private val messaging = MessagingRowActions(
         onOpen = { opened += it }, onCreate = {}, onBrowse = {}, onNewDm = {},
         onMarkRead = {}, onMarkUnread = {}, onLeave = { leaves += it }, onNotify = { id, level -> levels += id to level },
@@ -119,6 +123,26 @@ class MessagingLayoutTest {
         rule.node(MessagingTags.sectionTitle("channels")).assertExists()
         rule.onNodeWithText("Channels").assertExists()
         rule.onNodeWithText("Direct messages").assertExists()
+    }
+
+    @Test
+    fun channelsAndDirectMessagesComeAboveTheBotsAsOnIos() {
+        val bootstrap = JsonObject(
+            Wire.bootstrap(
+                bots = listOf(Wire.bot("b1", "Happy", Wire.agent("ab1"))),
+                tasks = listOf(Wire.task("t1", "Fix links", Wire.agent("at1"))),
+                memberships = listOf(Wire.membership("t1", "1")),
+                projects = listOf(Wire.project("p1", "Site", listOf(Wire.agent("ap1")))),
+            ) + ("profile" to buildJsonObject { put("userId", MessagingFixtures.ME) }),
+        )
+        val rows = AgentFeed.derive(AgentHomeLayoutTest.catalog(bootstrap), users = MessagingFixtures.people, messaging = MessagingFixtures.list).rows
+        fun at(predicate: (AgentFeedRow) -> Boolean) = rows.indexOfFirst(predicate).also { assertTrue("missing row", it >= 0) }
+        val bot = at { it is AgentFeedRow.Conversation && it.agentId == "ab1" }
+        val channels = at { it is AgentFeedRow.Section && it.section == AgentFeedSection.Channels }
+        val dms = at { it is AgentFeedRow.Section && it.section == AgentFeedSection.DirectMessages }
+        val task = at { it is AgentFeedRow.Conversation && it.agentId == "at1" }
+        val project = at { it is AgentFeedRow.Folder && it.id == "p1" }
+        assertTrue("Channels, then Direct messages, then the bots, Recent and projects: $rows", channels < dms && dms < bot && bot < task && task < project)
     }
 
     @Test
@@ -181,6 +205,55 @@ class MessagingLayoutTest {
         rule.node(MessagingTags.NOTIFICATIONS).performClick()
         rule.node(MessagingTags.notify(NotifyLevel.None)).performClick()
         assertEquals(listOf("d-grace" to NotifyLevel.None), levels)
+    }
+
+    @Test
+    fun aMutedChannelStillHasItsBadgeAndCanPinTheInheritedLevel() {
+        val general = MessagingFixtures.list["c-general"]!!
+        val muted = general.copy(
+            channel = general.channel.copy(defaultNotify = NotifyLevel.None),
+            membership = general.membership.copy(notify = NotifyLevel.None, notifyInherited = true),
+        )
+        showHome(feed(MessagingFixtures.list.copy(channels = listOf(muted))))
+        inRow("channel-c-general", MessagingTags.BADGE).assertExists()
+        inRow("channel-c-general", AgentHomeTags.ROW_TITLE).performTouchInput { longClick() }
+        rule.node(MessagingTags.NOTIFICATIONS).performClick()
+        rule.node(MessagingTags.FOLLOW).assertExists()
+        rule.node(MessagingTags.notify(NotifyLevel.None)).performClick()
+        assertEquals(listOf("c-general" to NotifyLevel.None), levels)
+    }
+
+    @Test
+    fun channelDefaultsAreSeparateFromPersonalChoicesAndOnlyForManagers() {
+        val channel = MessagingFixtures.channel("c", "general").copy(defaultNotify = NotifyLevel.Mentions)
+        val member = MessagingFixtures.joined(channel)
+        val joined = mutableStateOf(member)
+        val owner = mutableStateOf(false)
+        val saves = mutableListOf<ChannelChange>()
+        val actions = ChannelSettingsActions(onSave = { saves += it }, onNotify = { levels += "c" to it })
+        rule.setHappyContent {
+            ChannelSettingsScreen(ChannelView(joined.value), MessagingFixtures.ME, MessagingFixtures.people, false, null, actions, owner.value)
+        }
+        val all = ChannelPagesTags.defaultNotify(NotifyLevel.All)
+        rule.node(all).assertDoesNotExist()
+        rule.node(ChannelPagesTags.FOLLOW).performClick()
+        assertEquals(listOf("c" to null), levels)
+        owner.value = true
+        rule.node(all).performClick()
+        assertEquals(listOf(ChannelChange(defaultNotify = NotifyLevel.All)), saves)
+        owner.value = false
+        val admin = MessagingFixtures.joined(channel, admin = true)
+        joined.value = admin.copy(membership = admin.membership.copy(notifyInherited = true))
+        rule.node(all).assertExists()
+        rule.node(ChannelPagesTags.notify(NotifyLevel.Mentions)).performScrollTo().performClick()
+        assertEquals("c" to NotifyLevel.Mentions, levels.last())
+        joined.value = MessagingFixtures.joined(channel.copy(defaultNotify = null), admin = true)
+        rule.node(all).assertDoesNotExist()
+        rule.node(ChannelPagesTags.FOLLOW).assertDoesNotExist()
+        owner.value = true
+        joined.value = MessagingFixtures.joined(MessagingFixtures.dm("d", "u-grace").copy(defaultNotify = NotifyLevel.All))
+        rule.node(all).assertDoesNotExist()
+        rule.node(ChannelPagesTags.FOLLOW).assertDoesNotExist()
     }
 
     @Test

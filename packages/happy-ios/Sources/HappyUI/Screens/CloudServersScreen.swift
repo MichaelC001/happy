@@ -233,9 +233,9 @@ enum CloudScreens {
         if !accounts.showsAgentConnections { await accounts.setShowsAgentConnections(true) }
         accounts.cancelAddingAccount()
         let opened = accounts.agentConnections.activeID != id
-        let switched = Analytics.shared.accountSwitch()
-        try await accounts.switchAccount(to: id)
-        switched()
+        try await Analytics.shared.accountSwitch(on: .step(.servers)) {
+            try await accounts.switchAccount(to: id)
+        }
         finish(from: controller, opened: opened)
     }
 
@@ -446,6 +446,11 @@ class CloudFullscreenViewController: UIViewController {
     var onboardingStep: AnalyticsEvent.OnboardingStep? { nil }
     /// The kept connection the step is about, if any.
     var onboardingConnection: String? { nil }
+    /// The server's onboarding gate this screen is, if any: its presenter
+    /// says (`OnboardingPresenter`).
+    var onboardingGate: AnalyticsEvent.OnboardingGate?
+    /// Where what is used on it is used: its step, else its gate.
+    var analyticsPlace: AnalyticsEvent.Place? { onboardingStep.map { .step($0) } ?? onboardingGate.map { .gate($0) } }
     /// The connect flow this screen is one of; nil for a step outside it.
     weak var driver: CloudFlowDriver?
 
@@ -472,12 +477,20 @@ class CloudFullscreenViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if let step = onboardingStep { Analytics.shared.onboardingStepViewed(step, on: self, connection: onboardingConnection) }
+        stepAppeared()
         driver?.appeared(self)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        placeWillDisappear()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         toast.hide(animated: false)
+        // Back or swiped away from a step: left unfinished.
+        stepDisappeared(onboardingStep)
         Analytics.shared.onboardingStepLeft(self)
         // Popped (Back, a finished edge swipe) or swapped away: the flow hears it.
         driver?.left(self)
@@ -531,7 +544,8 @@ final class CloudWelcomeViewController: CloudFullscreenViewController, CloudFlow
     let github = CloudProviderButton(.github, title: Strings.CloudConnect.github, identifier: "cloud-github")
     let email = CloudProviderButton(.email, title: Strings.CloudEmail.action, identifier: "cloud-email")
     /// The last sign-in this phone keeps (`CloudLastSignIn`): "Last used"
-    /// on its way's pill, and the email step filled in with its email.
+    /// on its way's pill, and, after an email sign-in, the email step
+    /// filled in with its address.
     /// Only a label: choosing it is a real sign-in.
     private(set) var last: CloudLastSignIn?
     let lastUsed = CloudBadgeView(Strings.CloudConnect.lastUsed)
@@ -579,13 +593,26 @@ final class CloudWelcomeViewController: CloudFullscreenViewController, CloudFlow
         scroll.showsVerticalScrollIndicator = false
         scroll.alwaysBounceVertical = false
         view.addSubview(scroll)
-        appleButton.onTap = { [weak self] in Task { await self?.signInWithApple() } }
-        google.onTap = { [weak self] in Task { await self?.signInWithGoogle() } }
-        github.onTap = { [weak self] in Task { await self?.signInWithGitHub() } }
+        appleButton.onTap = { [weak self] in
+            Analytics.shared.controlUsed(.signInApple, on: .signIn)
+            Task { await self?.signInWithApple() }
+        }
+        google.onTap = { [weak self] in
+            Analytics.shared.controlUsed(.signInGoogle, on: .signIn)
+            Task { await self?.signInWithGoogle() }
+        }
+        github.onTap = { [weak self] in
+            Analytics.shared.controlUsed(.signInGithub, on: .signIn)
+            Task { await self?.signInWithGitHub() }
+        }
         email.onTap = { [weak self] in
             guard let self, signingIn == nil else { return }
+            Analytics.shared.controlUsed(.signInEmail, on: .signIn)
             warn(nil)
-            CloudScreens.pushTyping(CloudEmailViewController(context: context, http: http, email: last?.email), on: navigationController)
+            // Only an email sign-in's own address: Apple's or Google's may be
+            // a relay (Hide My Email) nobody typed or would sign in with.
+            let email = last?.method == .email ? last?.email : nil
+            CloudScreens.pushTyping(CloudEmailViewController(context: context, http: http, email: email), on: navigationController)
         }
         gallery.onArtTap = { [weak self] in self?.logoTapped(at: Date()) }
         lastUsed.accessibilityIdentifier = "cloud-last-used"
@@ -1480,6 +1507,7 @@ final class CloudTestSignInViewController: CloudStageViewController, CloudSignIn
         guard let form = testSignIn else { return }
         let login = (form.login.text.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let password = form.password.text.text ?? ""
+        Analytics.shared.controlUsed(.signInTestAccount, on: .signIn)
         guard !login.isEmpty, !password.isEmpty else { return warn(Strings.HappyCloud.testMissing) }
         warn(nil)
         Analytics.shared.cloudSignInStarted(provider: nil)
@@ -1844,19 +1872,24 @@ final class CloudServersViewController: CloudStageViewController {
         view.accessibilityIdentifier = "cloud-servers"
         primary.accessibilityIdentifier = "cloud-servers-retry"
         primary.onTap = { [weak self] in
+            Analytics.shared.controlUsed(.retry, on: .servers)
             self?.warn(nil)
             self?.driver?.send(.retry)
         }
         create.accessibilityIdentifier = "cloud-create"
         create.accessibilityLabel = Strings.CloudConnect.createServer
         create.primaryAction = UIAction(image: UIImage(systemName: "plus")) { [weak self] _ in
+            Analytics.shared.controlUsed(.serversCreate, on: .servers)
             self?.warn(nil)
             self?.driver?.send(.createTapped)
         }
         more.accessibilityLabel = Strings.Start.more
         more.accessibilityIdentifier = "cloud-servers-more"
         more.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
-            MainActor.assumeIsolated { completion(self?.moreItems() ?? []) }
+            MainActor.assumeIsolated {
+                Analytics.shared.controlUsed(.more, on: .servers)
+                completion(self?.moreItems() ?? [])
+            }
         }])
         // ⋯ at the edge, where the welcome's is, and + inside it.
         navigationItem.rightBarButtonItems = [more, create]
@@ -1895,6 +1928,7 @@ final class CloudServersViewController: CloudStageViewController {
     func moreItems() -> [UIMenuElement] {
         let another = UIAction(title: Strings.CloudConnect.useAnotherAccount, image: UIImage(systemName: "person.crop.circle.badge.plus")) { [weak self] _ in
             // Signs this account out and goes back to the sign-in; the servers already joined stay.
+            Analytics.shared.controlUsed(.serversSignOut, on: .servers)
             self?.driver?.send(.anotherAccount)
         }
         another.accessibilityIdentifier = "cloud-another-account"
@@ -1920,6 +1954,7 @@ final class CloudServersViewController: CloudStageViewController {
             row.accessibilityIdentifier = isHere ? "cloud-open-\(server.name)" : "cloud-server-\(server.name)"
             row.accessibilityLabel = "\(server.title), \(HappyCloud.handle(server.name))"
             row.onTap = { [weak self] in
+                Analytics.shared.controlUsed(.serversOpen, on: .servers)
                 self?.warn(nil)
                 self?.driver?.send(.serverTapped(listed))
             }
@@ -2121,6 +2156,7 @@ final class CloudCreateViewController: CloudStageViewController, UITextFieldDele
     private func submit() {
         let name = name
         guard !busy else { return }
+        Analytics.shared.controlUsed(.createServerCreate, on: .createServer)
         guard HappyCloud.isValidName(name) else { return say(Strings.CloudConnect.invalidName, problem: true) }
         warn(nil)
         driver?.send(.submitted(name))

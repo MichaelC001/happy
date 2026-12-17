@@ -234,6 +234,7 @@ private fun ChannelPage(session: AgentSession, source: MessagingSource, route: C
     val context = LocalContext.current
     val onAttachmentError: (Int) -> Unit = { work.notice = resources.getString(it) }
     val media = remember(source, route.channelId) { source.files?.let { MessagingMediaAccess(it, route.channelId, session.connectionId) } }
+    val thumbnails = remember(session) { com.slopus.happy.ui.artifacts.ArtifactThumbnails(com.slopus.happy.artifacts.ArtifactClient(session.client), holder.viewModelScope) }
     // On the screen it is read, not heard ([com.slopus.happy.messaging.HumanSoundWatch]).
     androidx.lifecycle.compose.LifecycleResumeEffect(source, route.channelId) {
         source.onScreen = route.channelId
@@ -268,10 +269,33 @@ private fun ChannelPage(session: AgentSession, source: MessagingSource, route: C
             onNoticeClosed = { work.notice = null },
             // Home's people open the same way, and only on Happy Cloud, where there is a profile.
             onOpenPerson = { userId: String -> nav.navigate(com.slopus.happy.ui.connection.MemberProfileRoute(route.connectionId, userId)) }.takeIf { session.client.cloud },
+            onOpenArtifact = { row -> nav.navigate(com.slopus.happy.ui.artifacts.ArtifactRoute(route.connectionId, row.ref.id, row.ref.version, row.ref.type, row.ref.title, row.ref.followsLatest, row.ref.pinned)) },
+            artifactCovers = session.feedCovers,
+            artifactThumbnails = thumbnails,
         )
     }
+    // A tag or a Happy link in a message reads as the agent chat's do: under the live name of what it
+    // names, the first artifact as its card; the titles and names it needs are read once each.
+    val reader = session.references
+    com.slopus.happy.ui.references.ProvideReferenceWords(reader)
+    val read by reader.references.collectAsStateWithLifecycle()
+    val references = remember(read, session) { ChannelReferences(read, session::isHere) }
+    LaunchedEffect(view.messages, view.pending) {
+        for (text in view.messages.map { it.text } + view.pending.map { it.text }) {
+            reader.read(com.slopus.happy.references.HappyReferences.linkTags(text, session::isHere))
+        }
+    }
+    // A link opens what it names here, as in an agent chat; anything else as the app opens links.
+    val happyLinks = com.slopus.happy.ui.connection.LocalHappyLinks.current
+    val opener = remember(nav, session, happyLinks) { com.slopus.happy.ui.references.ReferenceOpener(nav, route.connectionId, reader, happyLinks, session::isHere) }
+    val outer = com.slopus.happy.ui.browser.LocalLinkOpener.current
+    val links = remember(opener, outer) {
+        outer?.let { com.slopus.happy.ui.browser.LinkOpener.within(it, app = opener::open, opens = opener::opens) }
+            ?: com.slopus.happy.ui.browser.LinkOpener.legacy(context, androidx.compose.ui.platform.AndroidUriHandler(context), app = opener::open)
+    }
+    com.slopus.happy.ui.browser.ProvideLinks(links) { com.slopus.happy.ui.references.ProvideBusyLinks(opener, reader) {
     ChannelScreen(
-        view, me(session), people(session), actions, notice = work.notice, bubbleColor = bubbleColor,
+        view, me(session), people(session), actions, notice = work.notice, bubbleColor = bubbleColor, references = references,
         draftFiles = draftFiles, media = media,
         draftText = drafts[route.channelId].orEmpty(), onDraftChange = { source.drafts.change(route.channelId, it) },
         onAddAttachments = draft?.let { queue -> { files -> queue.add(context, emptyList(), staged = files) } },
@@ -286,6 +310,7 @@ private fun ChannelPage(session: AgentSession, source: MessagingSource, route: C
         },
         onAttachmentError = onAttachmentError,
     )
+    } }
 }
 
 @Composable
@@ -302,8 +327,14 @@ private fun ChannelSettingsPage(session: AgentSession, source: MessagingSource, 
     val actions = remember(work, resources, view.channel) {
         ChannelSettingsActions(
             onBack = { nav.popBackStack() },
-            onSave = { change -> view.channel?.let { channel -> work.run(resources) { source.update(channel, change) } } },
-            onNotify = { level -> work.run(resources) { source.setNotify(route.channelId, level) } },
+            onSave = { change ->
+                com.slopus.happy.analytics.Analytics.control(com.slopus.happy.analytics.Control.Save)
+                view.channel?.let { channel -> work.run(resources) { com.slopus.happy.analytics.configuring(com.slopus.happy.analytics.ConfigAction.SettingSave) { source.update(channel, change) } } }
+            },
+            onNotify = { level ->
+                com.slopus.happy.analytics.Analytics.control(com.slopus.happy.analytics.Control.SettingNotificationKind)
+                work.run(resources) { com.slopus.happy.analytics.configuring(com.slopus.happy.analytics.ConfigAction.SettingSave) { source.setNotify(route.channelId, level) } }
+            },
             onAddPeople = { nav.navigate(ChannelAddPeopleRoute(route.connectionId, route.channelId)) },
             onRemove = { userId -> work.run(resources) { source.removeMember(route.channelId, userId) } },
             onLeave = { work.run(resources) { source.leave(route.channelId); leaveToHome() } },
@@ -311,7 +342,8 @@ private fun ChannelSettingsPage(session: AgentSession, source: MessagingSource, 
             onNoticeClosed = { work.notice = null },
         )
     }
-    ChannelSettingsScreen(view, me(session), people(session), work.busy, work.notice, actions)
+    val permissions by session.permissions.collectAsStateWithLifecycle()
+    ChannelSettingsScreen(view, me(session), people(session), work.busy, work.notice, actions, serverOwner = permissions.owner)
 }
 
 @Composable

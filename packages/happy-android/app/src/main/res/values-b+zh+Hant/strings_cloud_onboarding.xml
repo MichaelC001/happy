@@ -79,6 +79,14 @@
     <string name="cloud_onboarding_card_waiting">請在瀏覽器中完成新增信用卡。此頁面會自動繼續。</string>
     <string name="cloud_onboarding_card_unavailable">此伺服器目前無法新增信用卡。你可以略過這一步，稍後再新增。</string>
     <string name="cloud_onboarding_card_failed">無法開啟信用卡頁面。請再試一次。</string>
+    <string name="cloud_onboarding_credit_title">儲值額度</string>
+    <string name="cloud_onboarding_credit_body">額度用於支付 Happy Inference，也就是你的代理所用的 AI。透過 Stripe 一次付款，不會自動續費。</string>
+    <string name="cloud_onboarding_credit_body_required">你的代理在 Happy Inference 上執行，開始前需要額度。透過 Stripe 一次付款，不會自動續費。</string>
+    <string name="cloud_onboarding_add_credit">儲值 %1$s</string>
+    <string name="cloud_onboarding_credit_waiting">請在瀏覽器中完成付款。此頁面會自動繼續。</string>
+    <string name="cloud_onboarding_credit_unavailable">此伺服器目前無法收款。先略過，稍後再儲值。</string>
+    <string name="cloud_onboarding_credit_unavailable_later">此伺服器目前無法收款。請稍後再試。</string>
+    <string name="cloud_onboarding_credit_failed">無法開啟付款頁面。請再試一次。</string>
     <string name="cloud_onboarding_chief_title">認識你的 Chief of Staff</string>
     <string name="cloud_onboarding_chief_subtitle">你的個人代理。</string>
     <string name="cloud_onboarding_chief_point_knows">了解你和你的工作方式</string>
@@ -86,4 +94,16 @@
     <string name="cloud_onboarding_chief_point_hands_off">把更大的工作交給其他代理</string>
     <string name="cloud_onboarding_chief_start">開始</string>
     <string name="cloud_onboarding_chief_failed">無法啟動你的 Chief of Staff。請再試一次。</string>
+    <string name="cloud_onboarding_perk_ai_title">為你的代理提供 AI</string>
+    <string name="cloud_onboarding_perk_ai_detail">Happy Inference：GPT、Gemini、Grok、DeepSeek 和 Kimi，無需 API 金鑰</string>
+    <string name="cloud_onboarding_perk_images_title">圖像生成</string>
+    <string name="cloud_onboarding_perk_images_detail">Nano Banana Pro、Seedream 等</string>
+    <string name="cloud_onboarding_perk_video_title">影片模型</string>
+    <string name="cloud_onboarding_perk_video_detail">Veo、Kling 和 Seedance，可從文字或圖片生成</string>
+    <string name="cloud_onboarding_perk_browsers_title">外部瀏覽器</string>
+    <string name="cloud_onboarding_perk_browsers_detail">代理替你瀏覽網頁、登入和填寫表單</string>
+    <string name="cloud_onboarding_perk_sandboxes_title">沙盒</string>
+    <string name="cloud_onboarding_perk_sandboxes_detail">在獨立的電腦中安全執行程式碼</string>
+    <string name="cloud_onboarding_perk_voice_title">語音與音訊</string>
+    <string name="cloud_onboarding_perk_voice_detail">語音、音樂和區分說話者的逐字稿</string>
 </resources>

@@ -59,6 +59,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.toRoute
 import com.slopus.happy.analytics.AnalyticsReasons
 import com.slopus.happy.analytics.InviteSurface
+import com.slopus.happy.analytics.Analytics
+import com.slopus.happy.analytics.ConfigAction
+import com.slopus.happy.analytics.ConfigAttempt
+import com.slopus.happy.analytics.ConfigError
+import com.slopus.happy.analytics.configError
+import com.slopus.happy.agent.PaymentsUnavailable
+import com.slopus.happy.onboarding.OnboardingDriver
 import com.slopus.happy.AppGraph
 import com.slopus.happy.R
 import com.slopus.happy.agent.Permission
@@ -100,6 +107,7 @@ import com.slopus.happy.ui.connection.rememberDestinations
 import com.slopus.happy.agent.CloudProvidersSource
 import com.slopus.happy.agent.CloudSignInRun
 import com.slopus.happy.agent.CardSetup
+import com.slopus.happy.agent.TopUp
 import com.slopus.happy.agent.PaymentsSource
 import com.slopus.happy.agent.Promotion
 import com.slopus.happy.ui.plugins.PluginRoute
@@ -108,6 +116,7 @@ import com.slopus.happy.ui.NavMotion
 import com.slopus.happy.ui.start.GrainGradient
 import com.slopus.happy.ui.start.StartSpec
 import com.slopus.happy.ui.browser.openCustomTab
+import com.slopus.happy.ui.browser.tryOpenCustomTab
 import com.slopus.happy.ui.theme.HappyTheme
 import com.slopus.happy.onboarding.TeamInvites
 import com.slopus.happy.push.PushServices
@@ -304,8 +313,25 @@ private fun CloudOnboardingPage(graph: AppGraph, nav: NavHostController, route: 
     val profile by session.profile.state.collectAsStateWithLifecycle()
     val finishing = flow.screen is Screen.Finishing
     val client = session.client
+    // The card bonus, read as soon as the walk has a payment step, so Add a card and Add credit open with their perks.
+    if (current?.payment == true) {
+        LaunchedEffect(session, current.id) {
+            session.events.filter { it.type == PaymentsSource.EVENT }.collect {
+                runCatching { CardSetup.sync(client) }
+                runCatching { driver.check() }
+            }
+        }
+    }
+    val paying = shown.gates.any { it.payment }
+    val bonus by produceState<Pair<Boolean, Promotion?>>(false to null, connectionId, paying) {
+        if (paying) value = true to Promotion.read(client, Promotion.CARD_BONUS)
+    }
     // System back closes the walk onto home, never steps back to an earlier step. Held while the walk finishes.
-    BackHandler(flow.screen == Screen.Walking || finishing || flow.screen == Screen.Intro) { driver.send(Event.Exit) }
+    BackHandler(flow.screen == Screen.Walking || finishing || flow.screen == Screen.Intro) {
+        // Leaving the gate on screen: its onboarding_left, the walk ended.
+        com.slopus.happy.analytics.Analytics.control(com.slopus.happy.analytics.Control.Back)
+        driver.send(Event.Exit)
+    }
     val context = LocalContext.current
     // Each gate once as it comes to the screen: not again on a re-render, a rotation or a return from the background.
     var viewedGate by rememberSaveable { mutableStateOf<String?>(null) }
@@ -369,8 +395,13 @@ private fun CloudOnboardingPage(graph: AppGraph, nav: NavHostController, route: 
                     }
                 },
                 check = driver::check,
-                saveName = { name -> session.profile.rename(name); driver.check() },
-                savePhoto = { jpeg -> session.profile.setPhoto(jpeg); driver.check() },
+                saveName = { name ->
+                    com.slopus.happy.analytics.configuring(com.slopus.happy.analytics.ConfigAction.ProfileSave) { session.profile.rename(name) }
+                    // The server took the profile: its gate is done, whether or not a read says so before the step leaves.
+                    current?.takeIf { it.kind == OnboardingGate.Kind.Profile }?.let { graph.onboardingWalks.done(connectionId, it, System.currentTimeMillis()) }
+                    driver.check()
+                },
+                savePhoto = { jpeg -> com.slopus.happy.analytics.configuring(com.slopus.happy.analytics.ConfigAction.ProfilePhotoChange) { session.profile.setPhoto(jpeg) }; driver.check() },
                 web = HappyCloud.webApp(session.server),
                 done = shown.currentDone && shown.stance == OnboardingPlan.Stance.Act,
                 skippable = shown.skippable,
@@ -389,7 +420,9 @@ private fun CloudOnboardingPage(graph: AppGraph, nav: NavHostController, route: 
                             customCount = providers.customCount,
                             allowed = allowed,
                             addCredential = { to, vendor, kind, secret ->
-                                CloudProviders.addCredential(client, CloudProviders.container(to, vendor), vendor, kind, secret)
+                                com.slopus.happy.analytics.configuring(com.slopus.happy.analytics.ConfigAction.ProviderConnect, com.slopus.happy.analytics.providerKind(vendor)) {
+                                    CloudProviders.addCredential(client, CloudProviders.container(to, vendor), vendor, kind, secret)
+                                }
                                 graph.onboardingWalks.connected(connectionId, vendor)
                             },
                             signIn = { to, runScope ->
@@ -400,7 +433,9 @@ private fun CloudOnboardingPage(graph: AppGraph, nav: NavHostController, route: 
                                 )
                             },
                             defineCustom = { draft ->
-                                CloudProviders.defineCustom(client, draft)
+                                com.slopus.happy.analytics.configuring(com.slopus.happy.analytics.ConfigAction.ProviderConnect, com.slopus.happy.analytics.ProviderKind.Other) {
+                                    CloudProviders.defineCustom(client, draft)
+                                }
                                 graph.onboardingWalks.connected(connectionId, "custom")
                             },
                             saveBedrockRegion = { region -> CloudProviders.saveBedrockRegion(client, region) },
@@ -445,33 +480,35 @@ private fun CloudOnboardingPage(graph: AppGraph, nav: NavHostController, route: 
                     TeammatesHost(
                         invite = { email ->
                             val account = graph.analyticsAccount(connectionId)
-                            TeamInvites.invite(client, email).also { AnalyticsReasons.inviteCreated(link = email == null, InviteSurface.Onboarding, account) }
+                            val action = if (email == null) ConfigAction.InviteLinkCreate else ConfigAction.InviteEmailSend
+                            com.slopus.happy.analytics.configuring(action) { TeamInvites.invite(client, email) }.also { AnalyticsReasons.inviteCreated(link = email == null, InviteSurface.Onboarding, account) }
                         },
                         share = { link -> shareLink(context, link) },
                     )
                 },
-                card = current?.takeIf { it.kind == OnboardingGate.Kind.PaymentMethod }?.let {
-                    val promotion by produceState<Promotion?>(null, connectionId) { value = Promotion.read(client, Promotion.CARD_BONUS) }
+                card = current?.takeIf { it.kind == OnboardingGate.Kind.PaymentMethod }?.let { gate ->
                     val dark = HappyTheme.colors.dark
-                    // Stripe tells the server, which tells the phone: the server reads the card, and the gate says it is done.
-                    LaunchedEffect(connectionId) {
-                        session.events.filter { it.type == PaymentsSource.EVENT }.collect {
-                            runCatching { CardSetup.sync(client) }
-                            runCatching { driver.check() }
-                        }
-                    }
-                    remember(promotion, dark) {
-                        CardHost(
-                            promotion = promotion,
-                            start = { CardSetup.start(client) },
-                            open = { url -> openCustomTab(context, url, dark) },
-                            sync = {
-                                // A sync refused still leaves onboarding to say where the gate stands.
-                                runCatching { CardSetup.sync(client) }
-                                driver.check()
-                            },
-                        )
-                    }
+                    val checkout = rememberCheckout(driver, gate.id, ConfigAction.PaymentMethodAdd)
+                    CardHost(
+                        promotion = bonus.second,
+                        promotionRead = bonus.first,
+                        start = { checkout.start { CardSetup.start(client) } },
+                        open = { url -> checkout.open { tryOpenCustomTab(context, url, dark) } },
+                        sync = { checkout.refresh { CardSetup.sync(client) } },
+                    )
+                },
+                credit = current?.takeIf { it.kind is OnboardingGate.Kind.Payment }?.let { gate ->
+                    val dark = HappyTheme.colors.dark
+                    val checkout = rememberCheckout(driver, gate.id, ConfigAction.CreditPurchase)
+                    // One per visit, so a repeated Add for the same amount answers the same top-up and page.
+                    val visit = rememberSaveable { java.util.UUID.randomUUID().toString() }
+                    CreditHost(
+                        promotion = bonus.second,
+                        promotionRead = bonus.first,
+                        start = { amount -> checkout.start { TopUp.start(client, amount, "$visit-${amount.minor}") } },
+                        open = { url -> checkout.open { tryOpenCustomTab(context, url, dark) } },
+                        sync = { checkout.refresh { CardSetup.sync(client) } },
+                    )
                 },
                 notifications = (current?.kind as? OnboardingGate.Kind.MobileApp)?.let { app ->
                     val permission = rememberNotificationPermission(com.slopus.happy.analytics.PermissionSurface.Onboarding)
@@ -542,6 +579,8 @@ class OnboardingActions(
     val notifications: NotificationsHost? = null,
     /** The paymentMethod gate's card; null while it isn't shown. */
     val card: CardHost? = null,
+    /** The payment gate's top-up; null while it isn't shown. */
+    val credit: CreditHost? = null,
     /**
      * Continue on your computer's scanned code: signs that computer in to
      * this server ([com.slopus.happy.ui.connection.ComputerSignInRoute]);
@@ -552,7 +591,7 @@ class OnboardingActions(
 
 /** Continue on a step whose gate is done. */
 @Composable
-internal fun continueAction(actions: OnboardingActions): CloudAction = CloudAction(stringResource(R.string.common_continue), actions.leave)
+internal fun continueAction(actions: OnboardingActions): CloudAction = CloudAction(stringResource(R.string.common_continue), actions.leave, control = com.slopus.happy.analytics.Control.GateContinue)
 
 /** The intro's page key ([CloudOnboardingTags.screen]): no gate has it. */
 internal const val INTRO_PAGE = "chiefIntro"
@@ -587,11 +626,9 @@ internal fun CloudOnboardingFlow(
 ) {
     val gate = plan.current?.takeIf { intro == null }
     if (gate == null && intro == null) return
-    // The top bar intercepts touches across its width. Put Skip in its action slot so it
-    // stays tappable, sharing the card's runner with Add card and the return from Stripe.
-    val cardRunner = androidx.compose.runtime.key(gate?.id) { rememberRunner() }
-    val card = gate?.kind == OnboardingGate.Kind.PaymentMethod && plan.stance == OnboardingPlan.Stance.Act
-    val barAction = if (card) skipAction(actions, cardRunner, gate?.id) else null
+    // The top bar intercepts touches across its width, so a step's Skip is put in its action slot ([StepBarAction]).
+    val bar = remember { OnboardingBarActions() }
+    val barAction = bar.action(gate?.id.takeIf { plan.stance == OnboardingPlan.Stance.Act })
     // Kept for the intro's way out, as a step's last frame is.
     var lastIntro by remember { mutableStateOf(intro) }
     if (intro != null) SideEffect { lastIntro = intro }
@@ -607,11 +644,12 @@ internal fun CloudOnboardingFlow(
             Box(Modifier.fillMaxSize().testTag(CloudOnboardingTags.screen(id))) { CompositionLocalProvider(
                 com.slopus.happy.ui.connection.LocalOnboardingHeader provides { _ -> },
                 com.slopus.happy.ui.connection.LocalHeaderOver provides (switcher != null),
+                LocalOnboardingBarSlot provides OnboardingBarSlot(bar, id),
             ) {
                 when {
                     id == INTRO_PAGE -> (intro ?: lastIntro)?.let { ChiefIntroStep(it) }
                     shown == null -> Unit
-                    stance == OnboardingPlan.Stance.Act -> GateScreen(shown, onboarding, server, seed, name, actions, cardRunner)
+                    stance == OnboardingPlan.Stance.Act -> GateScreen(shown, onboarding, server, seed, name, actions)
                     else -> HeldScreen(shown, stance, plan.owners, onboarding, actions)
                 }
             } }
@@ -629,6 +667,52 @@ internal fun CloudOnboardingFlow(
             }
         }
     }
+}
+
+/**
+ * What each step puts in the walk's one bar, at its end in the ⋮'s place:
+ * Skip, on every step that has it (iOS's, Kirill 2026-12-16). The bar is
+ * over every step and takes touches across its width, so a step publishes
+ * its action here ([StepBarAction]) rather than drawing it. Only what the
+ * bar shows is state, so a step's new click lambdas don't redraw the walk.
+ */
+@androidx.compose.runtime.Stable
+internal class OnboardingBarActions {
+    private data class Shown(val title: String, val enabled: Boolean)
+
+    private val shown = androidx.compose.runtime.mutableStateMapOf<String, Shown>()
+    private val clicks = HashMap<String, () -> Unit>()
+
+    fun publish(page: String, action: CloudAction?) {
+        if (action == null) return clear(page)
+        clicks[page] = action.onClick
+        val next = Shown(action.title, action.enabled)
+        if (shown[page] != next) shown[page] = next
+    }
+
+    fun clear(page: String) {
+        clicks.remove(page)
+        if (page in shown) shown.remove(page)
+    }
+
+    /** The bar's action for the step on [page]; null leaves the ⋮. */
+    fun action(page: String?): CloudAction? {
+        val it = page?.let { shown[it] } ?: return null
+        return CloudAction(it.title, { clicks[page]?.invoke() }, enabled = it.enabled)
+    }
+}
+
+/** A step's page in the walk, where [StepBarAction] puts its action. */
+internal data class OnboardingBarSlot(val bar: OnboardingBarActions, val page: String)
+
+internal val LocalOnboardingBarSlot = androidx.compose.runtime.compositionLocalOf<OnboardingBarSlot?> { null }
+
+/** [action] in the walk's bar while this step is on screen; null leaves the ⋮ there. */
+@Composable
+internal fun StepBarAction(action: CloudAction?) {
+    val slot = LocalOnboardingBarSlot.current ?: return
+    SideEffect { slot.bar.publish(slot.page, action) }
+    DisposableEffect(slot) { onDispose { slot.bar.clear(slot.page) } }
 }
 
 /**
@@ -725,6 +809,8 @@ internal fun Notice(
     secondary: Pair<String, suspend () -> Unit>? = null,
     failure: String = stringResource(R.string.cloud_onboarding_couldnt_check),
     secondaryFailure: String = stringResource(R.string.cloud_onboarding_couldnt_skip),
+    primaryControl: com.slopus.happy.analytics.Control = com.slopus.happy.analytics.Control.Refresh,
+    secondaryControl: com.slopus.happy.analytics.Control = com.slopus.happy.analytics.Control.Skip,
 ) {
     val runner = rememberRunner()
     CloudFrame(
@@ -734,22 +820,23 @@ internal fun Notice(
         onBack = null,
         body = body,
         art = art,
-        primary = primary?.let { (label, act) -> CloudAction(label, { runner.run(0, failure, act) }, enabled = runner.running == null, loading = runner.running == 0) },
-        secondary = secondary?.let { (label, act) -> CloudAction(label, { runner.run(1, secondaryFailure, act) }, enabled = runner.running == null) },
+        primary = primary?.let { (label, act) -> CloudAction(label, { runner.run(0, failure, act) }, enabled = runner.running == null, loading = runner.running == 0, control = primaryControl) },
+        secondary = secondary?.let { (label, act) -> CloudAction(label, { runner.run(1, secondaryFailure, act) }, enabled = runner.running == null, control = secondaryControl) },
     ) {
         Problem(runner.problem)
     }
 }
 
 @Composable
-private fun GateScreen(gate: OnboardingGate, onboarding: CloudOnboarding, server: String, seed: String, name: String?, actions: OnboardingActions, cardRunner: Runner) {
+private fun GateScreen(gate: OnboardingGate, onboarding: CloudOnboarding, server: String, seed: String, name: String?, actions: OnboardingActions) {
     when (gate.kind) {
         OnboardingGate.Kind.Profile -> ProfileStep(server, seed, name, actions)
         is OnboardingGate.Kind.Inference -> InferenceStep(gate, actions, server)
         is OnboardingGate.Kind.Plugins -> PluginsStep(gate.kind, actions)
         is OnboardingGate.Kind.Teammates -> TeammatesStep(server, actions)
         is OnboardingGate.Kind.MobileApp -> NotificationsStep(actions)
-        OnboardingGate.Kind.PaymentMethod -> CardStep(actions, cardRunner)
+        OnboardingGate.Kind.PaymentMethod -> CardStep(actions)
+        is OnboardingGate.Kind.Payment -> CreditStep(gate.kind, actions, gate.id)
         is OnboardingGate.Kind.ContinueOnComputer -> ContinueOnComputerStep(gate, server, actions)
         // Passed over on a phone, or one this app can't show: never the gate on screen while the person can act on it.
         else -> HeldScreen(gate, OnboardingPlan.Stance.Update, emptyList(), onboarding, actions)
@@ -763,7 +850,8 @@ private fun ProfileStep(server: String, seed: String, name: String?, actions: On
     var picked by remember { mutableStateOf<ByteArray?>(null) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    val choose = rememberProfilePhotoPicker(onPicked = { picked = it }, onFailed = {})
+    val pick = rememberProfilePhotoPicker(onPicked = { picked = it }, onFailed = {})
+    val choose = { com.slopus.happy.analytics.Analytics.control(com.slopus.happy.analytics.Control.GateProfilePhoto); pick() }
     CloudProfileScreen(
         server = server,
         seed = seed,
@@ -791,6 +879,7 @@ private fun ProfileStep(server: String, seed: String, name: String?, actions: On
             }
         },
         onBack = null,
+        saveControl = com.slopus.happy.analytics.Control.GateProfileSave,
     )
 }
 
@@ -817,6 +906,7 @@ private fun HeldScreen(gate: OnboardingGate, stance: OnboardingPlan.Stance?, own
                 stringResource(R.string.cloud_onboarding_update_title),
                 stringResource(R.string.cloud_onboarding_update_body),
                 primary = stringResource(R.string.cloud_onboarding_update_action) to suspend { openUrl(context, store) },
+                primaryControl = com.slopus.happy.analytics.Control.Open,
             )
         }
     }
@@ -845,7 +935,7 @@ internal fun stepName(gate: OnboardingGate): String = stringResource(
         is OnboardingGate.Kind.Teammates -> R.string.cloud_onboarding_step_teammates
         is OnboardingGate.Kind.MobileApp -> R.string.cloud_onboarding_step_mobile_app
         OnboardingGate.Kind.PaymentMethod -> R.string.cloud_onboarding_step_payment_method
-        OnboardingGate.Kind.Payment -> R.string.cloud_onboarding_step_payment
+        is OnboardingGate.Kind.Payment -> R.string.cloud_onboarding_step_payment
         OnboardingGate.Kind.Unknown -> R.string.cloud_onboarding_step_unknown
     },
 )
@@ -865,5 +955,62 @@ private fun shareLink(context: android.content.Context, link: String) {
     try {
         context.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (_: android.content.ActivityNotFoundException) {
+    }
+}
+
+
+/** A payment event can finish the gate while the browser is still on top. */
+@Composable
+private fun rememberCheckout(driver: OnboardingDriver, id: String, action: ConfigAction): GateCheckout {
+    val checkout = remember(driver, id) { GateCheckout(driver, id, action) }
+    DisposableEffect(checkout) { onDispose { checkout.leave() } }
+    return checkout
+}
+
+private class GateCheckout(private val driver: OnboardingDriver, private val id: String, private val action: ConfigAction) {
+    private var attempt: ConfigAttempt? = null
+    private var opened = false
+    private val status get() = driver.flow.value.onboarding?.gate(id)?.status
+
+    suspend fun <T> start(request: suspend () -> T): T {
+        opened = false
+        attempt = Analytics.config(action)
+        return try {
+            request()
+        } catch (error: Exception) {
+            attempt?.failed(if (error is PaymentsUnavailable) ConfigError.Unsupported else configError(error))
+            throw error
+        }
+    }
+
+    fun open(launch: () -> Boolean) {
+        try {
+            check(launch())
+            opened = true
+        } catch (error: Exception) {
+            attempt?.failed(ConfigError.BrowserFailed)
+            throw error
+        }
+    }
+
+    suspend fun refresh(sync: suspend () -> Unit) {
+        // A failed sync still allows the gate to confirm a webhook. It cannot confirm dismissal.
+        val failure = runCatching { sync() }.exceptionOrNull()
+        try {
+            driver.check()
+        } catch (error: Exception) {
+            attempt?.failed(configError(error))
+            throw error
+        }
+        when {
+            status == OnboardingGate.Status.Done -> attempt?.ok()
+            failure != null -> attempt?.failed(configError(failure))
+            opened && status == OnboardingGate.Status.Open -> attempt?.cancelled()
+            else -> attempt?.failed(ConfigError.InvalidResponse)
+        }
+    }
+
+    fun leave() {
+        if (status == OnboardingGate.Status.Done) attempt?.ok() else attempt?.cancelled()
     }
 }

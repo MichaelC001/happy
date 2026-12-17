@@ -280,6 +280,7 @@ final class AccountSwitcher: NSObject {
         // (`AccountAdding.connect`).
         let add = UIAction(title: Strings.AccountSwitcher.add, image: UIImage(systemName: "plus")) { [weak self] _ in
             guard let self, let controller else { return }
+            Analytics.shared.controlUsed(.accountAdd, on: .accountSwitcher)
             AccountAdding.connect(context: context, from: controller)
         }
         add.accessibilityIdentifier = "account-add"
@@ -290,6 +291,7 @@ final class AccountSwitcher: NSObject {
             let summary = Self.waitlistSummary(connection)
             let action = UIAction(title: Self.menuTitle(handle), image: images[connection.id] ?? Self.fallback(summary)) { [weak self] _ in
                 guard let self, let controller else { return }
+                Analytics.shared.controlUsed(.open, on: .accountSwitcher, target: .step(.waitlist))
                 CloudScreens.presentWaitlist(for: connection.id, context: context, over: controller)
             }
             // Its own sign-in ended: signing in again comes before its waitlist.
@@ -323,13 +325,16 @@ final class AccountSwitcher: NSObject {
     /// A choice made while another is still opening wins over it.
     private func choose(_ account: AccountSummary, current: String?) {
         guard account.id != current else { return }
+        Analytics.shared.controlUsed(.accountSwitch, on: .accountSwitcher)
+        let inWalk = controller?.navigationController is OnboardingNavigationController || controller is OnboardingNavigationController
         Task { [weak self] in
             guard let self else { return }
             do {
                 // The coordinator puts the other account's home in place.
-                let switched = Analytics.shared.accountSwitch()
-                try await context.account.switchAccount(to: account.id)
-                switched()
+                try await Analytics.shared.accountSwitch(on: .screen(.accountSwitcher)) {
+                    try await context.account.switchAccount(to: account.id)
+                }
+                if inWalk, let current { Analytics.shared.gateLeft(connection: current, how: .accountSwitched) }
             } catch is CancellationError {
                 // A later choice took its place.
             } catch {

@@ -1,5 +1,6 @@
 package com.slopus.happy.ui.connection
 
+import com.slopus.happy.agent.AccountDevicesSource
 import com.slopus.happy.agent.ComputeRole
 import com.slopus.happy.agent.Permission
 import com.slopus.happy.agent.AutoJoinKind
@@ -26,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -197,6 +199,8 @@ class AgentSettingsActions(
     val onDataStorage: (() -> Unit)? = null,
     /** Notifications (it was Sharing): joining other people's tasks and docs, and a Cloud server's push settings. */
     val onSharing: (() -> Unit)? = null,
+    /** Devices: everywhere the person's Happy account is signed in, read-only; null where the server doesn't list them. */
+    val onDevices: (() -> Unit)? = null,
     /** Agents: what a new chat starts on (desktop's New sessions); null where it isn't offered. */
     val onAgents: (() -> Unit)? = null,
     /** Members: who is on this Happy Cloud server, and leaving it; null for any other connection. */
@@ -243,7 +247,8 @@ data class AgentPerson(val name: String = "", val photo: ImageBitmap? = null, va
  * name (nothing is sent until the person sends it), its name and link
  * status under it; every account on the phone with Add Agent; then
  * desktop's sidebar groups: the first (Appearance, the theme and the
- * desktop's Hide projects; the person's own Profile; Voice;
+ * desktop's Hide projects; the person's own Profile; Devices, on a Cloud
+ * server that lists them; Voice;
  * Data and Storage; Notifications, which is Sharing and on a Cloud server
  * its push settings too), Support Happy's boba row under it, Agents
  * (Agents, Inference: a Happy Agent's accounts or Cloud's providers, Compute, Usage, Plugins), Server (Members,
@@ -297,21 +302,33 @@ fun AgentConnectionSettingsScreen(
             listOfNotNull(
                 SettingsEntry(
                     id = AgentSettingsTags.APPEARANCE,
+                    target = com.slopus.happy.analytics.Screen.SettingsAppearance,
                     title = stringResource(R.string.settings_appearance),
                     icon = { SettingsTile(Ionicon.ColorPaletteOutline, SettingsTiles.purple) },
                     onClick = actions.onAppearance,
                 ),
                 SettingsEntry(
                     id = AgentSettingsTags.PROFILE,
+                    target = com.slopus.happy.analytics.Screen.SettingsProfile,
                     title = stringResource(R.string.settings_account_profile),
                     icon = { PersonPicture(person.photo, person.seed ?: profile.id, SettingsPageSpec.tile) },
                     detail = person.name.takeIf { it.isNotEmpty() },
                     onClick = actions.onProfile,
                 ),
+                // Devices follows Profile: both are the person's own account (desktop's Settings › Devices).
+                actions.onDevices?.let { open ->
+                    SettingsEntry(
+                        id = AccountDevicesTags.ROW,
+                        title = stringResource(R.string.devices_title),
+                        icon = { SettingsTile(Ionicon.PhonePortraitOutline, SettingsTiles.blue) },
+                        onClick = open,
+                    )
+                },
                 agentVoiceEntry(voice, actions.onVoice),
                 actions.onDataStorage?.let { open ->
                     SettingsEntry(
                         id = DataStorageTags.ROW,
+                        target = com.slopus.happy.analytics.Screen.SettingsDataStorage,
                         title = stringResource(R.string.data_storage_title),
                         icon = { SettingsTile(Ionicon.ServerOutline, SettingsTiles.green) },
                         onClick = open,
@@ -321,6 +338,7 @@ fun AgentConnectionSettingsScreen(
                 (actions.onSharing ?: actions.onNotifications)?.let { open ->
                     SettingsEntry(
                         id = AgentSharingTags.ROW,
+                        target = com.slopus.happy.analytics.Screen.SettingsSharing,
                         title = stringResource(R.string.cloud_push_title),
                         icon = { SettingsTile(Ionicon.NotificationsOutline, SettingsTiles.red) },
                         onClick = open,
@@ -333,6 +351,7 @@ fun AgentConnectionSettingsScreen(
                 actions.onAgents?.let { open ->
                     SettingsEntry(
                         id = AgentAgentsTags.ROW,
+                        target = com.slopus.happy.analytics.Screen.SettingsAgents,
                         title = stringResource(R.string.settings_agents),
                         icon = { SettingsTile(Ionicon.OptionsOutline, SettingsTiles.teal) },
                         onClick = open,
@@ -341,6 +360,7 @@ fun AgentConnectionSettingsScreen(
                 actions.onProviderAccounts?.let { open ->
                     SettingsEntry(
                         id = ProviderAccountsTags.ROW,
+                        target = com.slopus.happy.analytics.Screen.ProviderAccounts,
                         title = stringResource(R.string.provider_accounts_title),
                         icon = { SettingsTile(Ionicon.KeyOutline, SettingsTiles.indigo) },
                         onClick = open,
@@ -349,6 +369,7 @@ fun AgentConnectionSettingsScreen(
                 actions.onProviders?.let { open ->
                     SettingsEntry(
                         id = CloudProvidersTags.ROW,
+                        target = com.slopus.happy.analytics.Screen.ModelProviders,
                         title = stringResource(R.string.cloud_providers_title),
                         icon = { SettingsTile(Ionicon.SparklesOutline, SettingsTiles.indigo) },
                         onClick = open,
@@ -359,6 +380,7 @@ fun AgentConnectionSettingsScreen(
                     actions.onPolicy?.let { open ->
                         SettingsEntry(
                             id = PolicyDocumentTags.row(document),
+                            target = if (document == com.slopus.happy.agent.PolicyDocument.Instructions) com.slopus.happy.analytics.Screen.SettingsInstructions else com.slopus.happy.analytics.Screen.SettingsSecurityPolicy,
                             title = stringResource(if (document == com.slopus.happy.agent.PolicyDocument.Instructions) R.string.policy_instructions else R.string.policy_security),
                             icon = { SettingsTile(if (document == com.slopus.happy.agent.PolicyDocument.Instructions) Ionicon.DocumentTextOutline else Ionicon.ShieldCheckmarkOutline, if (document == com.slopus.happy.agent.PolicyDocument.Instructions) SettingsTiles.blue else SettingsTiles.green) },
                             onClick = { open(document) },
@@ -369,6 +391,7 @@ fun AgentConnectionSettingsScreen(
                 actions.onCompute?.let { open ->
                     SettingsEntry(
                         id = ComputeTags.ROW,
+                        target = com.slopus.happy.analytics.Screen.Computers,
                         title = stringResource(R.string.compute_title),
                         icon = { SettingsTile(Ionicon.ServerOutline, SettingsTiles.blue) },
                         onClick = open,
@@ -377,6 +400,7 @@ fun AgentConnectionSettingsScreen(
                 actions.onSecrets?.let { open ->
                     SettingsEntry(
                         id = AgentSettingsTags.SECRETS,
+                        target = com.slopus.happy.analytics.Screen.SettingsSecrets,
                         title = stringResource(R.string.cloud_settings_secrets),
                         icon = { SettingsTile(Ionicon.LockClosedOutline, SettingsTiles.indigo) },
                         onClick = open,
@@ -385,6 +409,7 @@ fun AgentConnectionSettingsScreen(
                 actions.onUsage?.let { open ->
                     SettingsEntry(
                         id = AgentUsageTags.ROW,
+                        target = com.slopus.happy.analytics.Screen.SettingsUsage,
                         title = stringResource(R.string.usage_title),
                         icon = { SettingsTile(Ionicon.AnalyticsOutline, SettingsTiles.teal) },
                         onClick = open,
@@ -394,6 +419,7 @@ fun AgentConnectionSettingsScreen(
                 actions.onPlugins?.let { open ->
                     SettingsEntry(
                         id = PluginsTags.ROW,
+                        target = com.slopus.happy.analytics.Screen.Plugins,
                         title = stringResource(R.string.plugins_title),
                         icon = { SettingsTile(Ionicon.ExtensionPuzzleOutline, SettingsTiles.orange) },
                         onClick = open,
@@ -407,6 +433,7 @@ fun AgentConnectionSettingsScreen(
                 actions.onMembers?.let { open ->
                     SettingsEntry(
                         id = CloudTags.MEMBERS,
+                        target = com.slopus.happy.analytics.Screen.TeamMembers,
                         title = stringResource(R.string.cloud_members),
                         icon = { SettingsTile(Ionicon.PeopleOutline, SettingsTiles.orange) },
                         onClick = open,
@@ -415,6 +442,7 @@ fun AgentConnectionSettingsScreen(
                 actions.onTeams?.let { open ->
                     SettingsEntry(
                         id = CloudTags.TEAMS,
+                        target = com.slopus.happy.analytics.Screen.Teams,
                         title = stringResource(R.string.cloud_teams),
                         icon = { SettingsTile(Ionicon.ShieldCheckmarkOutline, SettingsTiles.indigo) },
                         onClick = open,
@@ -424,6 +452,7 @@ fun AgentConnectionSettingsScreen(
                 actions.onSystemMonitor?.let { open ->
                     SettingsEntry(
                         id = SystemMonitorTags.ROW,
+                        target = com.slopus.happy.analytics.Screen.SettingsSystemMonitor,
                         title = stringResource(R.string.agent_search_kind_system_monitor),
                         icon = { SettingsTile(Ionicon.PulseOutline, SettingsTiles.teal) },
                         onClick = open,
@@ -433,6 +462,7 @@ fun AgentConnectionSettingsScreen(
                 actions.onBilling?.let { open ->
                     SettingsEntry(
                         id = AgentBillingTags.ROW,
+                        target = com.slopus.happy.analytics.Screen.SettingsBilling,
                         title = stringResource(R.string.billing_title),
                         icon = { SettingsTile(Ionicon.CardOutline, SettingsTiles.green) },
                         onClick = open,
@@ -447,6 +477,7 @@ fun AgentConnectionSettingsScreen(
                 daemonVersion?.takeIf(String::isNotBlank)?.let { version ->
                     SettingsEntry(
                         id = AgentSettingsTags.DAEMON_VERSION,
+                        control = com.slopus.happy.analytics.Control.Copy,
                         title = "${stringResource(R.string.account_kind_agent)} · ${stringResource(R.string.common_version)}",
                         detail = version,
                         icon = { SettingsTile(Ionicon.InformationCircleOutline, SettingsTiles.gray) },
@@ -632,10 +663,13 @@ internal fun AgentConnectionSettings(graph: AppGraph, nav: NavHostController, co
     // Asked again each time Settings shows: a team granted or losing `payments.manage` shows or hides the row.
     LaunchedEffect(session) { session?.checkBilling() }
     val billing = session?.billingAvailable?.collectAsStateWithLifecycle()?.value == true
-    val actions = remember(graph, nav, connectionId, switcher, cloud, push, askChief, compute, policy, providerAccounts, plugins, monitor, billing) {
+    // Asked of the server's health each time Settings shows: only a Cloud server that lists the account's devices has the row.
+    val devices by produceState(false, session, cloud) { value = cloud && session?.client?.let(::AccountDevicesSource)?.offered() == true }
+    val actions = remember(graph, nav, connectionId, switcher, cloud, push, askChief, compute, policy, providerAccounts, plugins, monitor, billing, devices) {
         AgentSettingsActions(
             onBack = { nav.popBackStack() },
             onProfile = { nav.navigate(AgentProfileRoute(connectionId)) },
+            onDevices = if (devices) ({ nav.navigate(AccountDevicesRoute(connectionId)) }) else null,
             onAppearance = { nav.navigate(AgentAppearanceRoute(connectionId)) },
             onVoice = { nav.navigate(AgentVoiceRoute(connectionId)) },
             onDataStorage = { nav.navigate(AgentDataStorageRoute(connectionId)) },

@@ -75,6 +75,8 @@ enum class Ionicon(val codepoint: Int) {
     CopyOutline(0xf290), // copy-outline
     CreateOutline(0xf293), // create-outline
     CubeOutline(0xf299), // cube-outline
+    SyncOutline(0xf5ba), // sync-outline
+    SunnyOutline(0xf5ae), // sunny-outline
     DesktopOutline(0xf29f), // desktop-outline
     DiceOutline(0xf2a5), // dice-outline
     DocumentOutline(0xf2b1), // document-outline
@@ -168,6 +170,7 @@ enum class Ionicon(val codepoint: Int) {
     SquareOutline(0xf593), // square-outline
     Stop(0xf59e), // stop
     StopCircle(0xf59f), // stop-circle
+    TabletPortraitOutline(0xf5c0), // tablet-portrait-outline
     TerminalOutline(0xf5c9), // terminal-outline
     TextOutline(0xf5cc), // text-outline
     TimeOutline(0xf5de), // time-outline

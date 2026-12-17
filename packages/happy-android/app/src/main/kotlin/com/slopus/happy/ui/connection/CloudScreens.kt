@@ -196,7 +196,7 @@ object CloudTags {
     const val PRIMARY = "cloud.primary"
     const val SECONDARY = "cloud.secondary"
     const val TERTIARY = "cloud.tertiary"
-    /** [CloudFrame]'s words in the bar: Skip for now where a step has it there. */
+    /** [CloudFrame]'s words in the bar: Skip where a step has it there ([com.slopus.happy.ui.gates.StepBarAction]). */
     const val BAR_ACTION = "cloud.barAction"
     const val NAME = "cloud.name"
     const val MENU = "cloud.menu"
@@ -221,8 +221,6 @@ object CloudTags {
     const val SLIDES = "cloud.slides"
     /** Your servers' + at the bar's end: Create server. */
     const val CREATE = "cloud.create"
-    /** Scan QR code held under the servers: the app's one scanner, an invite or any other code. */
-    const val SCAN = "cloud.scan"
     /** The welcome's "Last used" on the way the last sign-in was made. */
     const val LAST_USED = "cloud.lastUsed"
     const val TITLE = "cloud.title"
@@ -870,7 +868,7 @@ private const val IME_SETTLE = 350L
 /** One of a screen's actions: the primary at the bottom, or the quiet one under it. */
 internal class CloudAction(
     val title: String,
-    val onClick: () -> Unit,
+    onClick: () -> Unit,
     val enabled: Boolean = true,
     val loading: Boolean = false,
     val tag: String? = null,
@@ -889,7 +887,14 @@ internal class CloudAction(
      * code, matching the button the computer shows its code under.
      */
     val rainbow: Boolean = false,
-)
+    /** `control_used`'s name for it ([com.slopus.happy.analytics.Analytics.control]); null records nothing. */
+    val control: com.slopus.happy.analytics.Control? = null,
+) {
+    val onClick: () -> Unit = if (control == null) onClick else ({
+        com.slopus.happy.analytics.Analytics.control(control)
+        onClick()
+    })
+}
 
 @Composable
 internal fun Spinner() {
@@ -952,8 +957,6 @@ fun CloudScreen(
     onOpenServer: (CloudServer) -> Unit = {},
     /** The last sign-in's label on this phone, for the welcome's "Last used" ([com.slopus.happy.connection.CloudLastSignIn]). */
     remembered: CloudLastSignIn.Label? = null,
-    /** Scan QR code: the app's one scanner (an invite, a computer's or a server's code), its ⋮ taking a pasted link. */
-    onScan: () -> Unit = {},
     /** Who is signed in (`GET /v1/me`), over the ⋮'s items; none until it is read. */
     email: String? = null,
 ) {
@@ -963,7 +966,7 @@ fun CloudScreen(
             CloudWelcome(state, onOpenBrowser, onSignInWithGoogle, onEmail, signInWithPassword, onBack, remembered)
         CloudAccountState.SignedIn -> YourServers(
             servers, failure, here, joins, image, email,
-            onOpenServer, onJoinServer, onSignOut, onCreate, onReload, onScan,
+            onOpenServer, onJoinServer, onSignOut, onCreate, onReload,
         )
     }
 }
@@ -971,8 +974,8 @@ fun CloudScreen(
 /**
  * Your servers' measures, iOS's (CloudStageLayout's compact header,
  * CloudServerRowLayout): no art; the title 8 under the bar and its line 6
- * under it; the list 12 under that, scrolling alone down to Scan QR code,
- * which is held 16 over the bottom inset (16 at least).
+ * under it; the list 12 under that, scrolling alone down to 16 over the
+ * bottom inset (16 at least).
  */
 object CloudServersSpec {
     val barHeight = 64.dp
@@ -984,13 +987,12 @@ object CloudServersSpec {
     val titleGap = 6.dp
     val listTop = 12.dp
     val rowGap = 8.dp
-    /** Where the list stops over Scan QR code, scrolled to its end. */
+    /** Where the list stops over the bottom, scrolled to its end. */
     val listEnd = 24.dp
     /** The list fades in over this under the line, and out from [fadeOutStart] to [fadeOutEnd] over the actions. */
     val fadeIn = 12.dp
     val fadeOutStart = 44.dp
     val fadeOutEnd = 12.dp
-    val retryGap = 12.dp
     val bottom = 16.dp
     val loading = 44.dp
     val rowHeight = 76.dp
@@ -1028,10 +1030,9 @@ object CloudServersSpec {
  * this app first, no group names; each whole row is one tap all the way in
  * (a new sign-in to it as this account, joining it when it isn't on the
  * phone), its chevron a spinner once it has run a moment. Meanwhile the
- * other rows dim, back goes, and +, ⋮ and Scan QR code wait. Scan QR code
- * is held at the bottom, the start screen's pill, the app's one scanner ([onScan]);
- * the list scrolls alone between the line and it, fading at both. A list
- * that didn't load says why over the top, with Try again over Scan QR code.
+ * other rows dim, back goes, and + and ⋮ wait. The list scrolls alone
+ * under the line, fading at both ends. A list that didn't load says why
+ * over the top, with Try again at the bottom.
  * Back signs the account out, so the welcome can use another.
  */
 @Composable
@@ -1047,7 +1048,6 @@ private fun YourServers(
     onSignOut: () -> Unit,
     onCreate: () -> Unit,
     onReload: () -> Unit,
-    onScan: () -> Unit,
 ) {
     PortraitOnPhone()
     val dark = HappyTheme.colors.dark
@@ -1102,20 +1102,7 @@ private fun YourServers(
                     }
                 }
             }
-            if (failure != null) {
-                RoundButton(stringResource(R.string.team_server_try_again), onReload, column.testTag(CloudTags.PRIMARY))
-                Spacer(Modifier.height(CloudServersSpec.retryGap))
-            }
-            RoundButton(
-                title = stringResource(R.string.onboarding_scan_button),
-                onClick = onScan,
-                enabled = !opening,
-                display = RoundButtonDisplay.Inverted,
-                // The start screen's Scan QR code: a pill of its own, never a bare line of text.
-                modifier = column.testTag(CloudTags.SCAN)
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(HappyTheme.colors.surface.copy(alpha = CloudSpec.SURFACE_ALPHA)),
-            )
+            if (failure != null) RoundButton(stringResource(R.string.team_server_try_again), onReload, column.testTag(CloudTags.PRIMARY))
             Spacer(Modifier.height(maxOf(bottomInset, CloudServersSpec.bottom) + CloudServersSpec.bottom))
         }
         // Why the list didn't load, over the top until closed, moving nothing.
@@ -1172,7 +1159,7 @@ private fun ServersBar(
     ) {
         if (!opening) {
             Box(Modifier.glass(CircleShape)) {
-                BarControl(Ionicon.ArrowBack, stringResource(R.string.common_back), ink, onClick = onBack, modifier = Modifier.testTag(HeaderTags.LEFT))
+                BarControl(Ionicon.ArrowBack, stringResource(R.string.common_back), ink, onClick = { com.slopus.happy.analytics.Analytics.control(com.slopus.happy.analytics.Control.Back); onBack() }, modifier = Modifier.testTag(HeaderTags.LEFT))
             }
         }
         Spacer(Modifier.weight(1f))
@@ -1248,7 +1235,7 @@ internal fun CloudStepBar(ink: Color, onBack: (() -> Unit)?, leadingClose: Cloud
 internal fun GetHelpMenu(ink: Color) {
     var help by remember { mutableStateOf(false) }
     if (help) GetHelpAlert(onDismiss = { help = false })
-    CloudBarMenu(listOf(CloudAction(stringResource(R.string.onboarding_get_help), { help = true }, icon = Ionicon.HelpCircleOutline)), ink)
+    CloudBarMenu(listOf(CloudAction(stringResource(R.string.onboarding_get_help), { help = true }, icon = Ionicon.HelpCircleOutline, control = com.slopus.happy.analytics.Control.Help)), ink)
 }
 
 /**
@@ -1265,7 +1252,9 @@ internal fun CloudBar(ink: Color, onBack: (() -> Unit)?, leadingClose: CloudActi
         if (leadingClose != null || onBack != null) {
             Box(Modifier.glass(CircleShape)) {
                 if (leadingClose != null) {
-                    BarControl(Ionicon.Close, leadingClose.title, ink, enabled = leadingClose.enabled, onClick = leadingClose.onClick, modifier = Modifier.testTag(leadingClose.tag ?: CloudTags.CLOSE))
+                    // A close of its own name records itself; an unnamed one is the generic close.
+                    val close = if (leadingClose.control != null) leadingClose.onClick else ({ com.slopus.happy.analytics.Analytics.control(com.slopus.happy.analytics.Control.Close); leadingClose.onClick() })
+                    BarControl(Ionicon.Close, leadingClose.title, ink, enabled = leadingClose.enabled, onClick = close, modifier = Modifier.testTag(leadingClose.tag ?: CloudTags.CLOSE))
                 } else if (onBack != null) {
                     BarControl(Ionicon.ArrowBack, stringResource(R.string.common_back), ink, onClick = onBack, modifier = Modifier.testTag(HeaderTags.LEFT))
                 }
@@ -1281,7 +1270,7 @@ internal fun CloudBar(ink: Color, onBack: (() -> Unit)?, leadingClose: CloudActi
 internal fun CloudBarMenu(menu: List<CloudAction>, ink: Color) {
     Box {
         var open by remember { mutableStateOf(false) }
-        BarControl(Ionicon.EllipsisVertical, stringResource(R.string.start_more), ink, onClick = { open = true }, modifier = Modifier.testTag(CloudTags.MENU))
+        BarControl(Ionicon.EllipsisVertical, stringResource(R.string.start_more), ink, onClick = { com.slopus.happy.analytics.Analytics.control(com.slopus.happy.analytics.Control.More); open = true }, modifier = Modifier.testTag(CloudTags.MENU))
         HappyDropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(min = StartSpec.menuMinWidth)) {
             menu.forEach { item ->
                 HappyMenuItem(
@@ -1390,12 +1379,17 @@ private fun CloudWelcome(
         { pressed = provider; onPress() },
         enabled = !out,
         loading = out && pressed == provider,
+        control = when (provider) {
+            CloudProvider.Apple -> com.slopus.happy.analytics.Control.SignInApple
+            CloudProvider.Google -> com.slopus.happy.analytics.Control.SignInGoogle
+            CloudProvider.GitHub -> com.slopus.happy.analytics.Control.SignInGithub
+        },
     )
     val apple = action(CloudProvider.Apple, stringResource(R.string.cloud_sign_in_apple)) { onSignIn(CloudProvider.Apple) }
     val github = action(CloudProvider.GitHub, stringResource(R.string.cloud_sign_in_github)) { onSignIn(CloudProvider.GitHub) }
     val google = action(CloudProvider.Google, stringResource(R.string.cloud_sign_in_google), onSignInWithGoogle)
     // Its own screens, straight away: no spinner, but not while another attempt is out.
-    val email = CloudAction(stringResource(R.string.cloud_sign_in_email), onEmail, enabled = !out)
+    val email = CloudAction(stringResource(R.string.cloud_sign_in_email), onEmail, enabled = !out, control = com.slopus.happy.analytics.Control.SignInEmail)
     if (!unlocked) {
         val colors = HappyTheme.colors
         val note = when (state) {
@@ -1449,6 +1443,7 @@ private fun CloudWelcome(
             ::signIn,
             enabled = canSignIn,
             loading = busy,
+            control = com.slopus.happy.analytics.Control.SignInTestAccount,
         ),
         secondary = github,
         onBack = onBack,
@@ -1873,7 +1868,7 @@ fun CloudCreateScreen(
     CloudFrame(
         title = stringResource(R.string.cloud_create),
         body = stringResource(if (first) R.string.cloud_create_first_detail else R.string.cloud_create_detail),
-        primary = CloudAction(stringResource(R.string.cloud_create_button), onCreate, enabled = canCreate, loading = busy),
+        primary = CloudAction(stringResource(R.string.cloud_create_button), onCreate, enabled = canCreate, loading = busy, control = com.slopus.happy.analytics.Control.CreateServerCreate),
         onBack = onBack,
         columnMaxWidth = CloudProfileSpec.columnMaxWidth,
         // Create held above the keyboard, as Create your profile's Continue.
@@ -2000,12 +1995,12 @@ fun CloudInviteScreen(
             else -> R.string.cloud_join_button
         },
     )
-    val notNow = CloudAction(stringResource(R.string.cloud_invite_not_now), onBack, enabled = !joining)
+    val notNow = CloudAction(stringResource(R.string.cloud_invite_not_now), onBack, enabled = !joining, control = com.slopus.happy.analytics.Control.InviteDecline)
     val (primary, secondary) = when {
-        refusal is CloudInviteRefusal.EmailMismatch -> CloudAction(stringResource(R.string.cloud_invite_other_email), onOtherAccount) to notNow
-        refusal != null -> CloudAction(stringResource(R.string.common_ok), onBack) to null
-        step is CloudInviteStep.Unloaded -> CloudAction(stringResource(R.string.team_server_try_again), onRetry) to notNow
-        else -> CloudAction(join, onJoin, enabled = step is CloudInviteStep.Ready && !joining, loading = joining) to notNow
+        refusal is CloudInviteRefusal.EmailMismatch -> CloudAction(stringResource(R.string.cloud_invite_other_email), onOtherAccount, control = com.slopus.happy.analytics.Control.InviteSwitchAccount) to notNow
+        refusal != null -> CloudAction(stringResource(R.string.common_ok), onBack, control = com.slopus.happy.analytics.Control.Close) to null
+        step is CloudInviteStep.Unloaded -> CloudAction(stringResource(R.string.team_server_try_again), onRetry, control = com.slopus.happy.analytics.Control.Retry) to notNow
+        else -> CloudAction(join, onJoin, enabled = step is CloudInviteStep.Ready && !joining, loading = joining, control = com.slopus.happy.analytics.Control.InviteAccept) to notNow
     }
     val line = happyTextStyle(fontSize = 15, lineHeight = 20)
     CloudFrame(
@@ -2138,6 +2133,7 @@ fun CloudEmailScreen(
             onSend,
             enabled = canSend,
             loading = busy,
+            control = com.slopus.happy.analytics.Control.EmailSendCode,
         ),
         notice = emailNotice(outcome, onDismiss),
         onBack = onBack,
@@ -2196,13 +2192,15 @@ fun CloudEmailCodeScreen(
             onVerify,
             enabled = canVerify,
             loading = busy,
+            control = com.slopus.happy.analytics.Control.EmailCodeVerify,
         ),
         secondary = CloudAction(
             if (resendIn > 0) stringResource(R.string.cloud_email_resend_in, CloudEmail.countdown(resendIn)) else stringResource(R.string.cloud_email_resend),
             onResend,
+            control = com.slopus.happy.analytics.Control.EmailCodeResend,
             enabled = resendIn <= 0 && !busy,
         ),
-        tertiary = CloudAction(stringResource(R.string.cloud_email_change), onChangeEmail, enabled = !busy),
+        tertiary = CloudAction(stringResource(R.string.cloud_email_change), onChangeEmail, enabled = !busy, control = com.slopus.happy.analytics.Control.EmailCodeChangeEmail),
         notice = emailNotice(outcome, onDismiss),
         onBack = onBack,
     ) {
@@ -2309,14 +2307,14 @@ fun CloudConnectingScreen(handle: String, failed: ServerAuthException.Reason?, i
         delay(ServerSignInFlow.CONNECT_MILLIS)
         timedOut = true
     }
-    val back = CloudAction(stringResource(R.string.cloud_back_to_servers), onBack)
+    val back = CloudAction(stringResource(R.string.cloud_back_to_servers), onBack, control = com.slopus.happy.analytics.Control.Back)
     if (failed != null || timedOut) {
         // Connecting's art stays: the step failed in place.
         CloudFrame(
             title = stringResource(R.string.team_server_failed),
             body = if (failed != null && failed != ServerAuthException.Reason.TimedOut) stringResource(failureText(failed)) else stringResource(R.string.cloud_connect_timed_out, handle),
             art = R.raw.state_boba,
-            primary = CloudAction(stringResource(R.string.team_server_try_again), {
+            primary = CloudAction(stringResource(R.string.team_server_try_again), control = com.slopus.happy.analytics.Control.Retry, onClick = {
                 tries++
                 onRetry()
             }),
@@ -2330,7 +2328,7 @@ fun CloudConnectingScreen(handle: String, failed: ServerAuthException.Reason?, i
         title = stringResource(R.string.cloud_connecting, handle),
         body = "",
         art = R.raw.state_boba,
-        secondary = if (inBrowser) CloudAction(stringResource(R.string.team_server_reopen), onOpenBrowser) else null,
+        secondary = if (inBrowser) CloudAction(stringResource(R.string.team_server_reopen), onOpenBrowser, control = com.slopus.happy.analytics.Control.SignInOpenBrowser) else null,
         steadyButtons = true,
         keepsPrimaryRoom = true,
         onBack = onBack,
@@ -2363,6 +2361,8 @@ internal fun CloudProfileScreen(
     onChoosePhoto: () -> Unit,
     onSubmit: (String) -> Unit,
     onBack: (() -> Unit)?,
+    /** Continue's `control_used` name: a gate's own on onboarding's profile step. */
+    saveControl: com.slopus.happy.analytics.Control = com.slopus.happy.analytics.Control.ProfileSave,
 ) {
     // The cursor after a suggested name, as iOS: ready to add to it or take it.
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(suggested.orEmpty().let { TextFieldValue(it, TextRange(it.length)) }) }
@@ -2384,7 +2384,7 @@ internal fun CloudProfileScreen(
     CloudFrame(
         title = stringResource(R.string.cloud_profile_title),
         richBody = body,
-        primary = CloudAction(stringResource(R.string.common_continue), { onSubmit(name) }, enabled = name.isNotBlank() && !saving, loading = saving),
+        primary = CloudAction(stringResource(R.string.common_continue), { onSubmit(name) }, enabled = name.isNotBlank() && !saving, loading = saving, control = saveControl),
         onBack = onBack,
         columnMaxWidth = CloudProfileSpec.columnMaxWidth,
         top = { ProfilePicturePicker(photo, seed, enabled = !saving, onChoosePhoto) },

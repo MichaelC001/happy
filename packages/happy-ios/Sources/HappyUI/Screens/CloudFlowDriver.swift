@@ -188,7 +188,9 @@ final class CloudFlowDriver {
         if case .signedOut = screen {
             switch event {
             case .answer(_, .expired), .sessionEnded: Analytics.shared.cloudSignInOffered(again: true)
-            case .anotherAccount: Analytics.shared.cloudSignInOffered(again: false)
+            case .anotherAccount:
+                Analytics.shared.onboardingLeft(.servers, how: .signedOut)
+                Analytics.shared.cloudSignInOffered(again: false)
             default: break
             }
         }
@@ -278,7 +280,11 @@ final class CloudFlowDriver {
         let waitlist = made(CloudWaitlistViewController(context: context, email: email, reserved: server.server, connection: server.kept ?? entered[server.server.id]))
         if server.kept != nil {
             Analytics.shared.cloudStepsOutsideFlow()
-            let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.send(.back) })
+            let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+                Analytics.shared.controlUsed(.close, on: .waitlist)
+                Analytics.shared.onboardingLeft(.waitlist, how: .close)
+                self?.send(.back)
+            })
             close.accessibilityIdentifier = "cloud-waitlist-close"
             waitlist.close = close
         }

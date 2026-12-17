@@ -132,19 +132,22 @@ final class OnboardingPresenter {
         // Connect your AI's list is read while the steps before it show.
         let inference = { (gate: OnboardingGate) in if case .inference = gate.kind { true } else { false } }
         if session.isCloud, !inference(gate), plan.gates.contains(where: inference) { OnboardingInferenceViewController.prefetch(session) }
+        // And the card bonus, for what Add a card and Add credit say credit buys.
+        if plan.gates.contains(where: \.isPayment) { OnboardingCardViewController.prefetch(session) }
         let next = Shown(gate: gate.id, stance: stance, optional: gate.requirement == .optional, done: plan.currentDone)
         if let navigation, let top = navigation.viewControllers.first, next.gate == shown?.gate, next.stance == shown?.stance,
            next.optional == shown?.optional, next.done || shown?.done == false {
             if let screen = top as? OnboardingNoticeViewController, stance != .act { screen.show(notice(for: gate, plan: plan)) }
-            if next.done != shown?.done, next.done, let step = top as? any OnboardingStepScreen { step.showDone { [weak self] in self?.driver.send(.leave(gate.id)) } }
+            if next.done != shown?.done, next.done, let step = top as? any OnboardingStepScreen {
+                step.showDone { [weak self] in self?.continued(gate) }
+            }
             dressed(top)
             shown = next
         } else {
             let screen = dressed(screen(for: gate, plan: plan, onboarding: onboarding))
             shown = next
             put(screen, over: home)
-            // The phone's own step is no gate of the server's.
-            if session.isCloud, gate.id != Onboarding.computerGate { Analytics.shared.gateShown(gate, stance: stance, connection: id) }
+            if session.isCloud { Analytics.shared.gateShown(gate, stance: stance, connection: id) }
         }
     }
 
@@ -232,10 +235,39 @@ final class OnboardingPresenter {
     // MARK: Screens
 
     private func screen(for gate: OnboardingGate, plan: OnboardingPlan, onboarding: Onboarding) -> UIViewController {
+        let screen = unmarked(for: gate, plan: plan, onboarding: onboarding)
+        if session.isCloud, let screen = screen as? CloudFullscreenViewController {
+            screen.onboardingGate = AnalyticsEvent.OnboardingGate(gate)
+        }
+        return screen
+    }
+
+    /// Continue on a gate done while it shows: the walk goes past it.
+    private func continued(_ gate: OnboardingGate) {
+        if session.isCloud { Analytics.shared.controlUsed(.gateContinue, on: .gate(.init(gate))) }
+        driver.send(.leave(gate.id))
+    }
+
+    /// A gate's Skip for now, as the catalog names it.
+    private static func skip(_ gate: AnalyticsEvent.OnboardingGate) -> AnalyticsEvent.Control {
+        switch gate {
+        case .profile: .gateProfileSkip
+        case .computer: .gateComputerSkip
+        case .mobileApp: .gateMobileAppSkip
+        case .inference: .gateInferenceSkip
+        case .plugins: .gatePluginsSkip
+        case .teammates: .gateTeammatesSkip
+        case .paymentMethod: .gatePaymentMethodSkip
+        case .payment: .gatePaymentSkip
+        case .unknown: .skip
+        }
+    }
+
+    private func unmarked(for gate: OnboardingGate, plan: OnboardingPlan, onboarding: Onboarding) -> UIViewController {
         let optional = gate.requirement == .optional
         let step: any OnboardingStepScreen
         switch plan.stance == .act ? gate.kind : .unknown {
-        case .profile: return profileScreen()
+        case .profile: return profileScreen(gate)
         case .inference:
             step = OnboardingInferenceViewController(context: context, session: session, handle: serverName, optional: plan.skippable)
         case .plugins(let plugins):
@@ -247,6 +279,8 @@ final class OnboardingPresenter {
             step = OnboardingTeammatesViewController(context: context, session: session, handle: serverName, optional: optional, web: web)
         case .paymentMethod:
             step = OnboardingCardViewController(context: context, session: session, optional: optional, skippable: plan.skippable)
+        case .payment(let payment):
+            step = OnboardingCreditViewController(context: context, session: session, payment: payment, optional: optional, skippable: plan.skippable)
         case .setup where !session.isCloud:
             // A pairing's wait, with Open anyway under it.
             let screen = OnboardingNoticeViewController.setupWait(context: context)
@@ -256,7 +290,10 @@ final class OnboardingPresenter {
             // Happy Cloud's desktop sign-in the person may leave: Set up your
             // computer, Scan QR code, and Skip in the bar (Steve, 2026-12-15).
             let step = OnboardingComputerViewController(context: context, session: session, server: serverName, required: false)
-            step.secondary?.action = { [driver] in driver.send(.exit) }
+            step.secondary?.action = { [driver] in
+                Analytics.shared.controlUsed(.gateComputerSkip, on: .gate(.computer))
+                driver.send(.exit)
+            }
             return step
         case .setup:
             // Happy Cloud holds the person until the desktop's setup is done:
@@ -266,12 +303,17 @@ final class OnboardingPresenter {
             let step = OnboardingComputerViewController(context: context, session: session, server: serverName, required: !linked)
             // Only a required inference handoff prevents Skip for now.
             step.secondary?.isHidden = !plan.skippable
-            step.secondary?.action = { [driver] in driver.skipComputer() }
-            if plan.currentDone { step.showDone { [driver] in driver.send(.leave(gate.id)) } }
+            step.secondary?.action = { [driver] in
+                Analytics.shared.controlUsed(.gateComputerSkip, on: .gate(.computer))
+                driver.skipComputer()
+            }
+            if plan.currentDone { step.showDone { [weak self] in self?.continued(gate) } }
             return step
-        case .computer, .payment, .unknown:
+        case .computer, .unknown:
             let screen = OnboardingNoticeViewController(context: context, notice: notice(for: gate, plan: plan))
             screen.onPrimary = { [weak screen, driver] in
+                // Update opens the App Store; Check again reads the gates again.
+                if let place = screen?.analyticsPlace { Analytics.shared.controlUsed(plan.stance == .update ? .open : .retry, on: place) }
                 if plan.stance == .update { await UIApplication.shared.open(Self.appStore(onboarding)); return }
                 screen?.say(nil)
                 do { try await driver.read() }
@@ -281,10 +323,11 @@ final class OnboardingPresenter {
         }
         step.secondary?.isHidden = !plan.skippable
         step.secondary?.action = { [weak step, driver] in
+            if let place = step?.analyticsPlace { Analytics.shared.controlUsed(Self.skip(.init(gate)), on: place) }
             do { try await driver.read(skipping: gate) }
             catch { step?.say(Strings.CloudOnboarding.couldntSkip) }
         }
-        if plan.currentDone { step.showDone { [driver] in driver.send(.leave(gate.id)) } }
+        if plan.currentDone { step.showDone { [weak self] in self?.continued(gate) } }
         return step
     }
 
@@ -301,21 +344,28 @@ final class OnboardingPresenter {
 
     /// Create your profile: the name and any picture in one step, prefilled
     /// with what the server has (another device may have saved it).
-    private func profileScreen() -> UIViewController {
+    private func profileScreen(_ gate: OnboardingGate) -> UIViewController {
         let session = session
         let client = session.client
+        let id = id
         let screen = CloudProfileViewController(
             context: context, handle: serverName, prefill: CloudScreens.appleName,
             seed: context.account.agentConnections.placeholderSeed(for: id) ?? id
         ) { name, photo in
             let profile = try await client.profile()
-            if profile.name != name { _ = try await client.renameProfile(name, email: profile.email, version: profile.version) }
+            // Saved even when it is the name the server suggested: the
+            // save is what completes the gate, as Create your profile on
+            // the way in and Android's step save it.
+            _ = try await client.renameProfile(name, email: profile.email, version: profile.version)
             CloudScreens.appleName = nil
             guard let photo else { return true }
             return (try? await client.setProfilePhoto(photo, contentType: "image/jpeg")) != nil
         }
         screen.finished = { [weak self] photoSaved in
             guard let photoSaved else { return }
+            // The name is the server's now: the gate is done, though the
+            // walk passes it on its own record whatever a read says.
+            Analytics.shared.gateDone(gate, connection: id)
             if !photoSaved { CloudScreens.photoNotePending = true }
             try? await session.onboarding.read()
             self?.driver.send(.leave("profile"))

@@ -344,7 +344,10 @@ public struct CloudStageLayout: Equatable, Sendable {
         let pinnedTitle = letter ? letterTitle : artShown ? heroTitle : nil
         let pinnedArt = letter ? letterArt : artShown ? heroArt : nil
         if let pinnedTitle { y = pinnedTitle - (artShown ? artSlot + artGap : 0) }
-        var artY = y
+        // A picture smaller than a scene, with nothing under it (Meet your
+        // Chief of Staff's), centred where a scene's middle is, as every
+        // other step's art looks: not at the slot's top over an empty gap.
+        var artY = y + (letter || captioned ? 0 : max(0, (M.scene - side) / 2))
         if let pinnedArt { artY = pinnedArt.midY - side / 2 }
         art = side > 0 ? CGRect(x: safeArea.left + (width - side) / 2, y: artY, width: side, height: side) : .zero
         let captionWidth = min(column, captionSize.width)
@@ -403,10 +406,14 @@ public struct CloudStageLayout: Equatable, Sendable {
             // `keyboardOffset`), and not at all while it fits.
             let covered = size.height - (frames.first?.minY ?? bottom) + (actions.isEmpty ? 0 : M.actionsGap)
             self.contentHeight = max(size.height + keyboardOffset, y + covered) - keyboardInset
+        } else if viewport != nil {
+            // With the keyboard up it scrolls exactly as far as
+            // `keyboardOffset`, the last action over the keyboard, and no
+            // further: what fits over the keyboard doesn't slide about under
+            // a finger, and nothing is ever scrolled under it.
+            self.contentHeight = size.height - keyboardInset + keyboardOffset
         } else {
             self.contentHeight = max(size.height, top + edge + M.bottomPadding)
-            // The content runs on far enough to scroll to `keyboardOffset`.
-            if viewport != nil { self.contentHeight = max(self.contentHeight, size.height - keyboardInset + keyboardOffset) }
         }
     }
 }
@@ -819,5 +826,37 @@ public struct OnboardingPerksLayout: Equatable, Sendable {
     /// The words' width in a card `width` wide.
     public static func textWidth(_ width: CGFloat) -> CGFloat {
         max(0, width - 2 * Metrics.padding - Metrics.emoji - Metrics.emojiGap)
+    }
+}
+
+/// Onboarding's Add credit: the amounts a top-up offers, side by side as
+/// one row of equal pills across the column, the chosen one filled:
+///
+///     pill | 12 | pill | 12 | pill
+///
+/// Each pill is 56 tall; any number of amounts share the row evenly.
+public struct OnboardingAmountsLayout: Equatable, Sendable {
+    public enum Metrics {
+        public static let height: CGFloat = 56
+        public static let gap: CGFloat = 12
+        public static let radius: CGFloat = 18
+    }
+
+    public var pills: [CGRect]
+    /// The row's height; zero without amounts.
+    public var height: CGFloat
+
+    public init(width: CGFloat, count: Int) {
+        typealias M = Metrics
+        guard count > 0 else { pills = []; height = 0; return }
+        let pill = max(0, (width - M.gap * CGFloat(count - 1)) / CGFloat(count))
+        pills = (0..<count).map { CGRect(x: CGFloat($0) * (pill + M.gap), y: 0, width: pill, height: M.height) }
+        height = M.height
+    }
+
+    /// The amount's words in a pill `size` big: as wide as it, centred
+    /// on its height.
+    public static func label(in size: CGSize, height: CGFloat) -> CGRect {
+        CGRect(x: 0, y: (size.height - height) / 2, width: size.width, height: height)
     }
 }

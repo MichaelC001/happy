@@ -81,6 +81,14 @@
     <string name="cloud_onboarding_card_waiting">Termine de adicionar o cartão no navegador. Esta página avança sozinha.</string>
     <string name="cloud_onboarding_card_unavailable">Este servidor não pode aceitar cartões agora. Você pode pular esta etapa e adicionar um depois.</string>
     <string name="cloud_onboarding_card_failed">Não foi possível abrir a página do cartão. Tente de novo.</string>
+    <string name="cloud_onboarding_credit_title">Adicione crédito</string>
+    <string name="cloud_onboarding_credit_body">O crédito paga o Happy Inference, a IA que seus agentes usam. Pague uma vez pelo Stripe. Nada é renovado.</string>
+    <string name="cloud_onboarding_credit_body_required">Seus agentes usam o Happy Inference, que precisa de crédito para começar. Pague uma vez pelo Stripe. Nada é renovado.</string>
+    <string name="cloud_onboarding_add_credit">Adicionar %1$s</string>
+    <string name="cloud_onboarding_credit_waiting">Conclua o pagamento no navegador. Esta página avança sozinha.</string>
+    <string name="cloud_onboarding_credit_unavailable">Este servidor não pode aceitar pagamentos agora. Pule por enquanto e adicione crédito depois.</string>
+    <string name="cloud_onboarding_credit_unavailable_later">Este servidor não pode aceitar pagamentos agora. Tente novamente mais tarde.</string>
+    <string name="cloud_onboarding_credit_failed">Não foi possível abrir a página de pagamento. Tente novamente.</string>
     <string name="cloud_onboarding_chief_title">Conheça o seu Chief of Staff</string>
     <string name="cloud_onboarding_chief_subtitle">O seu agente pessoal.</string>
     <string name="cloud_onboarding_chief_point_knows">Conhece você e o seu jeito de trabalhar</string>
@@ -88,4 +96,16 @@
     <string name="cloud_onboarding_chief_point_hands_off">Passa trabalhos maiores para outros agentes</string>
     <string name="cloud_onboarding_chief_start">Começar</string>
     <string name="cloud_onboarding_chief_failed">Não foi possível iniciar o seu Chief of Staff. Tente novamente.</string>
+    <string name="cloud_onboarding_perk_ai_title">IA para os seus agentes</string>
+    <string name="cloud_onboarding_perk_ai_detail">Happy Inference: GPT, Gemini, Grok, DeepSeek e Kimi, sem chave de API</string>
+    <string name="cloud_onboarding_perk_images_title">Geração de imagens</string>
+    <string name="cloud_onboarding_perk_images_detail">Nano Banana Pro, Seedream e mais</string>
+    <string name="cloud_onboarding_perk_video_title">Modelos de vídeo</string>
+    <string name="cloud_onboarding_perk_video_detail">Veo, Kling e Seedance, a partir de um texto ou de uma imagem</string>
+    <string name="cloud_onboarding_perk_browsers_title">Navegadores externos</string>
+    <string name="cloud_onboarding_perk_browsers_detail">Os agentes navegam, entram nas contas e preenchem formulários por você</string>
+    <string name="cloud_onboarding_perk_sandboxes_title">Sandboxes</string>
+    <string name="cloud_onboarding_perk_sandboxes_detail">Execute código com segurança em um computador próprio</string>
+    <string name="cloud_onboarding_perk_voice_title">Voz e áudio</string>
+    <string name="cloud_onboarding_perk_voice_detail">Fala, música e transcrições com falantes</string>
 </resources>

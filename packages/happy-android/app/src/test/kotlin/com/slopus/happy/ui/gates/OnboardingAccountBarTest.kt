@@ -87,6 +87,8 @@ class OnboardingAccountBarTest {
         skippable = plan.skippable,
         teammates = TeammatesHost(invite = { error("not asked") }, share = {}),
         notifications = NotificationsHost(turnOn = { PushOutcome.Registered }, openSettings = {}, store = {}),
+        // The app always hands the card step a host; without one it is the unavailable step, whose warning toast has its own Close.
+        card = CardHost(null, start = { error("not asked") }, open = {}, sync = {}),
     )
 
     @Composable
@@ -205,7 +207,7 @@ class OnboardingAccountBarTest {
     fun aLongNameLeavesRoomForABarAction() {
         rule.setHappyContent { Flow(listOf(gate("paymentMethod", Kind.PaymentMethod)), name = "The Very Long Name Of A Server Somebody Made") }
         val name = rule.node(CloudOnboardingTags.SERVER_NAME).bounds
-        val skip = rule.onNodeWithText("Skip for now").bounds
+        val skip = rule.barSkip().bounds
         assertTrue("clear of Skip", name.right <= skip.left)
     }
 
@@ -213,7 +215,7 @@ class OnboardingAccountBarTest {
     fun skipTakesTheClearBarsMenuPlace() {
         rule.setHappyContent { Flow(listOf(gate("paymentMethod", Kind.PaymentMethod)), kept = false) }
         rule.node(AccountMenuTags.BUTTON).assertDoesNotExist()
-        rule.onNodeWithText("Skip for now").assertExists()
+        rule.barSkip().assertExists()
         rule.node(CloudTags.MENU).assertDoesNotExist()
     }
 
@@ -221,7 +223,7 @@ class OnboardingAccountBarTest {
     fun skipTakesTheAccountBarsMenuPlace() {
         rule.setHappyContent { Flow(listOf(gate("paymentMethod", Kind.PaymentMethod))) }
         rule.node(AccountMenuTags.BUTTON).assertExists()
-        rule.onNodeWithText("Skip for now").assertExists()
+        rule.barSkip().assertExists()
         rule.node(CloudTags.MENU).assertDoesNotExist()
     }
 
@@ -236,7 +238,7 @@ class OnboardingAccountBarTest {
     fun skipIsTappableBesideTheAccountBar() {
         rule.setHappyContent { Flow(listOf(gate("paymentMethod", Kind.PaymentMethod)), drawer = true) }
         rule.assertNoOnboardingExit()
-        rule.onNodeWithText("Skip for now").performTouchInput { click() }
+        rule.barSkip().performTouchInput { click() }
         rule.waitForIdle()
         assertEquals(listOf("skip paymentMethod"), asked)
     }

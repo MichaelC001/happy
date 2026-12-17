@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import HappyAnalytics
 import HappyCore
 import HappyLayout
 import HappyWire
@@ -231,6 +232,8 @@ final class ProviderStatusDot: UIView {
 /// its login is doing; a tap opens the account's own page. Only accounts
 /// switched on are listed: nothing runs on one that's off.
 final class ProviderAccountsViewController: SettingsPageViewController {
+    override var analyticsScreen: AnalyticsEvent.Screen? { .providerAccounts }
+
     let model: ProviderAccountsModel
     private var watch: Watch?
     private var dots: [String: ProviderStatusDot] = [:]
@@ -311,6 +314,8 @@ final class ProviderAccountsViewController: SettingsPageViewController {
 /// expiry, the last renewal error); then Sign in again, and Update token
 /// for Claude, with what signing in here means said under them.
 final class ProviderAccountViewController: SettingsPageViewController {
+    override var analyticsScreen: AnalyticsEvent.Screen? { .providerAccount }
+
     let model: ProviderAccountsModel
     let accountId: String
     private var watch: Watch?
@@ -456,10 +461,13 @@ final class ProviderAccountViewController: SettingsPageViewController {
             field.textContentType = .password
             field.accessibilityIdentifier = "provider-token-field"
         }
-        alert.addAction(UIAlertAction(title: Strings.Common.cancel, style: .cancel))
+        alert.addAction(UIAlertAction(title: Strings.Common.cancel, style: .cancel) { _ in
+            Analytics.shared.controlUsed(.cancel, on: .providerAccount)
+        })
         alert.addAction(UIAlertAction(title: Text.save, style: .default) { [weak self, weak alert] _ in
             let token = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !token.isEmpty else { return }
+            Analytics.shared.controlUsed(.save, on: .providerAccount)
             self?.save(token)
         })
         present(alert, animated: true)
@@ -468,14 +476,18 @@ final class ProviderAccountViewController: SettingsPageViewController {
     private func save(_ token: String) {
         typealias Text = Strings.ProviderAccounts
         let model = model, id = accountId
+        let attempt = Analytics.shared.configStarted(.providerConnect, on: .providerAccount,
+                                                     provider: model.account(id).map { .init(type: $0.type) })
         Task { @MainActor [weak self] in
             do {
                 let signIn = try await model.client.saveProviderToken(id, token: token)
+                attempt.succeeded()
                 model.keep(signIn)
                 model.load()
                 guard let self else { return }
                 Alerts.show(Text.tokenSaved, nil, on: self)
             } catch {
+                attempt.ended(error)
                 let refusal = ProviderSignInRefusal(error)
                 model.refused(refusal)
                 guard let self else { return }

@@ -10,6 +10,8 @@ import UIKit
 /// its agents are and how many it runs at once. Each page owns only its
 /// visible query, not an account-wide polling loop.
 final class ComputeViewController: SettingsPageViewController {
+    override var analyticsScreen: AnalyticsEvent.Screen? { .computers }
+
     private let session: Session
     let monitor: ComputeMonitor
     private var visible = false
@@ -63,11 +65,6 @@ final class ComputeViewController: SettingsPageViewController {
                 }
             }
         }
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        Analytics.shared.screenViewed(.computers)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -302,6 +299,7 @@ final class ComputeViewController: SettingsPageViewController {
     func confirmRemove(_ agent: Computer.Agent, from node: Computer) {
         typealias Text = Strings.Compute
         Task { @MainActor [weak self] in
+            Analytics.shared.controlUsed(.computerRemove, on: .computers)
             guard let self, await Alerts.confirm(Text.removeTitle(agent.title ?? Text.anAgent), Text.removeMessage,
                                                  confirmTitle: Text.remove, destructive: true, on: self) else { return }
             remove(agent, from: node)
@@ -315,7 +313,9 @@ final class ComputeViewController: SettingsPageViewController {
         let client = session.client
         Task { @MainActor [weak self] in
             do {
-                try await client.removeComputerAgent(node.id, agent: agent.id)
+                try await SettingsAnalytics.change(.computerRemove, on: .computerRemoveConfirm) {
+                    try await client.removeComputerAgent(node.id, agent: agent.id)
+                }
                 self?.removing.remove(key)
                 self?.monitor.refresh()
             } catch {
@@ -345,7 +345,9 @@ final class ComputeViewController: SettingsPageViewController {
         let client = session.client
         Task { @MainActor [weak self] in
             do {
-                let saved = try await client.setComputerConcurrency(node.id, value)
+                let saved = try await SettingsAnalytics.change(.settingSave, on: .computers) {
+                    try await client.setComputerConcurrency(node.id, value)
+                }
                 guard let self else { return }
                 saving.remove(node.id)
                 monitor.settle(saved)
