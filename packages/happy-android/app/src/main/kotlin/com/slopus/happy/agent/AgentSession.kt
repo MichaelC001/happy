@@ -14,6 +14,11 @@ import com.slopus.happy.connection.agentTransport
 import com.slopus.happy.connection.Transport
 import com.slopus.happy.conversation.AccountUsage
 import com.slopus.happy.conversation.HeldConversations
+import com.slopus.happy.analytics.Analytics
+import com.slopus.happy.analytics.AnalyticsAccounts
+import com.slopus.happy.analytics.CloudMetrics
+import com.slopus.happy.conversation.CloudOutbox
+import com.slopus.happy.ui.conversation.makeConversation
 import com.slopus.happy.conversation.Mode
 import com.slopus.happy.conversation.ModelPreferences
 import com.slopus.happy.conversation.NewSessionStart
@@ -135,6 +140,8 @@ class AgentSession internal constructor(
      * phone or another device (`push.notification.cleared`).
      */
     internal val clearPushes: (agentId: String, notificationIds: List<String>) -> Unit = { _, _ -> },
+    /** The phone's microphone, encoder and speaker for Happy Calls; without it the session has no [calls]. */
+    private val callAudio: (() -> com.slopus.happy.calls.CallAudio)? = null,
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]) + Dispatchers.IO)
     private val linkLock = Mutex()
@@ -201,7 +208,7 @@ class AgentSession internal constructor(
         .stateIn(scope, SharingStarted.Eagerly, false)
     private var avatarHash: String? = null
     @Volatile private var lastHeard: Long? = null
-    private var resumeAllowed = false
+    @Volatile private var resumeAllowed = false
     private var bootstrapConfig: JsonObject? = null
     private val configLock = Mutex()
     private class ChatRead(val agentId: String, val result: Deferred<Result<Pair<com.slopus.happy.conversation.Bootstrap, com.slopus.happy.conversation.MessagesPage>>>, val asked: List<Deferred<Unit>>, var taken: Boolean = false) {
@@ -479,6 +486,40 @@ class AgentSession internal constructor(
     private val taskDraftsAvailability = keptCapability(TASK_DRAFTS_AVAILABLE)
     val taskDraftsAvailable: StateFlow<Boolean> get() = taskDraftsAvailability.available
 
+    /** The connection's artifacts, kept on the phone and read on every connect. */
+    val artifacts = com.slopus.happy.artifacts.ArtifactCatalogFeed(
+        scope, fetch = { cursor -> ArtifactClient(client).catalog(cursor) },
+        fetchOne = { id -> ArtifactClient(client).artifact(id) },
+        kept = { cachedResource(com.slopus.happy.artifacts.ArtifactCatalogFeed.RESOURCE) },
+        keep = { keepResource(com.slopus.happy.artifacts.ArtifactCatalogFeed.RESOURCE, it) },
+    )
+
+    /** The person's inbox (§12) on a Happy Cloud server, followed while health says `inbox`; null on any other. */
+    val inbox: com.slopus.happy.inbox.InboxStore? =
+        if (client.cloud) com.slopus.happy.inbox.InboxStore({ method, path, body -> client.decode<JsonObject>(method, path, body) }, events, scope, me = { catalogState.value.userId }) else null
+
+    /** The inbox's unread for home's row; null where the server keeps no inbox. */
+    private val inboxUnread: Flow<Int?> =
+        if (inbox == null) flowOf(null) else combine(client.conversationFeatures, inbox.state) { features, state -> if (features.inbox) state.unread else null }.distinctUntilChanged()
+
+    /** Whether the server keeps Hide subtasks (§11): bootstrap health's `capabilities.hideSubtasksSetting`. */
+    private val hideSubtasksAvailability = keptCapability(HIDE_SUBTASKS_AVAILABLE)
+    val hideSubtasksAvailable: StateFlow<Boolean> get() = hideSubtasksAvailability.available
+
+    /** Hide subtasks as the person set it, on any device: on unless set off (§11), and off where the server doesn't keep it. */
+    val subtasksHidden: StateFlow<Boolean> = combine(catalogState.map { DesktopSettings.subtasksHidden(it.settingValues) }, hideSubtasksAvailable) { hidden, kept -> hidden && kept }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
+    /** Where [agentId]'s row opens with a mention of the person waiting ([AgentCatalog.waitingMention]); null without the server's window around a message. */
+    fun mentionIn(agentId: String): HappyLink.Message? =
+        if (client.conversationFeatures.value.messageWindow) catalogState.value.waitingMention(agentId) else null
+
+    /** Hides or shows subtasks on home, here and on every device. */
+    fun setSubtasksHidden(hidden: Boolean) {
+        scope.launch { setSetting(DesktopSettings.HIDE_SUBTASKS, JsonPrimitive(hidden)) }
+    }
+
     /** The provider accounts' sign-ins (Settings › Inference), made when a page first asks. */
     val providerAccounts: ProviderAccounts by lazy { ProviderAccounts(AgentProviderSignIns(client), events, scope) }
 
@@ -697,15 +738,6 @@ class AgentSession internal constructor(
         keep = { value -> withContext(Dispatchers.IO) { keepResource(TeamDirectory.RESOURCE, value) } },
     )
 
-    /** A change to the pins made here, when it was made, and the tasks it put back in Recent then. */
-    private class PendingPin(val change: PinChange, val at: Long, val returned: Map<String, Long>)
-
-    /** Pin changes made here and not yet answered, in the order they were made: shown over the server's state. */
-    private val pinChanges = MutableStateFlow<List<PendingPin>>(emptyList())
-
-    /** Sends pin changes one at a time, in order. */
-    private val pinLock = Mutex()
-
     /**
      * Happy Messaging on a Happy Cloud server (happy-cluster `/v0/messaging`):
      * the person's channels and DMs, kept beside the catalog and read on
@@ -726,6 +758,66 @@ class AgentSession internal constructor(
             null
         }
 
+    /** Whether the server offers calls: bootstrap health's `capabilities.calls`, never probed. */
+    private val callsAvailability = keptCapability(CALLS_AVAILABLE)
+
+    /**
+     * Happy Calls in a Happy Cloud server's channels and DMs (happy-cluster
+     * API.md, "Calls"), over the shared MoQ core; null on any other server.
+     * Offered only while health says `calls` and `GET /v0/config`'s
+     * `featureFlags` hold `voice_calls`, read again on every connect and
+     * `config.updated`: turned off, a call going on ends and every way in hides.
+     */
+    val calls: com.slopus.happy.calls.CallsStore? =
+        if (client.cloud && callAudio != null) {
+            com.slopus.happy.calls.CallsStore(
+                com.slopus.happy.calls.ClusterCalls(client), events, scope, me = { catalogState.value.userId },
+                mediaOpen = { session, handlers, scope ->
+                    com.slopus.happy.calls.CallMedia(session, com.slopus.happy.calls.CoreCallTransport.factory, callAudio(), handlers, scope)
+                },
+                isDm = { id -> messaging?.list?.value?.channels?.firstOrNull { it.channel.id == id }?.channel?.isDm },
+                offered = false,
+            )
+        } else {
+            null
+        }
+
+    /** The names Happy Calls' notifications say, from the team and the channels as last read. */
+    fun callWords(): com.slopus.happy.calls.CallWords = object : com.slopus.happy.calls.CallWords {
+        private fun channel(id: String) = messaging?.list?.value?.channels?.firstOrNull { it.channel.id == id }?.channel
+        override fun name(userId: String): String? = team.users.value[userId]?.name?.takeIf { it.isNotBlank() }
+        override fun title(channelId: String): String? {
+            val channel = channel(channelId) ?: return null
+            if (!channel.isDm) return channel.name?.let { "# $it" }
+            return channel.others(catalogState.value.userId).mapNotNull(::name).joinToString(", ").ifEmpty { null }
+        }
+        override fun othersBut(channelId: String, userId: String): List<String> =
+            channel(channelId)?.takeIf { it.isDm }?.others(catalogState.value.userId)?.filter { it != userId }.orEmpty()
+    }
+
+    init {
+        calls?.let { store ->
+            val config = MutableStateFlow<JsonObject?>(null)
+            scope.launch {
+                events.collect { event ->
+                    if (event.type != AgentEvent.HELLO && event.type != "config.updated") return@collect
+                    try {
+                        config.value = (AgentClient.json.parseToJsonElement(configuration().text) as? JsonObject)?.get("config") as? JsonObject ?: config.value
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // A failed read keeps what was known.
+                    }
+                }
+            }
+            scope.launch {
+                combine(callsAvailability.available, config) { served, flags -> com.slopus.happy.calls.callsOffered(served, flags) }
+                    .distinctUntilChanged()
+                    .collect { store.availableUpdate(it) }
+            }
+        }
+    }
+
     /**
      * The catalog with the intents on their way, as one: a delivered intent
      * leaves the catalog before the outbox, so the outbox is read first and
@@ -740,17 +832,18 @@ class AgentSession internal constructor(
 
     /** Home's rows, derived off the main thread; equal rows keep their instances. */
     val feed: StateFlow<AgentFeed> = combine(
-        combine(catalogWithIntents, pinChanges, ::Pair), combine(gitSnapshots, taskChanges, ::Pair),
+        combine(catalogWithIntents, subtasksHidden, ::Pair), combine(gitSnapshots, taskChanges, ::Pair),
         feedLibrary.state.map { if (it.available == true) it.unread else null }.distinctUntilChanged(),
-        combine(team.users, pluginsAvailable, pipelinesAvailable, messaging?.list ?: MutableStateFlow(null), spacesAvailable) { users, plugins, pipelines, channels, spaces ->
-            FeedExtras(users, plugins, pipelines, channels, spaces)
+        combine(team.users, pluginsAvailable, pipelinesAvailable, combine(messaging?.list ?: MutableStateFlow(null), spacesAvailable, inboxUnread, ::Triple)) { users, plugins, pipelines, (channels, spaces, inbox) ->
+            FeedExtras(users, plugins, pipelines, channels, spaces, inbox)
         },
-    ) { (current, changes), (git, tasks), feedUnread, extras ->
+    ) { (current, subtasksHidden), (git, tasks), feedUnread, extras ->
         val (catalog, pending) = current
-        val (pins, returned) = shownPins(catalog, changes)
         AgentFeed.derive(
             catalog.withSurfaceIntents(pending).withTaskIntents(pending), git = git, taskChanges = tasks, intents = IntentOverlay.of(pending), feedUnread = feedUnread, users = extras.users,
-            plugins = extras.plugins, pipelines = extras.pipelines, pins = pins, returned = returned, messaging = extras.channels, spaces = extras.spaces,
+            plugins = extras.plugins, pipelines = extras.pipelines, recent = client.cloud, messaging = extras.channels, spaces = extras.spaces,
+            reads = catalog.reads(), hideSubtasks = subtasksHidden,
+            inboxUnread = extras.inbox,
         )
     }
         .distinctUntilChanged()
@@ -889,6 +982,7 @@ class AgentSession internal constructor(
             scope, catalog, events,
             readArtifact = { checkSessionAllowed(); ArtifactClient(client).artifact(it) },
             readUsers = { checkSessionAllowed(); team.names(it.toSet()) },
+            directory = team.users.map { users -> users.mapNotNull { (id, user) -> user.name.takeIf(String::isNotEmpty)?.let { id to it } }.toMap() },
         )
     }
     /**
@@ -924,13 +1018,6 @@ class AgentSession internal constructor(
     /** Who else is on the conversations and Surfaces this phone shows. */
     val viewers = Viewers(scope, AgentViewersBackend(client))
 
-    val artifacts = com.slopus.happy.artifacts.ArtifactCatalogFeed(
-        scope, fetch = { cursor -> ArtifactClient(client).catalog(cursor) },
-        fetchOne = { id -> ArtifactClient(client).artifact(id) },
-        kept = { cachedResource(com.slopus.happy.artifacts.ArtifactCatalogFeed.RESOURCE) },
-        keep = { keepResource(com.slopus.happy.artifacts.ArtifactCatalogFeed.RESOURCE, it) },
-    )
-
     val pictures = AgentPictures(connectionId, cacheFile?.let { File(it.parentFile, it.nameWithoutExtension + ".pictures") }) { path -> client.send("GET", path, category = RequestCategory.File).body }
 
     /** One conversation as the catalog knows it, live; null while unknown. */
@@ -954,9 +1041,11 @@ class AgentSession internal constructor(
      * Opening a chat reads it (iOS's `markRead`): its dot goes from home at
      * once and stays gone until the computer has heard, through a kill.
      */
-    suspend fun markRead(agentId: String) {
-        if (intents.pending.value.any { it.kind == Intent.READ && it.target == agentId }) return
-        intents.enqueue(Intent.READ, agentId)
+    suspend fun markRead(agentId: String, messageId: String? = null) {
+        // How far goes where the server keeps it (happy-cluster's §5), each newer one in place of the last.
+        val at = messageId?.takeIf { client.conversationFeatures.value.reads }
+        if (at == null && intents.pending.value.any { it.kind == Intent.READ && it.target == agentId }) return
+        intents.enqueue(Intent.READ, agentId, at?.let { buildJsonObject { put("messageId", it) } } ?: JsonObject(emptyMap()))
     }
 
     /** Archives a task, bot (`kind`) or subtask (`agent`): its row goes at once, with what nests under it, and comes back only if the computer refuses. */
@@ -969,61 +1058,22 @@ class AgentSession internal constructor(
     suspend fun rename(kind: String, id: String, title: String): Intent =
         intents.enqueue(Intent.RENAME, id, buildJsonObject { put("kind", kind); put("title", title) })
 
-    /** The server's pins with [changes] over them, and the `returnedAt` they gave; null where the server has no pins. */
-    private fun shownPins(catalog: AgentCatalog, changes: List<PendingPin>): Pair<TaskPins?, Map<String, Long>> {
-        var pins = catalog.pins() ?: return null to emptyMap()
-        val returned = HashMap<String, Long>()
-        for (pending in changes) {
-            returned += pending.returned
-            pins = pending.change.apply(pins, pending.at)
-        }
-        return pins to returned
-    }
-
-    /**
-     * Changes the person's pins (happy-cluster docs/pinned-tasks.md): shown
-     * at once, then sent in order and retried with the same body and
-     * `mutationId` until the server answers; its answer (the higher
-     * revision) then shows. A refusal drops the change and says why in
-     * home's notice. Nothing happens where the server has no pins.
-     */
-    fun changePins(change: PinChange) {
-        val catalog = catalogState.value
-        val (pins, _) = shownPins(catalog, pinChanges.value)
-        pins ?: return
-        val at = System.currentTimeMillis()
-        val pending = PendingPin(change, at, change.returned(pins, at))
-        pinChanges.update { it + pending }
-        scope.launch { pinLock.withLock { deliverPin(pending) } }
-    }
-
-    private suspend fun deliverPin(pending: PendingPin) {
-        var attempt = 0
+    /** After a snapshot: the reads past its first page (§3.3). */
+    private suspend fun completeSnapshot(bootstrap: WireDesktopBootstrap) {
+        if (bootstrap.conversationReadsComplete != false) return
+        var after = bootstrap.conversationReads.orEmpty().lastOrNull()?.string("agentId")
         try {
-            while (true) {
-                phase.first { it == SyncPhase.Verified }
-                try {
-                    val (method, path, body) = pending.change.request()
-                    val image = pending.change as? PinChange.Image
-                    val response = if (image != null) client.sendBytes(method, path, image.bytes, mapOf("Content-Type" to image.mime))
-                        else client.send(method, path, body)
-                    val answer = AgentClient.json.parseToJsonElement(response.text) as? JsonObject
-                    catalogLock.withLock { catalogState.update { it.withTaskPins(answer?.get("taskPins")).withReturned(pending.returned) } }
-                    return
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: AgentApiException) {
-                    if (e.status in 400..499 && e.status != 408 && e.status != 429) {
-                        notice(if (Permission.refused(e.status, e.code, e.message)) IntentRefusal.FORBIDDEN else e.message.orEmpty())
-                        return
-                    }
-                } catch (_: Exception) {
-                    // Not heard: tried again once the link is back.
-                }
-                delay(settingsBackoff(attempt++))
+            while (after != null) {
+                val asOf = catalogState.value.conversationReads
+                val page = client.decode<JsonObject>("GET", "/v0/conversation-reads?after=${AgentClient.escape(after)}")
+                val reads = (page["reads"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+                catalogLock.withLock { catalogState.update { it.withReads(reads, asOf) } }
+                after = reads.lastOrNull()?.string("agentId")?.takeIf { (page["complete"] as? JsonPrimitive)?.content == "false" }
             }
-        } finally {
-            pinChanges.update { list -> list.filterNot { it === pending } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            missedRefresh()
         }
     }
 
@@ -1081,7 +1131,7 @@ class AgentSession internal constructor(
                 } else {
                     throw IntentRefusal("")
                 }
-                Intent.READ -> client.send("POST", "/v0/agents/$id/read", JsonObject(emptyMap()))
+                Intent.READ -> client.send("POST", "/v0/agents/$id/read", intent.value)
                 Intent.LEAVE -> client.send("POST", if (intent.of == "surface") "/v0/surfaces/$id/leave" else "/v0/tasks/$id/leave", mutation)
                 Intent.ARCHIVE -> when (intent.of) {
                     "agent" -> client.send("POST", "/v0/agents/$id/archive", mutation)
@@ -1298,6 +1348,29 @@ class AgentSession internal constructor(
 
     /** Each agent's one conversation, for whoever shows or follows it ([HeldConversations]). */
     val conversations = HeldConversations(scope)
+    internal val cloudMetrics = if (client.cloud) CloudMetrics(clock) {
+        val account = AnalyticsAccounts.of(this)
+        val span = Analytics.span()
+        return@CloudMetrics { event -> span.record(event, account) }
+    } else null
+    internal val cloudOutbox = cacheFile?.takeIf { client.cloud }?.let { CloudOutbox(File(it.parentFile, "${it.nameWithoutExtension}.outbox")) }
+    // The session owns Cloud writes. Removal cancels them and waits for disk work before wiping.
+    private val conversationJob = SupervisorJob(scope.coroutineContext[Job])
+    internal val conversationScope = CoroutineScope(conversationJob + Dispatchers.Default)
+
+    private suspend fun recoverCloudSends(box: CloudOutbox) {
+        try { box.load() } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
+        phase.first { it == SyncPhase.Verified }
+        for (send in box.pending.value.distinctBy { it.agentId }) conversationScope.launch {
+            val task = send.task?.takeUnless { feed.value.conversations.any { row -> row.agentId == send.agentId } }
+            val hold = conversations.hold(send.agentId) {
+                makeConversation(send.agentId, null, newTask = task, initialChoice = send.choice, draftTask = send.draftTask)
+            }
+            try {
+                hold.conversation.restoreSends()
+            } finally { hold.release() }
+        }
+    }
 
     /** Where the reader left each agent's conversation, to open on again; read and kept on the main thread. */
     val scrollPlaces = HashMap<String, ScrollPlace>()
@@ -1312,10 +1385,12 @@ class AgentSession internal constructor(
     init {
         scope.coroutineContext[Job]!!.invokeOnCompletion { stopHealth(closing = true) }
         scope.coroutineContext[Job]?.invokeOnCompletion { chatStarting.value = false }
+        cloudOutbox?.let { box -> conversationScope.launch { recoverCloudSends(box) } }
         intents.handle(setOf(Intent.READ, Intent.ARCHIVE, Intent.LEAVE, Intent.RENAME, SURFACE_JOIN, TASK_JOIN, Intent.UNARCHIVE), ::deliver)
         feedLibrary.start()
         // Disk and journal here; startSecondary owns the once-per-connect catalog read.
         artifacts.start(events, verified = flowOf(false))
+        inbox?.let { store -> scope.launch { client.conversationFeatures.map { it.inbox }.distinctUntilChanged().collectLatest { if (it) store.follow() } } }
         scope.launch {
             intents.rejections.collectLatest { rejection ->
                 if (rejection.intent.kind == SURFACE_JOIN) {
@@ -1345,6 +1420,7 @@ class AgentSession internal constructor(
             combine(active.distinctUntilChanged(), signedIn, redials, ::Triple).collectLatest { (on, signedIn) ->
                 linking = on && signedIn
                 if (!linking) {
+                    cloudMetrics?.paused()
                     chatStarting.value = false
                     if (signedIn) finishHealth(false) else stopHealth()
                     restoreCache()
@@ -1400,6 +1476,9 @@ class AgentSession internal constructor(
      * made without a network is dropped.
      */
     fun networkReturned() {
+        // Android can report the very same network after an outage. Its old sockets may
+        // still appear connected locally although the server has forgotten them.
+        if (client.cloud) return networkMoved()
         Timing.mark("net.returned")
         // Every tunnel kept checks its relay and every path first, replacing only what doesn't answer.
         scope.launch {
@@ -1426,6 +1505,7 @@ class AgentSession internal constructor(
             val transport = linkLock.withLock { route?.second }
             val status = statusState.value
             if (linking && (status == AgentLinkStatus.Connected || status == AgentLinkStatus.Connecting)) {
+                cloudMetrics?.interrupted()
                 statusState.value = AgentLinkStatus.Connecting
                 // Before the redial, so it asks new tunnels, not ones that went out the old way.
                 transport?.reset(RequestCategory.Realtime)
@@ -1441,15 +1521,27 @@ class AgentSession internal constructor(
      * the next time the link runs, open now or later, its tunnels are
      * resumed first ([Transport.resumed]). Not on a cold start.
      */
-    fun backgrounded() = suspended.set(true)
+    fun backgrounded() {
+        suspended.set(true)
+        cloudMetrics?.paused()
+        if (client.cloud && statusState.value == AgentLinkStatus.Connected) statusState.value = AgentLinkStatus.Connecting
+    }
+
+    /** A fast background/foreground pair can be conflated by the active state flow. */
+    fun foregrounded() {
+        if (client.cloud && suspended.get() && linking) redials.update { it + 1 }
+    }
 
     /** Stops the link and lets go of the tunnel. */
     suspend fun close() {
         stopHealth(closing = true)
+        conversationJob.cancel()
+        withContext(kotlinx.coroutines.NonCancellable) { conversationJob.join() }
         chatStarting.value = false
         // Open documents keep what they hold and say goodbye, briefly: a lost link must not hold the close up.
         withContext(kotlinx.coroutines.NonCancellable) { kotlinx.coroutines.withTimeoutOrNull(2_000) { documents.stop() } }
         messaging?.clearAttachmentDrafts()
+        withContext(kotlinx.coroutines.NonCancellable) { kotlinx.coroutines.withTimeoutOrNull(2_000) { calls?.closeLeaving() } }
         scope.cancel()
         withContext(kotlinx.coroutines.NonCancellable) {
             media?.stop()
@@ -1546,6 +1638,7 @@ class AgentSession internal constructor(
      * ever offline: its headers say connecting.
      */
     private fun reconnecting() {
+        cloudMetrics?.interrupted()
         finishHealth(false)
         statusState.value = AgentLinkStatus.Connecting
     }
@@ -1574,6 +1667,9 @@ class AgentSession internal constructor(
         systemMonitorAvailability.noteHealth(info.systemMonitorSurfaces || info.hostSystemMonitor)
         hostSystemMonitorAvailability.noteHealth(info.hostSystemMonitor)
         taskDraftsAvailability.noteHealth(info.taskDrafts)
+        val capabilities = bootstrap.health?.get("capabilities") as? JsonObject
+        hideSubtasksAvailability.noteHealth(capabilities?.get("hideSubtasksSetting") == JsonPrimitive(true))
+        callsAvailability.noteHealth(info.calls)
         avatarHash = info.thumbhash?.takeIf { it != known?.thumbhash || known.avatarFile == null }
         if (known != null) {
             val hasNode = bootstrap.config?.get("node") is JsonObject
@@ -1590,6 +1686,7 @@ class AgentSession internal constructor(
 
     private suspend fun readSnapshot() {
         reads.update { it + 1 }
+        val failed = cloudMetrics?.home?.attempt()
         val span = Timing.begin("link.snapshot")
         val response = com.slopus.happy.connection.ResponseTiming()
         val window = ArrayList<AgentEvent>()
@@ -1615,8 +1712,16 @@ class AgentSession internal constructor(
                 snapshotWindows.removeAll { it === window }
                 catalogState.update { it.withBootstrap(bootstrap, window) }
             }
+            scope.launch { completeSnapshot(bootstrap) }
             feedLibrary.bootstrap(bootstrap.feedUnread, bootstrap.cursor, bootstrap.health?.let(com.slopus.happy.feed.FeedCapabilities::of))
+            inbox?.bootstrap(bootstrap.inboxUnread)
             span.end("send=${response.sent - span.startedAt} ${response.describe()} decode=${decoded - response.lastByte} apply=${Timing.now() - decoded}")
+            cloudMetrics?.home?.fresh()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (catalogState.value.loaded) failed?.invoke()
+            throw e
         } finally {
             withContext(kotlinx.coroutines.NonCancellable) { catalogLock.withLock { snapshotWindows.removeAll { it === window } } }
             reads.update { it - 1 }
@@ -1626,6 +1731,11 @@ class AgentSession internal constructor(
     /** The journal from the catalog's cursor until the stream ends or fails. */
     private suspend fun follow(stream: com.slopus.happy.connection.TransportStream, snapshot: Deferred<Unit>, resumed: Boolean, onConnected: () -> Unit): Unit = coroutineScope {
         var secondary: Job? = null
+        // A proxy can keep the socket busy with comments but never deliver the hello.
+        val greeting = if (client.cloud) launch {
+            delay(15_000)
+            throw AgentConnectionException(AgentConnectionException.Reason.Unavailable)
+        } else null
         try {
             val parser = ServerSentEventParser()
             while (true) {
@@ -1643,22 +1753,28 @@ class AgentSession internal constructor(
                     }
                     val event = frame.toAgentEvent() ?: continue
                     if (event.type == AgentEvent.HELLO) {
+                        greeting?.cancel()
                         Timing.mark("link.hello")
                         documents.streams.opened(event.data)
                         val hello = AgentHello.of(event)
                         feedLibrary.hello(continues = hello.resumed && !hello.gap)
                         val wasVerified = phaseState.value == SyncPhase.Verified
-                        // A fresh stream or a gap lives from the hello's cursor, lower or not.
+                        val replace = (resumed || wasVerified) && (hello.gap || (client.cloud && !hello.resumed))
+                        // An interrupted replacement must fetch a whole snapshot next time. A
+                        // heartbeat here does not make the new cursor safe to resume from.
+                        if (replace) resumeAllowed = false
+                        phaseState.value = SyncPhase.P0Live
                         catalogLock.withLock { catalogState.update { it.withHello(hello) } }
                         helloDaemon = hello.daemonId
                         drainingState.value = hello.draining
-                        statusState.value = AgentLinkStatus.Connected
-                        phaseState.value = SyncPhase.P0Live
+                        if (!client.cloud) statusState.value = AgentLinkStatus.Connected
                         viewers.opened(event.data.string("streamId"))
                         snapshot.await()
-                        if (hello.gap && (resumed || wasVerified)) readSnapshot()
+                        if (replace) readSnapshot()
                         resumeAllowed = true
                         phaseState.value = SyncPhase.Verified
+                        statusState.value = AgentLinkStatus.Connected
+                        cloudMetrics?.verified()
                         Timing.mark("link.verified", "resumed=$resumed")
                         finishHealth(true)
                         intents.setOnline(true)
@@ -1700,6 +1816,7 @@ class AgentSession internal constructor(
                 }
             }
         } finally {
+            greeting?.cancel()
             secondary?.cancel()
             documents.closed()
             viewers.closed()
@@ -1830,6 +1947,17 @@ class AgentSession internal constructor(
         for (resource in stale) scope.launch { reread(resource) }
     }
 
+    /** A failed read of a changed resource leaves a hole even though SSE is still
+     * delivering events. Use the link's bounded backoff and require a full snapshot. */
+    private fun missedRefresh() {
+        if (!client.cloud) return
+        resumeAllowed = false
+        if (linking && phaseState.value == SyncPhase.Verified) {
+            statusState.value = AgentLinkStatus.Connecting
+            redials.update { it + 1 }
+        }
+    }
+
     /** Reads again one resource whose version chain broke, or the snapshot (once for a burst of Surface events). */
     private suspend fun reread(stale: AgentCatalog.Stale) {
         if (stale.kind == AgentCatalog.Stale.SNAPSHOT) {
@@ -1845,7 +1973,7 @@ class AgentSession internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // The next snapshot (a reconnect after a gap) catches it up.
+                missedRefresh()
             }
             return
         }
@@ -1870,7 +1998,7 @@ class AgentSession internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // The next snapshot (a reconnect after a gap) catches it up.
+            missedRefresh()
         } finally {
             reads.update { it - 1 }
         }
@@ -1926,7 +2054,7 @@ class AgentSession internal constructor(
      * results stand alone.
      */
     suspend fun search(query: String): com.slopus.happy.search.SearchAnswer? =
-        if (client.search) com.slopus.happy.search.SearchClient(client).search(query) else null
+        if (client.search) com.slopus.happy.search.SearchClient(client).search(query, v2 = client.conversationFeatures.value.searchV2) else null
 
     /**
      * A resource kept beside the catalog for offline use (iOS's
@@ -1991,6 +2119,8 @@ class AgentSession internal constructor(
         const val SYSTEM_MONITOR_AVAILABLE = "system-monitor-available"
         const val HOST_SYSTEM_MONITOR_AVAILABLE = "host-system-monitor-available"
         const val TASK_DRAFTS_AVAILABLE = "task-drafts-available"
+        const val HIDE_SUBTASKS_AVAILABLE = "hide-subtasks-available"
+        const val CALLS_AVAILABLE = "calls-available"
         /** The person wrote in a chat: its push alerts go (happy-cluster's private event). */
         const val PUSH_NOTIFICATION_CLEARED = "push.notification.cleared"
 
@@ -2012,8 +2142,10 @@ private data class FeedExtras(
     val pipelines: Boolean,
     val channels: com.slopus.happy.messaging.MessagingList?,
     val spaces: Boolean,
+    val inbox: Int?,
 )
 
 /** `completed` of a computer's onboarding answer when it is a JSON boolean; null when it isn't there or is anything else. */
 internal fun JsonObject?.setupCompleted(): Boolean? =
     (this?.get("completed") as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toBooleanStrictOrNull()
+

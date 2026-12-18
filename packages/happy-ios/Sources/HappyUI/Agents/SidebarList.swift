@@ -69,6 +69,8 @@ final class SidebarList: UIView {
     var onSwipe: ((Row) -> Void)?
     /// A heading that folds was tapped (a pin group's); nil: home folds nothing.
     var onFold: ((Row) -> Void)?
+    /// A heading's "+" was tapped (`Row.add`).
+    var onAdd: ((Row) -> Void)?
     var images: Images?
 
     /// The list moved: a finger, a glide or a jump.
@@ -104,6 +106,7 @@ final class SidebarList: UIView {
     /// The note over the rows (the last thing the computer refused), the
     /// list's first item: it comes and goes as rows do, the rows under it
     /// moving, and never covers one.
+    var onRetryNotice: (() -> Void)?
     var notice: String? {
         didSet {
             guard notice != oldValue else { return }
@@ -375,6 +378,9 @@ final class SidebarList: UIView {
         var shown: [any ListRow] = []
         if let notice = next.notice {
             let item = noticeItem.flatMap { $0.revision == notice.revision ? $0 : nil } ?? SidebarNoticeItem(notice: notice)
+            if notice.text == Strings.sendFailed {
+                item.retry = { [weak self] in self?.onRetryNotice?() }
+            }
             noticeItem = item
             shown.append(item)
         } else {
@@ -682,8 +688,10 @@ final class SidebarList: UIView {
         let row = view.row
         switch row.kind {
         case .section:
-            // Only a pin group's heading folds, and the server keeps it.
-            if row.collapsed != nil { onFold?(row) }
+            // Its "+" makes something new in the section; anywhere else, only
+            // a folder's heading folds, and the server keeps it.
+            if row.add != nil, view.isOnAdd(point) { onAdd?(row) }
+            else if row.collapsed != nil { onFold?(row) }
         case .separator:
             break
         default:
@@ -701,9 +709,7 @@ final class SidebarList: UIView {
         closeSwipe()
         guard hold == nil, carry == nil, !inactive(view.row), let window else { return }
         let row = view.row
-        // A pinned task or a group shows its menu first: moving the held
-        // finger lifts it then.
-        if Self.holdCarries, carries(row), !Self.menuFirst(row) {
+        if Self.holdCarries, carries(row) {
             lift(view, at: point ?? view.convert(CGPoint(x: view.box.midX, y: view.box.midY), to: self))
             return
         }
@@ -853,13 +859,6 @@ final class SidebarList: UIView {
     /// for now it does. false: the hold shows the preview, and the row
     /// lifts once the held finger moves (`SidebarCarryLayout.liftDistance`).
     static let holdCarries = true
-
-    /// Whether a hold on `row` shows its menu before it lifts: a pinned
-    /// task's or a group's, which have one.
-    static func menuFirst(_ row: Row) -> Bool {
-        let kind = SidebarReorder.moveKind(row)
-        return kind == "pin" || kind == "pinGroup"
-    }
 
     /// Whether `row` is carried: a bot or task, on a list that moves them.
     private func carries(_ row: Row) -> Bool {
@@ -1125,6 +1124,7 @@ final class SidebarNoticeItem: ListRow {
     let identity = SidebarNoticeItem.id
     let revision: UInt64
     let notice: SidebarList.Notice
+    var retry: (() -> Void)?
 
     init(notice: SidebarList.Notice) {
         self.notice = notice
@@ -1168,6 +1168,7 @@ final class SidebarNoticeView: ListRowView {
         isAccessibilityElement = true
         accessibilityTraits = .staticText
         accessibilityIdentifier = "home-notice"
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         apply(item)
     }
 
@@ -1184,11 +1185,20 @@ final class SidebarNoticeView: ListRowView {
         }
     }
 
+    @objc private func tapped() { _ = accessibilityActivate() }
+
+    override func accessibilityActivate() -> Bool {
+        guard let retry = item.retry, !isLeaving else { return false }
+        retry()
+        return true
+    }
+
     func apply(_ item: SidebarNoticeItem) {
         self.item = item
         isLeaving = false
         title.text = item.notice.text
         accessibilityLabel = item.notice.text
+        accessibilityTraits = item.retry == nil ? .staticText : .button
         setNeedsLayout()
     }
 

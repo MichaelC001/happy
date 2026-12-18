@@ -55,6 +55,11 @@ public struct Places: Equatable, Sendable {
     }
 }
 
+/// What a section heading's "+" makes (`Row.add`).
+public enum SectionAdd: String, Equatable, Sendable {
+    case bot, task, channel, directMessage
+}
+
 /// One drawn row of the V2 sidebar, as `happyAgentSpacesItems` makes
 /// it: everything a cell renders, and nothing it does not, so two equal rows
 /// draw the same.
@@ -143,6 +148,9 @@ public struct Row: Equatable, Sendable, Identifiable {
     /// A bot whose name, picture and instructions the person may change
     /// (its `editable`).
     public var editable = false
+    /// A bot the person may rename and whose picture they may change or
+    /// remove (its `canRename`), even where its instructions are not theirs.
+    public var canRename = false
     /// A count at the row's end, as iOS's lists show one (the Feed's unread
     /// entries); nil for none.
     public var count: Int?
@@ -151,18 +159,32 @@ public struct Row: Equatable, Sendable, Identifiable {
     public var isSubtask = false
     /// A line under the title: what a search found in the content.
     public var detail: String?
-    /// The pin group a task's row stands in, or a group's heading heads;
-    /// nil for anything else.
-    public var pinGroupId: String?
-    /// A task's own row on a server with pins: the person may pin it, and
-    /// Recent's order is the server's, not one a finger sets.
-    public var pinnable = false
+    /// A task's row on a server that orders tasks by activity (`Recent`):
+    /// the server's order, not one a finger sets.
+    public var inRecent = false
     /// A draft task, nobody else's to see until its first message: the row
     /// says "Draft" where a count would stand.
     public var isDraft = false
     /// A channel's or DM's unread messages (`MessagingRules.badge`): a count
     /// at the row's end, or a dot in its trailing square.
     public var badge: MessagingRules.Badge = .none
+    /// A section heading's "+": what it makes in its section; nil for none.
+    public var add: SectionAdd?
+    /// Unread mentions of the person: in a channel, a DM or an agent
+    /// conversation.
+    public var mentions = 0
+    /// Where a tap opens while the person is mentioned: the oldest unread
+    /// mention's conversation (a subtask's, for a task; none for a
+    /// channel's, which is its own) and message.
+    public var mentionAt: MentionAt?
+    public struct MentionAt: Equatable, Sendable {
+        public var agentId: String?
+        public var messageId: String
+        public init(agentId: String?, messageId: String) {
+            self.agentId = agentId
+            self.messageId = messageId
+        }
+    }
 
     public init(id: String, nodeId: String, kind: Kind, depth: Int = 0, label: String, mark: Mark = .none, status: Status = .none, unread: Bool = false, collapsed: Bool? = nil, isHappy: Bool = false, agentId: String? = nil, workspaceId: String? = nil, spaceId: String? = nil, targetKind: String? = nil, isUntouchedSeedling: Bool = false) {
         self.id = id

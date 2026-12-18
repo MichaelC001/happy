@@ -76,9 +76,7 @@ import com.slopus.happy.agent.AgentFeedRow
 import com.slopus.happy.agent.AgentFeedSection
 import com.slopus.happy.ui.messaging.ChannelHomeRow
 import com.slopus.happy.ui.messaging.DirectMessageHomeRow
-import com.slopus.happy.ui.messaging.MessagingAddHomeRow
 import com.slopus.happy.ui.messaging.MessagingRowActions
-import com.slopus.happy.ui.messaging.MessagingSectionTitle
 import com.slopus.happy.agent.AgentPictures
 import com.slopus.happy.agent.ConversationKind
 import com.slopus.happy.agent.FolderMark
@@ -132,6 +130,7 @@ object AgentHomeTags {
     const val ROW_COUNT = "agentHome.rowCount"
     const val ROW_DIVIDER = HomeCardTags.DIVIDER
     const val ROW_DOT = "agentHome.rowDot"
+    const val ROW_MENTIONS = "agentHome.rowMentions"
     /** The square at a row's end its status mark is centred in ([AgentHomeSpec.statusSlot]). */
     const val ROW_STATUS = "agentHome.rowStatus"
     const val ROW_CHANGES = "agentHome.rowChanges"
@@ -245,6 +244,7 @@ enum class RowTile(private val light: Pair<Long, Long>, private val dark: Pair<L
 internal fun PlaceMark(row: AgentFeedRow) {
     when (row) {
         is AgentFeedRow.Feed -> TileMark(Octicon.Pulse, RowTile.Red)
+        is AgentFeedRow.Inbox -> TileMark(Ionicon.FileTrayOutline, RowTile.Blue)
         AgentFeedRow.Artifacts -> TileMark(Ionicon.DocumentTextOutline, RowTile.Purple)
         is AgentFeedRow.OpenSpace -> TileMark(Ionicon.LayersOutline, RowTile.Blue)
         AgentFeedRow.Plugins -> TileMark(Ionicon.ExtensionPuzzleOutline, RowTile.Orange)
@@ -358,14 +358,9 @@ internal fun AgentPicture(path: String, thumbhash: String?, modifier: Modifier, 
 sealed interface AgentHomeItem {
     val key: String
 
-    /** The room before a card: [first] the list's top, else the gap after the card before; [id] a pin group's. */
-    data class Gap(val section: AgentFeedSection, val first: Boolean, val id: String? = null) : AgentHomeItem {
-        override val key get() = "section-${section.key}" + (id?.let { "-$it" } ?: "")
-    }
-
-    /** A title over a card, on the page: a pin group's ([AgentFeedRow.PinGroupHeader]) or Recent's. */
-    data class Header(val row: AgentFeedRow) : AgentHomeItem {
-        override val key get() = row.key
+    /** The room before a card: [first] the list's top, else the gap after the card before. */
+    data class Gap(val section: AgentFeedSection, val first: Boolean) : AgentHomeItem {
+        override val key get() = "section-${section.key}"
     }
 
     data class Row(
@@ -387,8 +382,7 @@ fun agentHomeItems(feed: AgentFeed): List<AgentHomeItem> {
     val out = ArrayList<AgentHomeItem>(feed.rows.size)
     for (row in feed.rows) {
         out += when (row) {
-            is AgentFeedRow.Section -> AgentHomeItem.Gap(row.section, first = out.isEmpty(), id = row.id)
-            is AgentFeedRow.PinGroupHeader, AgentFeedRow.RecentHeading -> AgentHomeItem.Header(row)
+            is AgentFeedRow.Section -> AgentHomeItem.Gap(row.section, first = out.isEmpty())
             else -> AgentHomeItem.Row(row, first = out.lastOrNull() !is AgentHomeItem.Row, last = false)
         }
     }
@@ -414,12 +408,13 @@ fun LazyListScope.agentHomeRows(
     onOpenPlugins: () -> Unit = {},
     onOpenPipelines: () -> Unit = {},
     onOpenSpace: (String, Boolean) -> Unit = { _, _ -> },
-    /** The pin groups' controls; null where the server keeps no pins, and the titles only fold nothing. */
-    pins: PinControls? = null,
     /** What the Channels and Direct messages rows do; null where there are none. */
     messaging: MessagingRowActions? = null,
+    /** What the sections' titles' + do; null offers none. */
+    adds: HomeSectionAdds? = null,
+    onOpenInbox: () -> Unit = {},
 ) {
-    items(items, key = { it.key }, contentType = { (it as? AgentHomeItem.Row)?.row?.let { row -> row::class } ?: (it as? AgentHomeItem.Header)?.row?.let { row -> row::class } ?: it::class }) { item ->
+    items(items, key = { it.key }, contentType = { (it as? AgentHomeItem.Row)?.row?.let { row -> row::class } ?: it::class }) { item ->
         val motion = if (reduceMotion) Modifier else Modifier.animateItem(
             fadeInSpec = tween(180),
             placementSpec = tween(220),
@@ -427,10 +422,9 @@ fun LazyListScope.agentHomeRows(
         )
         when (item) {
             is AgentHomeItem.Gap -> if (item.section.titled) {
-                // Opened Spaces and messaging share the native sidebar section heading.
-                Column(motion.testTag(AgentHomeTags.row(item.key))) {
-                    Spacer(Modifier.contentMaxWidth(LocalWindowLayout.current).height(if (item.first) AgentHomeSpec.contentTop else AgentHomeSpec.cardGap))
-                    MessagingSectionTitle(item.section)
+                Column(motion.contentMaxWidth(LocalWindowLayout.current).testTag(AgentHomeTags.row(item.key))) {
+                    Spacer(Modifier.height(if (item.first) AgentHomeSpec.contentTop else AgentHomeSpec.cardGap))
+                    HomeSectionTitle(item.section, adds)
                 }
             } else {
                 Spacer(
@@ -440,14 +434,10 @@ fun LazyListScope.agentHomeRows(
                         .testTag(AgentHomeTags.row(item.key)),
                 )
             }
-            is AgentHomeItem.Header -> when (val row = item.row) {
-                is AgentFeedRow.PinGroupHeader -> PinGroupHeaderRow(row, motion, pins)
-                else -> RecentHeadingRow(motion)
-            }
             // Drawn from what its line shows: a change to nothing on it composes nothing.
             is AgentHomeItem.Row -> AgentHomeCardRow(
                 item.drawn(), motion, selected != null && selected == item.row.panelKey(), AgentHomeTags.row(item.key),
-                onOpen, onOpenArtifacts, onOpenSurface, onHold, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging,
+                onOpen, onOpenArtifacts, onOpenSurface, onHold, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging, onOpenInbox = onOpenInbox,
             )
         }
     }
@@ -473,6 +463,7 @@ internal fun AgentHomeCardRow(
     onOpenPipelines: () -> Unit = {},
     onOpenSpace: (String, Boolean) -> Unit = { _, _ -> },
     messaging: MessagingRowActions? = null,
+    onOpenInbox: () -> Unit = {},
 ) {
     HomeCardRow(
         place = HomeCardPlace(item.first, item.last),
@@ -492,11 +483,11 @@ internal fun AgentHomeCardRow(
             AgentFeedRow.Plugins -> PlaceRow(stringResource(R.string.plugins_title), { PlaceMark(row) }, onOpenPlugins)
             AgentFeedRow.Pipelines -> PlaceRow(stringResource(R.string.pipelines_title), { PlaceMark(row) }, onOpenPipelines)
             is AgentFeedRow.Feed -> FeedPlaceRow(row.unread, onOpenFeed)
+            is AgentFeedRow.Inbox -> InboxPlaceRow(row.unread, onOpenInbox)
             is AgentFeedRow.Surface -> SurfaceRow(row) { onOpenSurface(row) }
             is AgentFeedRow.Channel -> ChannelHomeRow(row, messaging)
             is AgentFeedRow.DirectMessage -> DirectMessageHomeRow(row, messaging)
-            is AgentFeedRow.MessagingAdd -> MessagingAddHomeRow(row, messaging)
-            is AgentFeedRow.Section, is AgentFeedRow.PinGroupHeader, AgentFeedRow.RecentHeading -> Unit
+            is AgentFeedRow.Section -> Unit
         }
     }
 }
@@ -565,6 +556,7 @@ internal fun AgentFeedRow.panelKey(): String? = when (val row = this) {
     AgentFeedRow.Plugins -> MainPanelKey.PLUGINS
     AgentFeedRow.Pipelines -> MainPanelKey.PIPELINES
     is AgentFeedRow.Feed -> MainPanelKey.FEED
+    is AgentFeedRow.Inbox -> MainPanelKey.INBOX
     is AgentFeedRow.Channel -> MainPanelKey.channel(row.channelId)
     is AgentFeedRow.DirectMessage -> MainPanelKey.channel(row.channelId)
     else -> null
@@ -575,9 +567,9 @@ private fun titleStart(row: AgentFeedRow): Dp {
     val (depth, marked) = when (row) {
         is AgentFeedRow.Conversation -> row.depth to AgentHomeSpec.hasMark(row.kind)
         is AgentFeedRow.Folder -> row.depth to (row.mark != null)
-        AgentFeedRow.Artifacts, is AgentFeedRow.OpenSpace, AgentFeedRow.Plugins, AgentFeedRow.Pipelines, is AgentFeedRow.Feed, is AgentFeedRow.Surface,
-        is AgentFeedRow.Channel, is AgentFeedRow.DirectMessage, is AgentFeedRow.MessagingAdd -> 0 to true
-        is AgentFeedRow.Section, is AgentFeedRow.PinGroupHeader, AgentFeedRow.RecentHeading -> return 0.dp
+        AgentFeedRow.Artifacts, is AgentFeedRow.OpenSpace, AgentFeedRow.Plugins, AgentFeedRow.Pipelines, is AgentFeedRow.Feed, is AgentFeedRow.Inbox, is AgentFeedRow.Surface,
+        is AgentFeedRow.Channel, is AgentFeedRow.DirectMessage -> 0 to true
+        is AgentFeedRow.Section -> return 0.dp
     }
     return AgentHomeSpec.markInset + AgentHomeSpec.indent * depth + if (marked) AgentHomeSpec.mark + AgentHomeSpec.markGap else 0.dp
 }
@@ -652,8 +644,18 @@ private fun ConversationRow(row: AgentFeedRow.Conversation, onOpen: (String) -> 
             )
         }
         WorkspaceCounts(row.lineChanges)
-        // A subtask's unread stands out only where the person asked for it: a task's and a bot's always.
-        Corner(row.blocked, row.unread && (row.kind != ConversationKind.Subtask || LocalSubtasksHighlighted.current))
+        // Mentions of the person (docs/sidebar-folders-mentions-presence.md §3.3): `@N` in red, as a channel's,
+        // in the unread dot's place; a question waiting still outranks them.
+        if (row.mentions > 0 && !row.blocked) {
+            val said = pluralStringResource(R.plurals.messaging_mention_count, row.mentions, row.mentions)
+            com.slopus.happy.ui.messaging.UnreadBadge(
+                row.mentions, mentioned = true, at = true,
+                modifier = Modifier.padding(start = AgentHomeSpec.statusGap).semantics { contentDescription = said }.testTag(AgentHomeTags.ROW_MENTIONS),
+            )
+        } else {
+            // A subtask's unread stands out only where the person asked for it: a task's and a bot's always.
+            Corner(row.blocked, row.unread && (row.kind != ConversationKind.Subtask || LocalSubtasksHighlighted.current))
+        }
     }
 }
 
@@ -673,6 +675,14 @@ private fun FeedPlaceRow(unread: Int, onClick: () -> Unit) {
     val count = unread.takeIf { it > 0 }
     val label = count?.let { pluralStringResource(R.plurals.feed_unread, it, it) }
     PlaceRow(stringResource(R.string.feed_title), { PlaceMark(AgentFeedRow.Feed(unread)) }, onClick, count = count, countLabel = label)
+}
+
+/** The person's inbox (§12, iOS `SidebarRows`): the tray on its blue tile, bold while something is unread, with how many beside it. */
+@Composable
+private fun InboxPlaceRow(unread: Int, onClick: () -> Unit) {
+    val count = unread.takeIf { it > 0 }
+    val label = count?.let { pluralStringResource(R.plurals.feed_unread, it, it) }
+    PlaceRow(stringResource(R.string.tabs_inbox), { PlaceMark(AgentFeedRow.Inbox(unread)) }, onClick, count = count, countLabel = label)
 }
 
 /** Artifacts, the Feed, or a Surface: its [mark] (a glyph on its tile), and its name, its end fading where it runs out of room ([com.slopus.happy.ui.components.TitleFade]); bold with a [count] after it while something in it is unread. */
@@ -819,8 +829,9 @@ fun AgentHomeList(
     onOpenPlugins: () -> Unit = {},
     onOpenPipelines: () -> Unit = {},
     onOpenSpace: (String, Boolean) -> Unit = { _, _ -> },
-    pins: PinControls? = null,
     messaging: MessagingRowActions? = null,
+    adds: HomeSectionAdds? = null,
+    onOpenInbox: () -> Unit = {},
 ) {
     val opened = com.slopus.happy.ui.spaces.LocalOpenedSpaces.current
     androidx.compose.runtime.LaunchedEffect(state.isScrollInProgress) {
@@ -844,7 +855,7 @@ fun AgentHomeList(
         contentPadding = contentPadding,
     ) {
         header?.invoke(this)
-        agentHomeRows(items, reduceMotion, onOpen, onOpenArtifacts, onOpenSurface, onHold, selected, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, pins = pins, messaging = messaging)
+        agentHomeRows(items, reduceMotion, onOpen, onOpenArtifacts, onOpenSurface, onHold, selected, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging = messaging, adds = adds, onOpenInbox = onOpenInbox)
         item(key = "bottom", contentType = "bottom") { bottom() }
     }
 }
@@ -855,20 +866,26 @@ fun AgentHomeList(
  * at once when [glides] is false. Returns once the list stands still.
  */
 private suspend fun revealRow(state: LazyListState, items: List<AgentHomeItem>, agentId: String, glides: Boolean) {
-    val at = items.indexOfFirst { item -> ((item as? AgentHomeItem.Row)?.row as? AgentFeedRow.Conversation)?.agentId == agentId }
-    if (at < 0) return
+    revealItem(state, items, glides) { item -> ((item as? AgentHomeItem.Row)?.row as? AgentFeedRow.Conversation)?.agentId == agentId }
+}
+
+/** [revealRow] for the first of [items] that is [wanted], a title too: false where none is. */
+internal suspend fun revealItem(state: LazyListState, items: List<AgentHomeItem>, glides: Boolean, wanted: (AgentHomeItem) -> Boolean): Boolean {
+    val at = items.indexOfFirst(wanted)
+    if (at < 0) return false
     val info = state.layoutInfo
     // The list's own rows come after its header (the search field, a banner) and before its bottom spacer.
     val index = info.totalItemsCount - 1 - items.size + at
-    if (index < 0) return
+    if (index < 0) return false
     // Item offsets start under the bar's padding; the compose button stands over the foot.
     val clearBottom = info.viewportEndOffset - bottomClearancePx(info.viewportSize.height)
     val shown = info.visibleItemsInfo.firstOrNull { it.index == index }
-    if (shown != null && shown.offset >= 0 && shown.offset + shown.size <= clearBottom) return
+    if (shown != null && shown.offset >= 0 && shown.offset + shown.size <= clearBottom) return true
     val size = shown?.size ?: info.visibleItemsInfo.firstOrNull { it.index > 0 }?.size ?: 0
     val middle = clearBottom / 2 - size / 2
     // A negative offset leaves the row that far down from the top.
     if (glides) state.animateScrollToItem(index, -middle) else state.scrollToItem(index, -middle)
+    return true
 }
 
 /** Room the compose button takes at the foot of the list's viewport: a rough eighth, at least. */

@@ -78,6 +78,8 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
         /// may change its name, picture and instructions; nil elsewhere.
         public var kind: String?
         public var editable: Bool?
+        /// A bot's: the reader may rename it and change or remove its picture.
+        public var canRename: Bool?
         /// A task's: a draft, private to the person until its first message
         /// publishes it; nil from a server without drafts.
         public var draft: Bool?
@@ -87,7 +89,7 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
         public var archivingAt: Double?
 
         public init(id: String, name: String? = nil, status: String? = nil, systemKey: String? = nil, agent: AgentWire.Agent? = nil, avatar: AgentWire.Avatar? = nil,
-                    canArchive: Bool? = nil, ownerUserId: String? = nil, kind: String? = nil, editable: Bool? = nil, draft: Bool? = nil, archivingAt: Double? = nil) {
+                    canArchive: Bool? = nil, ownerUserId: String? = nil, kind: String? = nil, editable: Bool? = nil, draft: Bool? = nil, archivingAt: Double? = nil, canRename: Bool? = nil) {
             self.id = id
             self.name = name
             self.status = status
@@ -98,6 +100,7 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
             self.ownerUserId = ownerUserId
             self.kind = kind
             self.editable = editable
+            self.canRename = canRename
             self.draft = draft
             self.archivingAt = archivingAt
         }
@@ -116,7 +119,7 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
             status == "archiving" || archivingAt != nil || agent?.archivingAt != nil
         }
 
-        enum CodingKeys: String, CodingKey { case id, name, status, systemKey, agent, avatar, canArchive, ownerUserId, kind, editable, draft, archivingAt }
+        enum CodingKeys: String, CodingKey { case id, name, status, systemKey, agent, avatar, canArchive, ownerUserId, kind, editable, draft, archivingAt, canRename }
 
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -131,6 +134,7 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
             // Ones it can't read are none, never a lost bootstrap.
             kind = (try? container.decodeIfPresent(String.self, forKey: .kind)) ?? nil
             editable = (try? container.decodeIfPresent(Bool.self, forKey: .editable)) ?? nil
+            canRename = (try? container.decodeIfPresent(Bool.self, forKey: .canRename)) ?? nil
             draft = (try? container.decodeIfPresent(Bool.self, forKey: .draft)) ?? nil
             archivingAt = (try? container.decodeIfPresent(Double.self, forKey: .archivingAt)) ?? nil
         }
@@ -142,20 +146,25 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
         /// When the person last unpinned it or deleted the group it was in
         /// (ms): Recent's order counts it as activity (`Recent`).
         public var returnedAt: Double?
+        /// What the person hasn't read of it (`{ since, reason, … }`), nil
+        /// once read: a task's unread is the person's own (§1.8).
+        public var unread: JSONValue?
 
-        public init(taskId: String, orderKey: String? = nil, returnedAt: Double? = nil) {
+        public init(taskId: String, orderKey: String? = nil, returnedAt: Double? = nil, unread: JSONValue? = nil) {
             self.taskId = taskId
             self.orderKey = orderKey
             self.returnedAt = returnedAt
+            self.unread = unread
         }
 
-        enum CodingKeys: String, CodingKey { case taskId, orderKey, returnedAt }
+        enum CodingKeys: String, CodingKey { case taskId, orderKey, returnedAt, unread }
 
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             taskId = try container.decode(String.self, forKey: .taskId)
             orderKey = try container.decodeIfPresent(String.self, forKey: .orderKey)
             returnedAt = (try? container.decodeIfPresent(Double.self, forKey: .returnedAt)) ?? nil
+            unread = (try? container.decodeIfPresent(JSONValue.self, forKey: .unread)).flatMap { $0 == .null ? nil : $0 }
         }
     }
     /// The person signed in: their team user (nil outside a team) and
@@ -234,22 +243,33 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
     public var bots: [Owner]?
     public var tasks: [Owner]?
     public var taskMemberships: [Membership]?
-    /// The person's pinned tasks (`TaskPins`); nil from a server without
-    /// them, whose tasks keep the person's own order.
-    public var taskPins: TaskPins?
+    /// Whether the server orders the person's tasks by activity
+    /// (`Recent`): a Happy Cloud server, which still carries `taskPins`
+    /// (empty since pins went). One without keeps the person's own order.
+    public var recentTasks = false
+    /// The person's own read positions and unread mentions, per agent
+    /// conversation; nil from a server without them.
+    public var conversationReads: [ConversationRead]?
+    /// What the server supports; nil from one that doesn't say here.
+    public var health: ServerHealth?
     public var surfaces: [Surface]?
     public var profile: Profile?
     public var userSettings: [UserSetting]?
     /// How many Feed entries the person has not looked at; nil from a
     /// daemon without the Feed, and for a guest.
     public var feedUnread: Int?
+    /// How many of the person's inbox entries are unread, up to 99 (§12);
+    /// nil from a server without the inbox.
+    public var inboxUnread: Int?
     /// The most recently archived agents of the projects and workspaces
     /// listed, which the Feed names as actors; one it can't read is left out.
     public var archivedAgents: [AgentWire.Agent]?
     public var cursor: String
 
     enum CodingKeys: String, CodingKey {
-        case projects, workspaces, bots, tasks, taskMemberships, taskPins, surfaces, profile, userSettings, feedUnread, archivedAgents, cursor
+        // Said by the key alone, whatever it holds.
+        case recentTasks = "taskPins"
+        case projects, workspaces, bots, tasks, taskMemberships, conversationReads, health, surfaces, profile, userSettings, feedUnread, inboxUnread, archivedAgents, cursor
     }
 
     public init(from decoder: Decoder) throws {
@@ -260,15 +280,25 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
         bots = try container.decodeIfPresent([Owner].self, forKey: .bots)
         tasks = try container.decodeIfPresent([Owner].self, forKey: .tasks)
         taskMemberships = try container.decodeIfPresent([Membership].self, forKey: .taskMemberships)
-        // Pins it can't read are none, never a lost bootstrap.
-        taskPins = (try? container.decodeIfPresent(TaskPins.self, forKey: .taskPins)) ?? nil
+        recentTasks = container.contains(.recentTasks) && (try? container.decodeNil(forKey: .recentTasks)) == false
+        // Reads it can't read are none, never a lost bootstrap.
+        conversationReads = (try? container.decodeIfPresent([Lossy<ConversationRead>].self, forKey: .conversationReads))?.compactMap(\.value)
+        health = (try? container.decodeIfPresent(ServerHealth.self, forKey: .health)) ?? nil
         surfaces = try container.decodeIfPresent([Surface].self, forKey: .surfaces)
         profile = try container.decodeIfPresent(Profile.self, forKey: .profile)
         userSettings = try container.decodeIfPresent([UserSetting].self, forKey: .userSettings)
         feedUnread = try container.decodeIfPresent(Int.self, forKey: .feedUnread)
+        inboxUnread = (try? container.decodeIfPresent(Int.self, forKey: .inboxUnread)) ?? nil
         archivedAgents = (try? container.decodeIfPresent([Lossy<AgentWire.Agent>].self, forKey: .archivedAgents))?.compactMap(\.value)
         cursor = try container.decode(String.self, forKey: .cursor)
     }
+}
+
+extension DesktopSnapshot {
+    /// Whether home lists the person's inbox (§12).
+    public var inboxOn: Bool { health?.supports("inbox") == true }
+    /// Whether the server keeps "Hide subtasks" for the person (§11).
+    public var hidesSubtasksServed: Bool { health?.supports("hideSubtasksSetting") == true }
 }
 
 public enum DesktopSettingKeys {
@@ -276,5 +306,12 @@ public enum DesktopSettingKeys {
 
     public static func projectsHidden(_ values: [String: JSONValue]) -> Bool {
         values[projectsVisibility]?["projectsHidden"] == .bool(true)
+    }
+
+    /// Whether home leaves subtasks out (§11): on unless set to `false`.
+    public static let hideSubtasks = "sidebar.hideSubtasks"
+
+    public static func subtasksHidden(_ values: [String: JSONValue]) -> Bool {
+        values[hideSubtasks] != .bool(false)
     }
 }

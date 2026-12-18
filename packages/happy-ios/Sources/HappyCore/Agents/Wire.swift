@@ -311,8 +311,12 @@ extension AgentWire {
         public var instructions: String?
         /// A personal bot's deployed definition, counting from 1.
         public var revision: Int?
+        /// The reader may rename it and change or remove its picture
+        /// (sidebar-folders-mentions-presence 7): an admin bot's too, while
+        /// its onboarding name isn't settled.
+        public var canRename: Bool?
 
-        enum CodingKeys: String, CodingKey { case id, name, systemKey, status, avatar, version, agent, kind, isAdmin, editable, instructions, revision }
+        enum CodingKeys: String, CodingKey { case id, name, systemKey, status, avatar, version, agent, kind, isAdmin, editable, instructions, revision, canRename }
     }
 
     public struct Task: Equatable, Sendable, Codable {
@@ -842,6 +846,10 @@ extension AgentWire {
         /// (`MessageSchema`) can't be shown; it then has no content and is
         /// one placeholder row. The payload itself is never kept.
         public var unreadable: String?
+        /// Emoji reactions, on a message ever reacted to (none without).
+        public var reactions: [MessageReactions.Reaction]?
+        public var myReactions: [String]?
+        public var reactionsRevision: Int?
         public init(id: String, role: String, createdAt: Double, content: [Block], status: String? = nil, runId: String? = nil, metadata: MessageMetadata? = nil, error: JSONValue? = nil, failure: JSONValue? = nil, unreadable: String? = nil) {
             self.id = id
             self.role = role
@@ -855,7 +863,10 @@ extension AgentWire {
             self.unreadable = unreadable
         }
 
-        enum CodingKeys: String, CodingKey { case id, role, createdAt, content, status, runId, metadata, error, failure, unreadable }
+        enum CodingKeys: String, CodingKey { case id, role, createdAt, content, status, runId, metadata, error, failure, unreadable, reactions, myReactions, reactionsRevision }
+
+        /// Its reactions as held, nil without any.
+        public var heldReactions: MessageReactions? { MessageReactions(reactions: reactions, mine: myReactions, revision: reactionsRevision) }
 
         /// What decodes messages the phone kept itself (`userInfo`): read as
         /// they were written, a placeholder staying one, never checked
@@ -903,6 +914,10 @@ extension AgentWire {
                 metadata = try container.decodeIfPresent(MessageMetadata.self, forKey: .metadata)
                 error = try container.decodeIfPresent(JSONValue.self, forKey: .error)
                 failure = try container.decodeIfPresent(JSONValue.self, forKey: .failure)
+                // Read leniently: a list it can't read is none.
+                reactions = (try? container.decodeIfPresent([MessageReactions.Reaction].self, forKey: .reactions)) ?? nil
+                myReactions = (try? container.decodeIfPresent([String].self, forKey: .myReactions)) ?? nil
+                reactionsRevision = (try? container.decodeIfPresent(Int.self, forKey: .reactionsRevision)) ?? nil
             } catch {
                 let container = try? decoder.container(keyedBy: CodingKeys.self)
                 // Named where it came from (`localIds`) when it has no ID of its own.
@@ -1065,6 +1080,12 @@ extension AgentWire {
         public var runs: [Run]
         public var hasMore: Bool
         public var cursor: String?
+        /// A window around one message (`?around=`): runs left out before
+        /// and after it, and whether the message is still pending, its
+        /// window then the newest runs.
+        public var hasMoreBefore: Bool?
+        public var hasMoreAfter: Bool?
+        public var anchorPending: Bool?
     }
 
     /// One version of an artifact (`GET /v0/artifacts/:id/versions/:number`).

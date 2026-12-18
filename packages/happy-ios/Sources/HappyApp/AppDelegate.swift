@@ -22,6 +22,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         HappyCloud.keepStandIns()
         PushNotifications.shared.install()
         MessageSound.shared.start()
+        HappyCallKit.shared.resolve = { target in await CompositionRoot.callsStore(for: target) }
+        HappyCallsApp.launch()
         Analytics.shared.reportCrashes()
         // The store's transactions are listened for from the first moment: renewals, approvals, refunds.
         Offers.launch()
@@ -63,7 +65,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
-        let coordinator = AppCoordinator(window: window, context: CompositionRoot.makeContext())
+        let coordinator = AppCoordinator(window: window, context: CompositionRoot.sceneContext())
         self.window = window
         self.coordinator = coordinator
         // Each computer that takes it is told this phone's time zone and language.
@@ -80,6 +82,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
         #if DEBUG
         DictationTrial.startIfAsked()
+        HappyCallsApp.trialIfAsked()
         #endif
         PushNotifications.shared.attach(context: coordinator.context, coordinator: coordinator)
         if let response = connectionOptions.notificationResponse {

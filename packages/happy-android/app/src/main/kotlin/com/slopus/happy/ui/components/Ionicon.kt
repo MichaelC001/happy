@@ -26,6 +26,9 @@ enum class Ionicon(val codepoint: Int) {
     CloudUploadOutline(0xf260), // cloud-upload-outline
     Pin(0xf4ba), // pin
     PinOutline(0xf4bb), // pin-outline
+    AtOutline(0xf14f), // at-outline
+    FileTrayOutline(0xf2f9), // file-tray-outline
+    HappyOutline(0xf362), // happy-outline
     ShareOutline(0xf572), // share-outline
     OpenOutline(0xf488), // open-outline
     MoveOutline(0xf464), // move-outline
@@ -135,6 +138,12 @@ enum class Ionicon(val codepoint: Int) {
     Mic(0xf454), // mic
     MicOutline(0xf45e), // mic-outline
     MicOff(0xf458), // mic-off
+    Call(0xf1d8), // call
+    CallOutline(0xf1d9), // call-outline
+    Ellipse(0xf2cb), // ellipse
+    Pause(0xf493), // pause
+    Play(0xf4c6), // play
+    VolumeHigh(0xf613), // volume-high
     HeartOutline(0xf377), // heart-outline
     SearchOutline(0xf563), // search-outline
     MoonOutline(0xf461), // moon-outline

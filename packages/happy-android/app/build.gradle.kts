@@ -104,7 +104,7 @@ val postHogKey = providers.environmentVariable("EXPO_PUBLIC_POSTHOG_API_KEY").or
 // release time by scripts/native-version.cjs (see AGENTS.md, "Versions and
 // signing"). Store builds must provide a versionCode above the last published
 // build; local builds default to 1.
-val defaultVersionName = "2026.12.5"
+val defaultVersionName = "2026.12.6"
 val versionNameValue = providers.environmentVariable("HAPPY_VERSION_NAME").orNull
     ?: providers.gradleProperty("happy.versionName").orNull
     ?: defaultVersionName
@@ -135,12 +135,22 @@ fun signingKey(variant: String): SigningKey? {
         keyPassword = requireNotNull(value("KEY_PASSWORD", "keyPassword")) { "$variant signing: keyPassword is missing" },
     )
 }
+// The ABIs the app ships, each with every native library, the calls core included
+// (build-android.sh, verify<Variant>CallsCoreAbis). Not x86, whose phones ended before API 26
+// and for which ratex has no build; nor JNA's armeabi and mips, which no API 26 device runs.
+val shippedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+
 val releaseKey = signingKey("release")
 val previewKey = signingKey("preview")
 
 android {
     namespace = "com.slopus.happy"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
+    // The NDK that builds the calls core (buildCallsCore) also strips every library and extracts
+    // the bundle's native symbols: the SDK's ndk/<version>, else ANDROID_NDK_HOME's, which must
+    // be that version.
+    ndkVersion = libs.versions.android.ndk.get()
+    providers.environmentVariable("ANDROID_NDK_HOME").orNull?.let { ndkPath = it }
 
     defaultConfig {
         applicationId = applicationIds.getValue("release")
@@ -148,6 +158,7 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = versionCodeValue ?: 1
         versionName = versionNameValue
+        ndk { abiFilters += shippedAbis }
         // Instrumented device checks only (src/androidTest); nothing of it reaches an APK we ship.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -252,6 +263,12 @@ android {
     // Happy Cloud's connect flow is one Lean model for every client (packages/happy-cloud-flow): its
     // vectors are read where the model writes them, never copied here (CloudFlowVectorsTest).
     sourceSets.getByName("test").resources.srcDir("../../happy-cloud-flow/vectors")
+
+    // Happy Calls' media transport is the shared Rust core (packages/happy-calls-core), the one
+    // happy-ios runs: its committed UniFFI bindings compile here, and its libraries come from
+    // buildCallsCore below.
+    sourceSets.getByName("main").kotlin.srcDir("../../happy-calls-core/kotlin")
+    sourceSets.getByName("main").jniLibs.srcDir("../../happy-calls-core/dist/android/jniLibs")
 
     testOptions {
         unitTests {
@@ -469,6 +486,66 @@ abstract class VerifyReleaseKeeps : DefaultTask() {
     }
 }
 
+// The calls core's libraries, built by its own script (cargo-ndk, the NDK and rustup's Android
+// targets; packages/happy-calls-core/README.md) whenever its sources change, before the jniLibs
+// are merged; unit tests never need them. -Phappy.callsCore=skip packages whatever
+// dist/android/jniLibs holds (none: calls say they can't connect). A release or preview build
+// refuses to go without them, and without them for every ABI it packages (verify<Variant>CallsCoreAbis).
+val callsCore: File = rootDir.resolve("../happy-calls-core")
+val callsCoreSkip = providers.gradleProperty("happy.callsCore").orNull == "skip"
+val buildCallsCore = tasks.register<Exec>("buildCallsCore") {
+    description = "Builds the Happy Calls core for Android (packages/happy-calls-core/build-android.sh)"
+    workingDir = callsCore
+    commandLine("bash", "build-android.sh")
+    environment("BINDINGS", "0")
+    environment("PATH", listOfNotNull(System.getProperty("user.home") + "/.cargo/bin", System.getenv("PATH")).joinToString(":"))
+    // AGP's NDK (ndkVersion above), resolved only when the core is built.
+    val ndk = androidComponents.sdkComponents.ndkDirectory
+    doFirst { environment("ANDROID_NDK_HOME", ndk.get().asFile.path) }
+    inputs.dir(callsCore.resolve("src"))
+    inputs.files(callsCore.resolve("Cargo.toml"), callsCore.resolve("Cargo.lock"), callsCore.resolve("build-android.sh"))
+    outputs.dir(callsCore.resolve("dist/android/jniLibs"))
+    // A local, so the configuration cache keeps no reference to the script.
+    val skip = callsCoreSkip
+    onlyIf { !skip }
+}
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach { dependsOn(buildCallsCore) }
+tasks.configureEach {
+    if (name == "preReleaseBuild" || name == "prePreviewBuild") {
+        val skipped = callsCoreSkip
+        doFirst { check(!skipped) { "A store build carries the calls core: drop -Phappy.callsCore=skip" } }
+    }
+}
+
+/**
+ * A phone installs one ABI's libraries, the best it runs of those the app
+ * ships, so the calls core must be in every shipped ABI: a phone with a
+ * 32-bit userspace takes armeabi-v7a, and a core only for arm64-v8a there
+ * leaves it without calls. Reads the variant's merged native libraries,
+ * before abiFilters drops the rest.
+ */
+abstract class VerifyCallsCoreAbis : DefaultTask() {
+    @get:InputFiles abstract val nativeLibs: ConfigurableFileCollection
+    @get:Input abstract val abis: ListProperty<String>
+    @get:OutputFile abstract val report: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val libs = nativeLibs.asFileTree.files.filter { it.extension == "so" }.groupBy({ it.parentFile.name }, { it.name })
+        val missing = abis.get().filter { "libhappy_calls_core.so" !in libs[it].orEmpty() }
+        check(missing.isEmpty()) { "The calls core is missing for ${missing.joinToString()}: build-android.sh must build every ABI in abiFilters" }
+        report.get().asFile.writeText("ok: libhappy_calls_core.so in ${abis.get().joinToString()}\n")
+    }
+}
+for (variant in listOf("Release", "Preview")) {
+    val verify = tasks.register<VerifyCallsCoreAbis>("verify${variant}CallsCoreAbis") {
+        nativeLibs.from(tasks.named("merge${variant}NativeLibs"))
+        abis.set(shippedAbis)
+        report.set(layout.buildDirectory.file("reports/verify${variant}CallsCoreAbis.txt"))
+    }
+    tasks.matching { it.name == "assemble$variant" || it.name == "bundle$variant" }.configureEach { dependsOn(verify) }
+}
+
 val verifyReleaseKeeps = tasks.register<VerifyReleaseKeeps>("verifyReleaseKeeps") {
     dependsOn("minifyReleaseWithR8", "mergeReleaseComposeMapping", "processReleaseMainManifest")
     seeds.set(layout.buildDirectory.file("outputs/mapping/release/seeds.txt"))
@@ -548,6 +625,9 @@ dependencies {
     implementation(libs.camera.compose)
     implementation(libs.zxing.core)
     implementation(libs.tailcat)
+    // The calls core's UniFFI bindings (packages/happy-calls-core/kotlin).
+    implementation(libs.jna) { artifact { type = "aar" } }
+    implementation(libs.bouncycastle.prov)
 
 
     // Push (AGENTS.md "Push"): FCM, configured from google-services.json when it is there.

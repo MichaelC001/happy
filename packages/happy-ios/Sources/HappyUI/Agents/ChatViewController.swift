@@ -273,9 +273,17 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// the title keeps the bar's middle; a new task gets it once the
     /// computer has made it.
     private var viewers: ViewersFloat?
+    /// The conversation's pinned messages, under the bar where the
+    /// server keeps them.
+    private var pinned: PinnedMessages?
+    /// Who has seen the reader's newest message, where the server says.
+    private var seen: SeenByFollower?
+    private var typing: TypingFollower?
 
-    init(session: Session, agentId: String, title: String, spaceId: String?, intro: Intro?, newTask: NewTask? = nil, prefill: ChatPrefill? = nil, saying: String? = nil, previewing: Bool = false) {
+    init(session: Session, agentId: String, title: String, spaceId: String?, intro: Intro?, newTask: NewTask? = nil, prefill: ChatPrefill? = nil, saying: String? = nil, previewing: Bool = false,
+         focusing messageId: String? = nil) {
         self.session = session
+        focusMessageId = previewing ? nil : messageId
         self.saying = previewing ? nil : saying
         self.spaceId = spaceId
         unnamed = title.isEmpty
@@ -328,6 +336,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
                 self?.creating = false
                 if let self {
                     followViewers(id)
+                    followPins()
+                    followSeen()
+                    followTyping()
                     showHeader(animated: true)
                 }
                 self?.skillsFollow?.cancel()
@@ -360,6 +371,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             view.addSubview(transcriptHeaderScrim)
             if let viewers { view.addSubview(viewers.slot) }
         }
+        followPins()
+        followSeen()
+        followTyping()
         // Back, the title, and Compose alone, a glass circle as Back is:
         // the permission mode is on the detail the title opens. New work
         // has Back alone until its first send.
@@ -457,13 +471,14 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         ])
 
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardDidShow), name: UIResponder.keyboardDidShowNotification, object: nil)
         // Made after the screen's own observer, so a notification has set
         // where the keyboard rests before the list's keyboard moves.
         if !previewing {
             ultraKeyboard = ChatUltraKeyboard(
                 list: ultra.list, view: view,
                 accessoryHeight: { [weak self] in self?.heightAboveKeyboard ?? 0 },
-                hasInput: { [weak self] in self?.ownsKeyboard ?? false },
+                hasInput: { [weak self] in self?.hasKeyboard ?? false },
                 changed: { [weak self] change in self?.followUltraKeyboard(change) }
             )
         }
@@ -473,6 +488,12 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.cancelsTouchesInView = false
         ultra.addGestureRecognizer(tap)
+        // A tap away from a form's field lets its keyboard go, heard beside
+        // the rows' own taps.
+        formTap.addTarget(self, action: #selector(tappedAwayFromField(_:)))
+        formTap.cancelsTouchesInView = false
+        formTap.delegate = self
+        ultra.addGestureRecognizer(formTap)
 
         if previewing { setUpPreview() }
         #if DEBUG
@@ -507,7 +528,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             updateHeaderStatus()
         }
         // Left scrolled up: it opens where the reader was.
-        if !previewing { ultra.opensAt = session.scrollPlaces[shownAgentId] }
+        if !previewing, focusMessageId == nil { ultra.opensAt = session.scrollPlaces[shownAgentId] }
         if let warm {
             // Read ahead: what it has shows on the first frame.
             session.warm.watch(warm.chat, token: warm.token) { [weak self] snapshot in self?.apply(snapshot) }
@@ -526,7 +547,11 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         if !previewing {
             let conversation = conversation
             let drafts = session.drafts
-            Task { await conversation.useDrafts(drafts) }
+            let me = session.home.userId
+            Task {
+                await conversation.setMe(me)
+                await conversation.useDrafts(drafts)
+            }
         }
         // A failure card names the models it offers from the catalog.
         modelsWatch = session.models.watch { [weak self] in self?.reconcileMode(); self?.updateChips(); self?.replan() }
@@ -544,7 +569,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         // What the keyboard did while another screen was over this one
         // went unheard: down, unless it is still this composer's.
         fingerOnKeyboard = false
-        if !ownsKeyboard { keyboardTop = .greatestFiniteMagnitude }
+        if !hasKeyboard { keyboardTop = .greatestFiniteMagnitude }
         // Group tool calls turned on or off on a screen over this one.
         if session.localSettings.groupsToolCalls != groupsToolCalls {
             groupsToolCalls = session.localSettings.groupsToolCalls
@@ -584,6 +609,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        focusIfReady()
         // The edge's swipe is always back's, on every page.
         if pagesOn, !popWaits, let pop = navigationController?.interactivePopGestureRecognizer {
             popWaits = true
@@ -617,6 +643,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             ReviewRequests.shared.leaving(self)
         }
         MessageLiftOverlay.putBack(from: self)
+        typing?.stopped()
         #if DEBUG
         probe?.observePop()
         composeTrace?.event("willDisappear interactive=\(transitionCoordinator?.isInteractive == true)")
@@ -644,6 +671,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        unavailable.hide(animated: false)
         #if DEBUG
         composeTrace?.event("didDisappear")
         if isMovingFromParent || navigationController == nil { composeTrace?.stop() }
@@ -672,6 +700,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             modelsWatch?.invalidate()
             headerWatch?.invalidate()
             proposals.stop()
+            pinned?.stop()
+            seen?.stop()
+            typing?.stop()
             // The list lets go of its rows, and of this screen with them.
             ultra.deactivate()
             // Read ahead, it stays read for a quick way back.
@@ -903,7 +934,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
 
     private func endKeyboardDrag() {
         // A drag that never moved the keyboard receives no frame notification.
-        if !ownsKeyboard || abs(keyboardTracker.frame.minY - min(keyboardTop, view.bounds.maxY)) < 1 {
+        if !hasKeyboard || abs(keyboardTracker.frame.minY - min(keyboardTop, view.bounds.maxY)) < 1 {
             fingerOnKeyboard = false
         }
     }
@@ -923,6 +954,17 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         fingerOnKeyboard = false
         updateBar(animated: false)
         view.setNeedsLayout()
+    }
+
+    /// The keyboard a form's field brought up has landed: the field is
+    /// shown clear of the composer it carried up, unless a finger holds
+    /// the transcript.
+    @objc private func keyboardDidShow() {
+        guard revealsFormField else { return }
+        revealsFormField = false
+        guard let formField, formField.isFirstResponder, ultraKeyboard?.isDriving != true,
+              !ultra.list.isTracking, !ultra.list.isDragging else { return }
+        ultra.reveal(formField, above: formFieldAbove)
     }
 
     /// The composer goes with the keyboard: to the same place, in the same
@@ -1102,6 +1144,21 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         card.textView.isFirstResponder || newWorkPanel?.name.isFirstResponder == true
     }
 
+    /// The keyboard is this screen's or a form's field in its transcript
+    /// has it: a drag down the transcript carries it away all the same.
+    private var hasKeyboard: Bool {
+        ownsKeyboard || formField?.isFirstResponder == true
+    }
+
+    /// The form's field that last took the keyboard (`genUIFieldBeganEditing`),
+    /// and the room over it its label takes.
+    private weak var formField: UIView?
+    private var formFieldAbove: CGFloat = 0
+    /// The field is shown again once the keyboard it brought up has
+    /// carried the composer up (`keyboardDidShow`).
+    private var revealsFormField = false
+    private let formTap = UITapGestureRecognizer()
+
     /// The panel centred between the bar's foot and the card's top, so it
     /// moves with the card, in the same animation, as the keyboard comes
     /// and goes. Short of room it stands on the card and runs up under the
@@ -1149,6 +1206,50 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         guard isViewLoaded else { return }
         view.insertSubview(viewers.slot, aboveSubview: transcriptHeaderScrim)
         view.setNeedsLayout()
+    }
+
+    /// The pins bar, once the conversation exists on a server that keeps pins.
+    private func followPins() {
+        guard pinned == nil, !previewing, isViewLoaded, !media.agentId.isEmpty, session.home.serves("messagePins") else { return }
+        let agentId = media.agentId
+        let pinned = PinnedMessages(session: session, conversation: .agent(agentId))
+        pinned.host = self
+        pinned.open = { [weak self] messageId in _ = self?.focus(HappyLink.Message(conversation: .agent(agentId), messageId: messageId)) }
+        pinned.changed = { [weak self] in self?.view.setNeedsLayout() }
+        self.pinned = pinned
+        view.insertSubview(pinned.bar, aboveSubview: transcriptHeaderScrim)
+        pinned.start()
+    }
+
+    /// Seen by, once the conversation exists on a server that keeps reads.
+    private func followSeen() {
+        guard seen == nil, !previewing, isViewLoaded, !media.agentId.isEmpty, session.home.serves("conversationReads") else { return }
+        let seen = SeenByFollower(session: session, conversation: .agent(media.agentId))
+        seen.changed = { [weak self] in self?.replan() }
+        self.seen = seen
+        seen.start()
+    }
+
+    /// Who else is typing, in the header, once the conversation exists
+    /// on a server that relays it.
+    private func followTyping() {
+        guard typing == nil, !previewing, isViewLoaded, !media.agentId.isEmpty, session.home.serves("typing") else { return }
+        let typing = TypingFollower(session: session, conversation: .agent(media.agentId))
+        typing.changed = { [weak self] in self?.updateHeaderStatus() }
+        self.typing = typing
+        typing.start()
+    }
+
+    /// Who has seen the reader's newest message the server holds, among `items`, and its row.
+    private func seenBy(_ items: [ChatItem]) -> (SeenBy, Int)? {
+        guard let seen, !seen.all.isEmpty else { return nil }
+        let me = session.home.userId
+        guard let index = items.lastIndex(where: { item in
+            guard case .user = item.role, item.author == nil || item.author == me, !AgentWire.Message.isLocal(item.id) else { return false }
+            return item.delivery == .sent || item.delivery == .pending
+        }) else { return nil }
+        let messageId = String(items[index].id.prefix { $0 != "/" })
+        return SeenBy.of(seen.all, me: me, messageId: messageId, writtenAt: items[index].time).map { ($0, index) }
     }
 
     /// The faces fade in under the title while someone is here or was
@@ -1239,6 +1340,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// session too, whenever home has it: from a closed app that is after
     /// this screen is up.
     private func follow(_ home: HomeSnapshot) {
+        followPins()
+        followSeen()
+        followTyping()
         let busy = References.busy(in: home.allRows)
         if busy != homeBusy {
             let shown = subagentReferences
@@ -1602,7 +1706,9 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
                 items[index].role = .question(ask)
             }
         }
-        return TurnFold.shown(items, working: chat.working, queued: chat.queued, grouped: groupsToolCalls, expanded: expandedTurns, memory: &sections, spaces: references.servesSpaces)
+        var shown = TurnFold.shown(items, working: chat.working, queued: chat.queued, grouped: groupsToolCalls, expanded: expandedTurns, memory: &sections, spaces: references.servesSpaces)
+        if let seen, let (who, index) = seenBy(shown) { shown[index].seenBy = seen.words(who) }
+        return shown
     }
 
     /// The question waiting on the person, with what is ticked.
@@ -1917,8 +2023,10 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// The header's grey line: what the agent is at, in a word, while it is.
     private func updateHeaderStatus() {
         // Updating only until this chat's history read lands, whatever home is at.
-        let state = LinkState.chat(home: headerState, historyRead: chat.synced || chat.error != nil)
-        header.status = Strings.HeaderStatus.text(state, activity: chat.activity, loaded: chat.loaded)
+        let state = LinkState.chat(home: headerState, historyRead: chat.synced || chat.notFound || (!session.isCloud && chat.error != nil))
+        // Another person typing is said while the agent is at nothing.
+        let typers = state == .online && chat.loaded && chat.activity == nil ? typing?.words : nil
+        header.status = typers ?? Strings.HeaderStatus.text(state, activity: chat.activity, loaded: chat.loaded)
         // The link on its way, or the chat still catching up: said with
         // the spinner, as home's title says it.
         header.statusSpins = Strings.HeaderStatus.spins(state) || (state == .online && !chat.loaded)
@@ -1932,6 +2040,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if previewing { return layoutPreview() }
+        placeUnavailable(unavailable)
         planInPlace()
         replan()
         if firstFrame == nil {
@@ -1958,8 +2067,10 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
             tabBar: tabBarHeight
         ) { [card] width in card.height(fitting: width) }
         transcriptHeaderScrim.setLayoutFrame(screen.headerScrim)
+        let pinsRoom = pinned?.room ?? 0
+        pinned?.layout(width: view.bounds.width, barFoot: view.safeAreaInsets.top, maxWidth: ContentWidth.maxWidth)
         if let viewers {
-            let frame = ChatHeaderLayout.viewers(width: view.bounds.width, barFoot: view.safeAreaInsets.top)
+            let frame = ChatHeaderLayout.viewers(width: view.bounds.width, barFoot: view.safeAreaInsets.top + pinsRoom)
             if viewers.slot.frame != frame { viewers.slot.frame = frame }
             updateViewers(animated: true)
         }
@@ -1991,7 +2102,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         if pagesOn { layoutPages(card: screen.card.union(dock), listBottom: listBottom) }
         else if ultra.frame != view.bounds { ultra.frame = view.bounds }
         ultra.followBudget = ChatFollow.budget(body: ChatTextStyles.text, scale: traitCollection.textEnvironment?.scale ?? .standard)
-        ultra.setViewport(frame: screen.list, insets: UIEdgeInsets(top: view.safeAreaInsets.top, left: 0, bottom: listBottom, right: 0),
+        ultra.setViewport(frame: screen.list, insets: UIEdgeInsets(top: view.safeAreaInsets.top + pinsRoom, left: 0, bottom: listBottom, right: 0),
                           keyboard: insetMotion)
         // Centred in what the transcript shows of itself.
         missing?.frame = screen.list.inset(by: UIEdgeInsets(top: view.safeAreaInsets.top, left: 0, bottom: listBottom, right: 0))
@@ -2122,6 +2233,116 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         foldMoved = false
         ultra.apply(settled + waiting, intro: opening, animated: wasTaken, moves: folds, streaming: chat.working, queued: waiting.count)
         updateJump()
+        if jumpsOnReturn, chat.windowAround == nil, chat.synced {
+            jumpsOnReturn = false
+            // The rows under it all changed: it lands there at once.
+            ultra.scrollToNewest(animated: false)
+        }
+        focusIfReady()
+    }
+
+    /// A message to open on (a mention of the person, a link to it): one
+    /// the history read holds is brought to the middle and lit; any other
+    /// is read with the window around it (`Conversation.openAround`), the
+    /// newer messages after it read as the reader scrolls down.
+    private var focusMessageId: String?
+    private var focusReading = false
+    /// Jumped to the newest out of a window: gone to again once its read lands.
+    private var jumpsOnReturn = false
+
+    private func focusIfReady() {
+        guard let id = focusMessageId, chat.loaded, !focusReading, view.window != nil else { return }
+        if ultra.focus(id) {
+            focusMessageId = nil
+            return
+        }
+        // Laid out but not handed to the list yet: the next pass finds it.
+        if chat.items.contains(where: { $0.id == id || $0.id.hasPrefix(id + ":") || $0.id.hasPrefix(id + "/") }) { return }
+        // Its window is held and it shows in no row.
+        if chat.windowAround == id {
+            focusMessageId = nil
+            return focusMissed()
+        }
+        focusReading = true
+        let conversation = conversation
+        Task { [weak self] in
+            let opening = await conversation.openAround(id)
+            guard let self else { return }
+            focusReading = false
+            switch opening {
+            case .opened: focusIfReady()
+            case .missing: focusMessageId = nil; focusMissed()
+            case .failed: focusMessageId = nil
+            }
+        }
+    }
+
+    /// Near the end of a window short of the newest: the next newer page.
+    private func loadNewerIfNear() {
+        guard chat.hasNewer, ultra.distanceFromNewest < max(ultra.viewportHeight, 400) else { return }
+        let conversation = conversation
+        Task { await conversation.loadNewer() }
+    }
+
+    /// The message opened on isn't here (deleted, or further back than
+    /// the pages read): it says so over the transcript.
+    private let unavailable = WarningToastView()
+    private func focusMissed() { sayUnavailable(unavailable) }
+
+    /// A held message's link, to copy: its own ID, not a run of words
+    /// after a tool call (`<id>/<n>`); none while it is on its way.
+    private func link(forPlan id: String) -> MenuItem? {
+        guard let item = chat.items.first(where: { $0.id == id }), item.delivery == .sent, !AgentWire.Message.isLocal(id),
+              !media.agentId.isEmpty else { return nil }
+        let messageId = String(id.prefix { $0 != "/" })
+        return CopyLinkItem.message(.init(conversation: .agent(media.agentId), messageId: messageId))
+    }
+
+    /// A person's profile, where the server has profiles.
+    private func openPerson(_ userId: String) {
+        guard UserProfileViewController.offered(session) else { return }
+        let user = session.viewerPeople.user(userId) ?? TeamUser(id: userId, name: "")
+        navigationController?.pushViewController(UserProfileViewController(session: session, user: user), animated: true)
+    }
+
+    /// Pin or Unpin on a held message the server holds.
+    private func pinItem(forPlan id: String) -> MenuItem? {
+        guard let pinned, let item = chat.items.first(where: { $0.id == id }), item.delivery == .sent, !AgentWire.Message.isLocal(id) else { return nil }
+        return pinned.item(for: String(id.prefix { $0 != "/" }))
+    }
+
+    /// What a held message's reaction bar offers, where the server takes
+    /// reactions and the message is in: the quick emoji it still admits.
+    private func liftReactions(forPlan id: String) -> LiftReactions? {
+        guard session.home.serves("reactions"), let item = chat.items.first(where: { $0.id == id }), item.delivery == .sent,
+              !AgentWire.Message.isLocal(id), !media.agentId.isEmpty else { return nil }
+        let messageId = String(id.prefix { $0 != "/" })
+        let chips = chat.items.first { $0.reactionsOn == messageId }?.reactions ?? []
+        let held = MessageReactions(reactions: chips.map { .init(emoji: $0.emoji, count: $0.count) }, mine: chips.filter(\.mine).map(\.emoji))
+        let emoji = MessageReactions.quick.filter(held.admits)
+        guard !emoji.isEmpty else { return nil }
+        return LiftReactions(emoji: emoji, mine: Set(held.mine)) { [weak self] emoji in self?.react(messageId, emoji: emoji) }
+    }
+
+    /// The reader's reaction `emoji` on `messageId` added, or taken back
+    /// when it is theirs: at once, then as the server answers.
+    private func react(_ messageId: String, emoji: String) {
+        guard session.home.serves("reactions") else { return }
+        Haptics.play(.pick)
+        let conversation = conversation
+        Task { [weak self] in
+            do { try await conversation.react(messageId, emoji: emoji) }
+            catch {
+                guard let self else { return }
+                Alerts.show(Strings.Chat.reactionFailed, Self.describeReaction(error), on: self)
+            }
+        }
+    }
+
+    /// A refusal the person can act on: a message full of reactions says so.
+    static func describeReaction(_ error: Error) -> String {
+        if case .status(409, "too_many_reactions", _)? = error as? AgentClientError { return Strings.Chat.tooManyReactions }
+        return Store.describe(error)
     }
 
     /// The transcript is up: history read and its rows, if any, laid out.
@@ -2158,7 +2379,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// shimmers while the working line spins: not on a question to the
     /// person or a scheduled wait, which show still.
     private func updateJump() {
-        let away = !previewing && page == .chat && ChatFootLayout.showsJump(distanceFromEnd: ultra.distanceFromNewest, viewport: ultra.viewportHeight)
+        let away = !previewing && page == .chat && (chat.hasNewer || ChatFootLayout.showsJump(distanceFromEnd: ultra.distanceFromNewest, viewport: ultra.viewportHeight))
         // Hidden, it doesn't sweep.
         jump.working = away && ChatJumpButton.spins(chat.activity)
         guard away != jumpShown else { return }
@@ -2186,6 +2407,12 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
 
     /// Back to the newest message, following it from there.
     @objc private func jumpToLatest() {
+        // A window far back: the newest is read again, and gone to once it shows.
+        if chat.hasNewer {
+            jumpsOnReturn = true
+            let conversation = conversation
+            Task { await conversation.returnToNewest() }
+        }
         followsNewest = true
         ultra.scrollToNewest(animated: true)
         tellReadsNewest(moving: false)
@@ -2196,7 +2423,7 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     private func updatePrimary() {
         let hasContent = !card.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pictures.images.isEmpty
         card.configuration.primaryAction = AgentInputPrimaryAction.resolve(
-            hasComposerContent: hasContent, isSendBlocked: false, isSendDisabled: false, showAbortButton: chat.working, canAbort: true,
+            hasComposerContent: hasContent, isSendBlocked: awaitingOriginals, isSendDisabled: false, showAbortButton: chat.working, canAbort: true,
             canRecord: !previewing
         )
     }
@@ -2246,8 +2473,13 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// A send now would fly in from the composer (`SendFollow`).
     var sendFlies: Bool { ChatSendFlight.flies(distance: ultra.distanceFromNewest) }
 
+    // A thumbnail cannot restore a Cloud upload after a restart. Keep the
+    // caption and selection in compose until every original can be staged.
+    private var awaitingOriginals: Bool { session.isCloud && pictures.images.contains(where: \.preparing) }
+
     private func send() {
-        guard !acceptingSend else { return }
+        guard !acceptingSend, !awaitingOriginals else { return }
+        typing?.stopped()
         let typed = card.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The mentions shown as "@Name" go as their links.
         let text = Mentions.markdown(typed, links: mentionLinks)
@@ -2535,6 +2767,10 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
         }
     }
 
+    @objc private func tappedAwayFromField(_ recognizer: UITapGestureRecognizer) {
+        formField?.resignFirstResponder()
+    }
+
     /// Opens or closes another agent's message, or the person's long one,
     /// where it is, as the conversation grows anywhere: read at the newest,
     /// it stays there.
@@ -2609,6 +2845,11 @@ final class ChatViewController: UIViewController, ComposeHosting, KeyboardPushed
     /// What a tap on a row's action does, from either transcript.
     func act(_ action: ChatRowAction) {
         switch action {
+        case .react(let messageId, let emoji):
+            react(messageId, emoji: emoji)
+        case .openSeen:
+            guard let seen, let (who, _) = seenBy(shownItems) else { return }
+            seen.showList(who, from: self) { [weak self] userId in self?.openPerson(userId) }
         case .copyMessage(let id, let text):
             UIPasteboard.general.string = text
             showCopied(id)
@@ -2734,6 +2975,7 @@ extension ChatViewController: AgentInputCardDelegate {
         updateMentions()
         guard !showingDraft else { return }
         draftEdited(card.text)
+        typing?.edited(card.text)
     }
 
     /// The draft, as typed here or full screen: kept and saved once the
@@ -2878,15 +3120,38 @@ extension ChatViewController: ChatMediaProviding, ChatFaceProviding {
     var faceImages: Images? { session.images }
 }
 
-extension ChatViewController: GenUIFieldRevealing {
-    /// A form's field took the keyboard: it is brought clear of the
-    /// composer now, and again once the keyboard has carried the composer up.
-    func genUIReveal(_ field: UIView, above: CGFloat) {
-        ultra.reveal(field, above: above)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak field] in
-            guard let field, field.window != nil else { return }
-            self?.ultra.reveal(field, above: above)
+extension ChatViewController: UIGestureRecognizerDelegate {
+    /// Only while a form's field has the keyboard, and never for a touch on
+    /// a control (another field, a switch, a menu), which is the control's.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === formTap, formField?.isFirstResponder == true else { return false }
+        var view = touch.view
+        while let current = view, current !== ultra {
+            if current is UIControl || current is UITextView { return false }
+            view = current.superview
         }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === formTap
+    }
+}
+
+extension ChatViewController: GenUIFieldRevealing {
+    func genUIReveal(_ view: UIView, above: CGFloat) {
+        ultra.reveal(view, above: above)
+    }
+
+    /// A form's field took the keyboard: it is brought clear of the
+    /// composer now and, when the keyboard is on its way up, again once it
+    /// has carried the composer up. From then on the keyboard is the
+    /// screen's to carry away (`hasKeyboard`), as the composer's is.
+    func genUIFieldBeganEditing(_ field: UIView, above: CGFloat) {
+        formField = field
+        formFieldAbove = above
+        revealsFormField = keyboardTop >= view.bounds.maxY
+        ultra.reveal(field, above: above)
     }
 }
 
@@ -3110,6 +3375,16 @@ final class PreviewFadeView: UIView {
 /// The transcript on UltraList (`AgentChatUltraList`) asks the screen for
 /// the same things the rows it mounts itself do: what a row shows, and
 /// what a tap or a press on one means.
+extension ChatViewController: MessageFocusing {
+    func focus(_ message: HappyLink.Message) -> Bool {
+        guard !previewing, case .agent(let agentId) = message.conversation, agentId == media.agentId else { return false }
+        unavailable.hide()
+        focusMessageId = message.messageId
+        focusIfReady()
+        return true
+    }
+}
+
 extension ChatViewController: AgentChatTranscriptHost {
     func show(_ plan: ChatRowPlan, in view: ChatPlanView) {
         configure(view, plan)
@@ -3128,6 +3403,8 @@ extension ChatViewController: AgentChatTranscriptHost {
         updatePreviewFade()
         updateJump()
         tellReadsNewest(moving: ultra.list.isTracking || ultra.list.isDecelerating)
+        // Read on as the reader scrolls down, not as the list settles on the message opened.
+        if ultra.list.isTracking || ultra.list.isDecelerating { loadNewerIfNear() }
     }
 
     func transcriptWillBeginDragging() {
@@ -3165,7 +3442,8 @@ extension ChatViewController: AgentChatTranscriptHost {
                     plan: plan, selection: selection,
                     canvas: { [weak transcript] in transcript?.canvas(forPlan: plan.id) },
                     setLifted: { [weak transcript] lifted in transcript?.liftedId = lifted ? plan.id : nil },
-                    host: self
+                    host: self, actions: [link(forPlan: plan.id), pinItem(forPlan: plan.id)].compactMap { $0 },
+                    reactions: liftReactions(forPlan: plan.id)
                 )
                 if MessageLiftOverlay.present(source, in: window) != nil { return }
             default:

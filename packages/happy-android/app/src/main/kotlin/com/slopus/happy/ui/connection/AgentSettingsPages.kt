@@ -108,6 +108,8 @@ internal fun NavGraphBuilder.agentSettingsPages(graph: AppGraph, nav: NavHostCon
         val session = remember(id) { graph.agentSessions.session(id) }
         val theme by graph.localSettings.themePreference.collectAsStateWithLifecycle()
         val hidden = session?.projectsHidden?.collectAsStateWithLifecycle()?.value ?: false
+        val subtasksKept = session?.hideSubtasksAvailable?.collectAsStateWithLifecycle()?.value ?: false
+        val subtasksHidden = session?.subtasksHidden?.collectAsStateWithLifecycle()?.value ?: false
         val sound = session?.completionSound?.collectAsStateWithLifecycle()?.value ?: CompletionSound.Always
         val grouped by graph.toolCallsGrouped.enabled.collectAsStateWithLifecycle()
         val subtasks by graph.subtasksHighlighted.enabled.collectAsStateWithLifecycle()
@@ -131,6 +133,8 @@ internal fun NavGraphBuilder.agentSettingsPages(graph: AppGraph, nav: NavHostCon
                 onThinkingShown = graph.thinkingShown::set,
                 messageSound = messageSound.takeIf { session?.messaging != null },
                 onMessageSound = graph.messageSound::set,
+                subtasksHidden = subtasksHidden.takeIf { subtasksKept },
+                onSubtasksHidden = { session?.setSubtasksHidden(it) },
             )
         }
     }
@@ -172,7 +176,12 @@ internal fun NavGraphBuilder.agentSettingsPages(graph: AppGraph, nav: NavHostCon
     page<AgentDataStorageRoute> { entry -> AgentDataStorage(graph, nav, entry.toRoute<AgentDataStorageRoute>().connectionId) }
     page<AgentUsageRoute> { entry -> AgentUsagePage(graph, nav, entry.toRoute<AgentUsageRoute>().connectionId) }
     page<AccountDevicesRoute> { entry -> AccountDevicesPage(graph, nav, entry.toRoute<AccountDevicesRoute>().connectionId) }
-    page<AgentBillingRoute> { entry -> AgentBillingPage(graph, nav, entry.toRoute<AgentBillingRoute>().connectionId) }
+    page<AgentBillingRoute> { entry -> AgentBillingPage(graph, nav, entry, entry.toRoute<AgentBillingRoute>().connectionId) }
+    page<BillingSubscriptionRoute> { entry ->
+        val route = entry.toRoute<BillingSubscriptionRoute>()
+        val billing = remember(entry) { nav.getBackStackEntry(AgentBillingRoute(route.connectionId)) }
+        AgentBillingPage(graph, nav, billing, route.connectionId, route.subscriptionId)
+    }
     providerAccountRoutes(graph, nav)
     page<AgentSharingRoute> { entry ->
         val route = entry.toRoute<AgentSharingRoute>()
@@ -227,6 +236,8 @@ object AgentPagesTags {
     fun theme(theme: ThemePreference) = "agentPages.theme.${theme.name}"
     const val HIDE_PROJECTS = "agentPages.hideProjects"
     const val HIDE_PROJECTS_ROW = "agentPages.hideProjectsRow"
+    const val HIDE_SUBTASKS = "agentPages.hideSubtasks"
+    const val HIDE_SUBTASKS_ROW = "agentPages.hideSubtasksRow"
     const val GROUP_TOOL_CALLS = "agentPages.groupToolCalls"
     const val GROUP_TOOL_CALLS_ROW = "agentPages.groupToolCallsRow"
     const val SHOW_THINKING = "agentPages.showThinking"
@@ -290,8 +301,11 @@ fun AgentAppearanceScreen(
     /** Message sound, where the connection has channels and DMs; null where it has none, and no row. */
     messageSound: Boolean? = null,
     onMessageSound: (Boolean) -> Unit = {},
+    /** Hide subtasks, where the server keeps it (§11); null where it doesn't, and no row. */
+    subtasksHidden: Boolean? = null,
+    onSubtasksHidden: (Boolean) -> Unit = {},
 ) {
-    val sections = agentAppearanceSections(theme, onTheme, projectsHidden, onProjectsHidden, completionSound, onCompletionSound, projectsAvailable, toolCallsGrouped, onToolCallsGrouped, subtasksHighlighted, onSubtasksHighlighted, thinkingShown, onThinkingShown, messageSound, onMessageSound)
+    val sections = agentAppearanceSections(theme, onTheme, projectsHidden, onProjectsHidden, completionSound, onCompletionSound, projectsAvailable, toolCallsGrouped, onToolCallsGrouped, subtasksHighlighted, onSubtasksHighlighted, thinkingShown, onThinkingShown, messageSound, onMessageSound, subtasksHidden, onSubtasksHidden)
     AgentPage(stringResource(R.string.settings_appearance), onBack) {
         for (section in sections) SettingsCard(section)
     }
@@ -315,6 +329,8 @@ fun agentAppearanceSections(
     onThinkingShown: (Boolean) -> Unit = {},
     messageSound: Boolean? = null,
     onMessageSound: (Boolean) -> Unit = {},
+    subtasksHidden: Boolean? = null,
+    onSubtasksHidden: (Boolean) -> Unit = {},
 ): List<SettingsSection> = listOfNotNull(
     SettingsSection(
         listOf(
@@ -347,6 +363,23 @@ fun agentAppearanceSections(
         ),
         footer = stringResource(R.string.settings_hide_projects_footer),
     ).takeIf { projectsAvailable },
+    // Synced through the person's user settings, on every device (§11).
+    subtasksHidden?.let { hidden ->
+        SettingsSection(
+            listOf(
+                SettingsEntry(
+                    id = AgentPagesTags.HIDE_SUBTASKS_ROW,
+                    title = stringResource(R.string.settings_hide_subtasks),
+                    icon = { SettingsTile(Ionicon.GitBranchOutline, SettingsTiles.orange) },
+                    toggle = hidden,
+                    onToggle = onSubtasksHidden,
+                    toggleTag = AgentPagesTags.HIDE_SUBTASKS,
+                    chevron = false,
+                ),
+            ),
+            footer = stringResource(R.string.settings_hide_subtasks_footer),
+        )
+    },
     SettingsSection(
         listOf(
             SettingsEntry(
@@ -579,12 +612,27 @@ private fun AgentProfile(source: com.slopus.happy.agent.AgentProfileSource, seed
  */
 @Composable
 internal fun rememberProfilePhotoPicker(onPicked: (ByteArray) -> Unit, onFailed: (Exception) -> Unit): () -> Unit {
+    val pick = rememberPhotoPickerFor({ _, jpeg -> onPicked(jpeg) }, onFailed)
+    return { pick("") }
+}
+
+/**
+ * [rememberProfilePhotoPicker] for one of many (a bot by its ID): what it
+ * was opened for is kept across the activity's recreation and taken as the
+ * pick comes back, before it is prepared, so a picture goes only where it
+ * was picked for, however long preparing it takes.
+ */
+@Composable
+internal fun rememberPhotoPickerFor(onPicked: (target: String, ByteArray) -> Unit, onFailed: (Exception) -> Unit): (target: String) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val picked by rememberUpdatedState(onPicked)
     val failed by rememberUpdatedState(onFailed)
+    var target by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
+        val forTarget = target
+        target = null
+        if (uri == null || forTarget == null) return@rememberLauncherForActivityResult
         scope.launch {
             val jpeg = try {
                 withContext(Dispatchers.IO) { ProfilePhoto.prepare { context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("Unreadable") } }
@@ -594,8 +642,11 @@ internal fun rememberProfilePhotoPicker(onPicked: (ByteArray) -> Unit, onFailed:
                 failed(e)
                 return@launch
             }
-            picked(jpeg)
+            picked(forTarget, jpeg)
         }
     }
-    return { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    return { forTarget ->
+        target = forTarget
+        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
 }

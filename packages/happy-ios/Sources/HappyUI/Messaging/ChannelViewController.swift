@@ -46,6 +46,12 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     private var linkState: Strings.HeaderStatus.State = .connecting
     /// Whether the person's role may start new work: Compose shows then.
     private var mayWrite = false
+    /// A public channel the reader isn't in (opened from a folder) reads as
+    /// a preview: Join stands where the composer would, until they join.
+    private let joinBar = UIButton(configuration: .filled())
+    private var libraryLoaded = false
+    private var joining = false
+    private var previewing: Bool { joined == nil && libraryLoaded }
     private var composing = false
     private let empty = UILabel()
     let card: AgentInputCardView
@@ -82,7 +88,10 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     private var following: [Task<Void, Never>] = []
     /// The latest planning pass: only its rows are shown.
     private var planning: Task<Void, Never>?
-    private var planned: (feed: ChannelFeed.State, key: ChatPlanner.Key, opened: Set<String>)?
+    private var planned: (feed: ChannelFeed.State, key: ChatPlanner.Key, opened: Set<String>, calls: [HappyCallEntry], reads: [SeenRead])?
+    /// Happy Calls here: the header's call button, the strip under the
+    /// header, and the channel's calls among its messages.
+    private lazy var calls = HappyCallChannel(store: session.engine.calls, channelId: channelId, me: { [weak self] in self?.session.home.userId })
     /// Long messages opened in full.
     private var opened: Set<String> = []
     /// The first message unread when the channel opened, kept while it shows.
@@ -114,8 +123,9 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     /// The messages' words already looked through for references to read, by ID.
     private var scannedTexts: [String: String] = [:]
 
-    init(session: Session, channelId: String, title: String? = nil) {
+    init(session: Session, channelId: String, title: String? = nil, focusing messageId: String? = nil) {
         self.session = session
+        focusMessageId = messageId
         self.channelId = channelId
         library = session.engine.messaging
         feed = session.engine.messaging.feed(for: channelId)
@@ -169,6 +179,16 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         view.addSubview(sticky)
         headerScrim.presence = 0
         view.addSubview(headerScrim)
+        view.addSubview(calls.strip)
+        followPins()
+        followSeen()
+        followTyping()
+        calls.host = self
+        calls.title = { [weak self] in self?.header.titleView.text ?? "" }
+        calls.onHeader = { [weak self] in self?.showHeader(animated: true) }
+        calls.onEntries = { [weak self] in self?.replan() }
+        calls.onStrip = { [weak self] in self?.view.setNeedsLayout() }
+        calls.start()
         empty.text = Strings.Messaging.empty
         empty.textColor = UIColor(Palette.textSecondary)
         empty.font = UIFont.preferredFont(forTextStyle: .subheadline)
@@ -185,6 +205,13 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         composerScrim.isUserInteractionEnabled = false
         view.addSubview(composerScrim)
         view.addSubview(card)
+        joinBar.isHidden = true
+        joinBar.accessibilityIdentifier = "channel-join"
+        joinBar.configuration?.cornerStyle = .capsule
+        joinBar.configuration?.baseBackgroundColor = UIColor(Palette.text)
+        joinBar.configuration?.baseForegroundColor = UIColor(Palette.background)
+        joinBar.addAction(UIAction { [weak self] _ in self?.join() }, for: .primaryActionTriggered)
+        view.addSubview(joinBar)
         mentions.onPick = { [weak self] person in self?.mentioned(person) }
         mentions.onChange = { [weak self] in self?.view.setNeedsLayout() }
         view.addSubview(mentions.list)
@@ -241,7 +268,11 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
                 self.feedChanged(state)
             }
         })
-        Task { await feed.start() }
+        let me = session.home.userId
+        Task { [feed] in
+            await feed.setMe(me)
+            await feed.start()
+        }
         registerForTraitChanges(UIView.textSizeTraits + [UITraitUserInterfaceStyle.self, UITraitDisplayScale.self]) { (self: Self, _) in
             self.replan()
         }
@@ -251,12 +282,14 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         visible = true
+        focusIfReady()
         MessageSound.shared.onScreen = channelId
         markReadIfAtFoot()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        calls.start()
         if !card.textView.isFirstResponder { keyboardTop = nil }
         keyboard?.activate()
         view.setNeedsLayout()
@@ -266,11 +299,22 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         super.viewWillDisappear(animated)
         visible = false
         if MessageSound.shared.onScreen == channelId { MessageSound.shared.onScreen = nil }
+        typing?.stopped()
         if keyboard?.isDriving == true { keyboard?.dismissImmediately() }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        unavailable.hide(animated: false)
+        // Its calls are followed while the page is in the stack.
+        if isMovingFromParent || navigationController?.isBeingDismissed == true {
+            calls.stop()
+            pinned?.stop()
+            seen?.stop()
+            typing?.stop()
+            // A window read far back is let go: the channel opens on its newest next time.
+            Task { [feed] in await feed.returnToNewest() }
+        }
         keyboard?.deactivate()
         ChatComposerMotion.land(list: transcript.list, riders: keyboardRiders, scrim: composerScrim)
     }
@@ -279,9 +323,14 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
 
     private func libraryChanged(_ state: MessagingLibrary.State) {
         let joined = state.joined(channelId)
+        libraryLoaded = state.loaded
         if !hasOpeningRead, let joined {
             hasOpeningRead = true
             readSeqAtOpen = joined.read.unread > 0 ? joined.read.readSeq : nil
+            decideDivider()
+        } else if !hasOpeningRead, state.loaded {
+            // A preview: nothing of it is the reader's to have read.
+            hasOpeningRead = true
             decideDivider()
         }
         // Left or archived elsewhere: the screen goes back.
@@ -293,6 +342,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         let changed = joined != self.joined || state.people != people
         self.joined = joined
         people = state.people
+        applyPreview()
         guard changed else { return }
         updateMentionPeople()
         applyHeader()
@@ -360,6 +410,37 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         mentions.update(teammates: teammates, me: session.home.userId)
     }
 
+    /// The preview's Join in the composer's place, or the composer.
+    private func applyPreview() {
+        let previewing = previewing
+        guard joinBar.isHidden == previewing else { return }
+        joinBar.isHidden = !previewing
+        card.isHidden = previewing
+        if previewing {
+            let name = (title ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+            joinBar.configuration?.title = joining ? "…" : Strings.Messaging.joinChannel(name)
+        }
+        view.setNeedsLayout()
+    }
+
+    /// Joins the channel previewed: the composer comes as the list has it.
+    private func join() {
+        guard !joining else { return }
+        joining = true
+        joinBar.configuration?.showsActivityIndicator = true
+        Task { [weak self, library, channelId] in
+            do {
+                _ = try await library.join(channelId)
+                Haptics.play(.drop)
+            } catch {
+                guard let self else { return }
+                Alerts.show(Strings.Messaging.failed, Store.describe(error), on: self)
+            }
+            self?.joining = false
+            self?.joinBar.configuration?.showsActivityIndicator = false
+        }
+    }
+
     private func applyHeader() {
         guard let joined else { return }
         let names = people.mapValues(\.name)
@@ -379,7 +460,10 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     ])
 
     private func showHeader(animated: Bool) {
-        ConversationHeader.show(true, title: header, items: mayWrite ? composeItems : [], on: navigationItem, animated: animated)
+        var items = mayWrite ? composeItems : []
+        // The call button, as an agent conversation's: outermost but for compose.
+        if let call = calls.headerItem() { items = HeaderBar.trailing([.call: call]) + items }
+        ConversationHeader.show(true, title: header, items: items, on: navigationItem, animated: animated)
     }
 
     /// The header's grey line, where an agent conversation says what its
@@ -388,7 +472,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     private func updateHeaderStatus() {
         let state = LinkState.chat(home: linkState, historyRead: feedState.loaded || feedState.failed)
         let spins = Strings.HeaderStatus.spins(state)
-        header.status = spins ? Strings.HeaderStatus.text(state) : joined.map { Strings.Messaging.headerStatus($0.channel) } ?? Strings.HeaderStatus.text(state)
+        header.status = spins ? Strings.HeaderStatus.text(state) : typing?.words ?? joined.map { Strings.Messaging.headerStatus($0.channel) } ?? Strings.HeaderStatus.text(state)
         header.statusSpins = spins
     }
 
@@ -432,8 +516,10 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     private func replan() {
         guard isViewLoaded, feedState.loaded, dividerDecided, transcriptWidth > 0 else { return }
         let key = planKey
-        if let planned, planned.feed == feedState, planned.key == key, planned.opened == opened { return }
-        planned = (feedState, key, opened)
+        let callEntries = calls.entries
+        let reads = seen?.all ?? []
+        if let planned, planned.feed == feedState, planned.key == key, planned.opened == opened, planned.calls == callEntries, planned.reads == reads { return }
+        planned = (feedState, key, opened, callEntries, reads)
         var files: [String: MessagingWire.File] = [:]
         for message in feedState.messages { for file in message.attachments { files[file.digest] = file } }
         channelMedia.files = files
@@ -441,7 +527,9 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         let (feed, me, first, opened, planner) = (feedState, session.home.userId, firstUnread, opened, planner)
         planning?.cancel()
         planning = Task { [weak self] in
-            let items = await Task.detached(priority: .userInitiated) { ChannelChat.items(feed, me: me, firstUnread: first) }.value
+            let othersRead = reads.filter { $0.userId != me }.compactMap(\.readSeq).max()
+            var items = await Task.detached(priority: .userInitiated) { ChannelChat.items(feed, me: me, firstUnread: first, calls: callEntries, othersRead: othersRead) }.value
+            if let self, let seen = self.seen, let (who, index) = self.seenBy(items) { items[index].seenBy = seen.words(who) }
             let plans = await planner.plans(items, key: key, copied: nil, opened: opened)
             guard !Task.isCancelled, let self else { return }
             shownItems = items
@@ -451,8 +539,9 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     }
 
     private func show(_ plans: [ChatRowPlan]) {
-        // Opened on the first unread when there is one, else at the foot.
-        if firstApply, plans.contains(where: { $0.id == ChannelChat.dividerId }) {
+        // Opened on the first unread when there is one, else at the foot;
+        // on a message, there (`focusIfReady`).
+        if firstApply, focusMessageId == nil, plans.contains(where: { $0.id == ChannelChat.dividerId }) {
             transcript.opensAt = AgentChatUltraList.Place(rowId: ChannelChat.dividerId, top: 0)
         }
         var intro: (view: UIView, height: CGFloat)?
@@ -463,6 +552,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         }
         transcript.apply(plans, intro: intro, animated: !firstApply)
         firstApply = false
+        focusIfReady()
         placeSticky()
         DispatchQueue.main.async { [weak self] in self?.markReadIfAtFoot() }
     }
@@ -485,7 +575,96 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         Task { [feed] in await feed.older() }
     }
 
+    /// A message to open on (a mention, a link): one held stands in the
+    /// middle and lights up (`ChatFocus`); any other is read with the
+    /// window around it (`ChannelFeed.openAround`), newer pages after it
+    /// read as the reader scrolls down.
+    private var focusMessageId: String?
+    private var focusReading = false
+    /// The message opened on isn't here: it says so over the transcript.
+    private let unavailable = WarningToastView()
+
+    private func focusIfReady() {
+        guard let id = focusMessageId, feedState.loaded, !focusReading, view.window != nil else { return }
+        if transcript.focus(id) {
+            focusMessageId = nil
+            return
+        }
+        if shownItems.contains(where: { $0.id == id }) { return }
+        // Its window is held and it shows in no row.
+        if feedState.windowAround == id {
+            focusMessageId = nil
+            return sayUnavailable(unavailable)
+        }
+        focusReading = true
+        Task { [weak self, feed] in
+            let opening = await feed.openAround(id)
+            guard let self else { return }
+            focusReading = false
+            switch opening {
+            case .opened: focusIfReady()
+            case .missing: focusMessageId = nil; sayUnavailable(unavailable)
+            case .failed: focusMessageId = nil
+            }
+        }
+    }
+
+    /// Near the end of a window short of the newest: the next newer page.
+    private func loadNewerIfNear() {
+        guard feedState.hasNewer, !feedState.loadingNewer, transcript.distanceFromNewest < max(transcript.viewportHeight, 400) else { return }
+        Task { [feed] in await feed.newer() }
+    }
+
     // MARK: Layout
+
+    /// Where the transcript's rows start: under the bar, and the call
+    /// strip and the pins when they show.
+    private var contentTop: CGFloat = 0
+    /// The channel's pinned messages, under the bar where the server keeps them.
+    private var pinned: PinnedMessages?
+    private var seen: SeenByFollower?
+    private var typing: TypingFollower?
+
+    /// Who else is typing, in the header, where the server relays it.
+    private func followTyping() {
+        guard typing == nil, session.home.serves("typing") else { return }
+        let typing = TypingFollower(session: session, conversation: .channel(channelId))
+        typing.changed = { [weak self] in self?.updateHeaderStatus() }
+        self.typing = typing
+        typing.start()
+    }
+
+    /// Seen by, where the server keeps reads.
+    private func followSeen() {
+        guard seen == nil, session.home.serves("conversationReads") else { return }
+        let seen = SeenByFollower(session: session, conversation: .channel(channelId))
+        seen.changed = { [weak self] in self?.replan() }
+        self.seen = seen
+        seen.start()
+    }
+
+    /// Who has seen the reader's newest message among `items`, and its row.
+    private func seenBy(_ items: [ChatItem]) -> (SeenBy, Int)? {
+        guard let seen, !seen.all.isEmpty else { return nil }
+        let me = session.home.userId
+        guard let index = items.lastIndex(where: { item in
+            guard case .user = item.role, item.author == me else { return false }
+            return item.delivery == .sent || item.delivery == .pending
+        }), let message = feedState.messages.first(where: { $0.id == items[index].id }) else { return nil }
+        return SeenBy.of(seen.all, me: me, messageId: message.id, writtenAt: message.createdAt, seq: message.seq).map { ($0, index) }
+    }
+
+    private func followPins() {
+        guard pinned == nil, session.home.serves("messagePins") else { return }
+        let channelId = channelId
+        let pinned = PinnedMessages(session: session, conversation: .channel(channelId))
+        pinned.host = self
+        pinned.open = { [weak self] messageId in _ = self?.focus(HappyLink.Message(conversation: .channel(channelId), messageId: messageId)) }
+        pinned.changed = { [weak self] in self?.view.setNeedsLayout() }
+        self.pinned = pinned
+        view.insertSubview(pinned.bar, aboveSubview: headerScrim)
+        pinned.start()
+    }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -500,6 +679,10 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         header.maxWidth = ChatTitleLayout.maxWidth(barWidth: transcriptWidth)
         let layout = ChatScreenLayout(size: view.bounds.size, safeArea: safe, keyboardTop: top, maxContentWidth: maxWidth, cardHeight: card.height(fitting:))
         card.setLayoutFrame(layout.card)
+        if !joinBar.isHidden {
+            let height = min(card.frame.height, 50)
+            joinBar.frame = CGRect(x: card.frame.minX, y: card.frame.maxY - height, width: card.frame.width, height: height)
+        }
         composerScrim.setLayoutFrame(ChatFootLayout(size: view.bounds.size, card: layout.card).scrim)
         headerScrim.setLayoutFrame(layout.headerScrim)
         // The transcript starts under the navigation bar and scrolls under
@@ -507,11 +690,25 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         if wallpaper.frame != view.bounds { wallpaper.frame = view.bounds }
         if transcript.frame != view.bounds { transcript.frame = view.bounds }
         transcript.followBudget = ChatFollow.budget(body: ChatTextStyles.text, scale: traitCollection.textEnvironment?.scale ?? .standard)
-        transcript.setViewport(frame: layout.list, insets: UIEdgeInsets(top: view.safeAreaInsets.top, left: 0, bottom: layout.listBottom, right: 0), keyboard: insetMotion)
+        // The call strip stands under the header; the transcript starts under it.
+        var listTop = view.safeAreaInsets.top
+        if !calls.strip.isHidden {
+            let strip = calls.strip.layout(width: transcriptWidth, maxWidth: maxWidth, top: 4)
+            calls.strip.setLayoutFrame(CGRect(x: safe.left, y: view.safeAreaInsets.top, width: transcriptWidth, height: strip.size.height))
+            calls.strip.apply(strip)
+            listTop += strip.size.height
+        }
+        if let pinned {
+            pinned.layout(width: view.bounds.width, barFoot: listTop, maxWidth: maxWidth)
+            listTop += pinned.room
+        }
+        contentTop = listTop
+        transcript.setViewport(frame: layout.list, insets: UIEdgeInsets(top: listTop, left: 0, bottom: layout.listBottom, right: 0), keyboard: insetMotion)
         mentions.place(card: card.frame, top: view.safeAreaInsets.top + SlashPaletteLayout.gap, scale: traitCollection.displayScale)
         keyboard?.refresh()
         replan()
         placeSticky()
+        placeUnavailable(unavailable)
     }
 
     /// The day pill held at the top: the day of the rows there, 8 under the
@@ -519,7 +716,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     /// top of the transcript and while that day's own pill shows there.
     private func placeSticky() {
         typealias M = MessagingMetrics
-        let rest = view.safeAreaInsets.top + M.stickyTop
+        let rest = contentTop + M.stickyTop
         let inset = (M.separatorRow - M.pillHeight) / 2
         var current: (id: String, isDay: Bool, top: CGFloat)?
         var next: CGFloat?
@@ -566,6 +763,8 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         headerScrim.presence = HeaderScrim.presence(scrolledUnder: transcript.distanceFromOldest)
         placeSticky()
         if transcript.distanceFromOldest < 200 { loadOlder() }
+        // Read on as the reader scrolls down, not as the list settles on the message opened.
+        if transcript.list.isTracking || transcript.list.isDecelerating { loadNewerIfNear() }
         markReadIfAtFoot()
     }
 
@@ -587,7 +786,10 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     func agentInputCardDidChangeText(_ card: AgentInputCardView) {
         updatePrimary()
         mentions.update(units: card.textUnits, selection: card.selectedRange)
-        if !restoringDraft { draftEdited(card.text) }
+        if !restoringDraft {
+            draftEdited(card.text)
+            typing?.edited(card.text)
+        }
     }
 
     func agentInputCardDidChangeSelection(_ card: AgentInputCardView) {
@@ -683,6 +885,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         guard !committing, !text.isEmpty || !pictures.images.isEmpty || pictures.isPreparing else { return }
         committing = true
         updatePrimary()
+        typing?.stopped()
         let mentioned = MessagingRules.mentions(in: text, picked: picked)
         let original = pictures.images.map(\.id)
         let directory = library.attachmentDirectory
@@ -738,6 +941,37 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
             ]
         }
         guard let message = feedState.messages.first(where: { $0.id == id }), message.status == .active else { return [] }
+        let link = CopyLinkItem.message(.init(conversation: .channel(channelId), messageId: message.id))
+        let pin = message.isService ? nil : pinned?.item(for: message.id)
+        return [link, pin].compactMap { $0 } + ownActions(message)
+    }
+
+    /// What a held message's reaction bar offers, where the server takes
+    /// reactions: the quick emoji the message still admits.
+    private func liftReactions(_ id: String) -> LiftReactions? {
+        guard session.home.serves("reactions"), let message = feedState.messages.first(where: { $0.id == id }),
+              message.status == .active, !message.isService else { return nil }
+        let held = message.heldReactions ?? MessageReactions()
+        let emoji = MessageReactions.quick.filter(held.admits)
+        guard !emoji.isEmpty else { return nil }
+        return LiftReactions(emoji: emoji, mine: Set(held.mine)) { [weak self] emoji in self?.react(message.id, emoji: emoji) }
+    }
+
+    /// The reader's reaction `emoji` on `messageId` added, or taken back
+    /// when it is theirs: at once, then as the server answers.
+    private func react(_ messageId: String, emoji: String) {
+        guard session.home.serves("reactions") else { return }
+        Haptics.play(.pick)
+        Task { [weak self, feed] in
+            do { try await feed.react(messageId, emoji: emoji) }
+            catch {
+                guard let self else { return }
+                Alerts.show(Strings.Chat.reactionFailed, ChatViewController.describeReaction(error), on: self)
+            }
+        }
+    }
+
+    private func ownActions(_ message: MessagingWire.Message) -> [MenuItem] {
         let me = session.home.userId
         let admin = joined?.membership.role == .admin && joined?.channel.kind == .channel
         let owner = session.permissions?.owner == true && joined?.channel.kind == .channel
@@ -839,6 +1073,16 @@ extension ChannelViewController: ChatMediaProviding, ChatFaceProviding {
 
 /// The transcript asks the screen what a row shows and what a tap or a
 /// hold on one means, as an agent's conversation is asked.
+extension ChannelViewController: MessageFocusing {
+    func focus(_ message: HappyLink.Message) -> Bool {
+        guard case .channel(let id) = message.conversation, id == channelId else { return false }
+        unavailable.hide()
+        focusMessageId = message.messageId
+        focusIfReady()
+        return true
+    }
+}
+
 extension ChannelViewController: AgentChatTranscriptHost {
     func show(_ plan: ChatRowPlan, in view: ChatPlanView) {
         view.apply(plan)
@@ -887,6 +1131,13 @@ extension ChannelViewController: AgentChatTranscriptHost {
             transcriptOpened(url)
         case .openPerson(let userId):
             openProfile(userId)
+        case .openCall(let callId):
+            calls.open(callId)
+        case .react(let messageId, let emoji):
+            react(messageId, emoji: emoji)
+        case .openSeen:
+            guard let seen, let (who, _) = seenBy(shownItems) else { return }
+            seen.showList(who, from: self) { [weak self] userId in self?.openProfile(userId) }
         case .openArtifact(let artifact):
             openArtifact(artifact, session: session)
         default:
@@ -925,7 +1176,7 @@ extension ChannelViewController: AgentChatTranscriptHost {
                 plan: plan, selection: selection,
                 canvas: { [weak transcript] in transcript?.canvas(forPlan: plan.id) },
                 setLifted: { [weak transcript] lifted in transcript?.liftedId = lifted ? plan.id : nil },
-                host: self, actions: actions
+                host: self, actions: actions, reactions: liftReactions(plan.id)
             )
             if MessageLiftOverlay.present(source, in: window) != nil { return }
         }

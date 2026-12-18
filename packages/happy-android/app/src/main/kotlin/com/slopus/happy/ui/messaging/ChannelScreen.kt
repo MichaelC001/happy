@@ -81,12 +81,15 @@ object ChannelTags {
     const val DIVIDER = com.slopus.happy.ui.conversation.SeparatorTags.UNREAD
     const val EDITING = "channel.editing"
     const val EDIT_CANCEL = "channel.editCancel"
+    const val JOIN = "channel.join"
     const val MENTIONS = com.slopus.happy.ui.autocomplete.AutocompleteTags.LIST
     fun message(id: String) = "channel.message.$id"
     const val FACE = "channel.face"
     const val MENU_EDIT = "channel.menu.edit"
     const val MENU_DELETE = "channel.menu.delete"
     const val MENU_UNREAD = "channel.menu.unread"
+    const val MENU_COPY_LINK = "channel.menu.copyLink"
+    const val MENU_PIN = "channel.menu.pin"
     const val START = "channel.start"
     const val WALLPAPER = "channel.wallpaper"
 }
@@ -108,6 +111,14 @@ class ChannelScreenActions(
     val onRetry: (id: String) -> Unit = {},
     val onDiscard: (id: String) -> Unit = {},
     val onLoadOlder: () -> Unit = {},
+    /** A window's newest end came on screen ([com.slopus.happy.messaging.ChannelFeed.loadNewer]). */
+    val onLoadNewer: () -> Unit = {},
+    /** The way down from a window ([com.slopus.happy.messaging.ChannelFeed.jumpToLatest]). */
+    val onJumpToLatest: () -> Unit = {},
+    /** What reaction chips do; null where the server keeps no reactions. */
+    val reactions: com.slopus.happy.ui.conversation.ReactionActions? = null,
+    /** Pins or unpins a message ([com.slopus.happy.conversation.PinBoard]). */
+    val onSetPinned: (messageId: String, pinned: Boolean) -> Unit = { _, _ -> },
     val onAtEnd: (Boolean) -> Unit = {},
     val onRetryOpen: () -> Unit = {},
     val onNoticeClosed: () -> Unit = {},
@@ -118,6 +129,8 @@ class ChannelScreenActions(
     /** Where an artifact card's cover is read; null where none is, and each card keeps its kind's tile. */
     val artifactCovers: com.slopus.happy.feed.FeedCovers? = null,
     val artifactThumbnails: com.slopus.happy.ui.artifacts.ArtifactThumbnails? = null,
+    /** Joins the public channel read before joining ([ChannelView.preview]). */
+    val onJoin: () -> Unit = {},
 )
 
 /** What the page under the bar shows. */
@@ -172,8 +185,27 @@ internal fun ChannelScreen(
     bubbleColor: String? = null,
     /** What the messages' Happy references read as ([ChannelReferences]); null reads them as written. */
     references: ChannelReferences? = null,
+    /** The channel's call; null where the server offers no calls, and nothing of them shows. */
+    call: ChannelCall? = null,
+    callActions: ChannelCallActions = ChannelCallActions(),
+    /** The channel's calls, each a card in the transcript; null where none are read. */
+    callHistory: com.slopus.happy.calls.CallHistorySnapshot? = null,
+    callCards: ChannelCallCards = ChannelCallCards(),
+    /** Join, asked from the preview's bar, is on its way. */
+    joining: Boolean = false,
+    /** Who else is in the channel now, at the head of the bar's actions ([com.slopus.happy.ui.viewers.ViewersSlot]). */
+    viewers: @Composable () -> Unit = {},
+    /** The channel's pins under its bar ([com.slopus.happy.ui.conversation.PinnedBar]); nothing where the server keeps none. */
+    pinned: @Composable () -> Unit = {},
+    /** The channel's pins, for each message's Pin or Unpin. */
+    pins: List<com.slopus.happy.conversation.MessagePin> = emptyList(),
+    /** The other people typing here by name ([com.slopus.happy.conversation.TypingBoard]), said in place of the status line. */
+    typing: List<String> = emptyList(),
+    /** Who has seen the reader's newest message, said under it; null for nobody. */
+    seen: com.slopus.happy.conversation.SeenBy? = null,
 ) {
     val colors = HappyTheme.colors
+    var callConfirm by remember { mutableStateOf(false) }
     val channel = view.channel
     val someone = stringResource(R.string.messaging_someone)
     val nameOf: (String) -> String = { id -> people[id]?.name?.takeIf { it.isNotBlank() } ?: someone }
@@ -185,7 +217,7 @@ internal fun ChannelScreen(
     }
     val title = if (channel != null && !channel.isDm) "# $names" else names
     val members = channel?.memberCount ?: 0
-    val status = when {
+    val status = com.slopus.happy.ui.conversation.typingWords(typing) ?: when {
         channel == null -> ""
         channel.isDm && dmPeople.size <= 1 -> dmPeople.firstOrNull()?.let { people[it]?.role } ?: stringResource(R.string.messaging_direct_message)
         !channel.isDm && channel.topic.isNotBlank() -> channel.topic
@@ -231,6 +263,7 @@ internal fun ChannelScreen(
                 // Only the transcript runs under the bar; the other states are held below the bar's foot.
                 feathered = phase == ChannelPhase.Rows,
                 bar = {
+                    Column {
                     ConversationBar(
                         title = title,
                         status = BarStatus(status, dot = null),
@@ -239,9 +272,14 @@ internal fun ChannelScreen(
                         detailsLabel = stringResource(R.string.messaging_details),
                         modifier = Modifier.liftBackdrop(lift, blur),
                     ) {
+                        // In this channel's call, its panel has the controls; a call going on is joined from the panel.
+                        viewers()
+                        if (call != null && call.active == null && call.live == null && channel != null) ChannelCallButton { callConfirm = true }
                         IconButton(onClick = actions.onDetails, modifier = Modifier.testTag(ChannelTags.DETAILS)) {
                             Icon(Ionicon.PeopleOutline, 24.dp, colors.text, contentDescription = stringResource(R.string.messaging_details))
                         }
+                    }
+                    Box(Modifier.liftBackdrop(lift, blur)) { pinned() }
                     }
                 },
             ) { top ->
@@ -265,11 +303,20 @@ internal fun ChannelScreen(
                             ChannelPhase.Loading -> LoadingIndicator(
                                 Modifier.padding(top = barFoot).keyboardPadding(keyboard, dockHeight).testTag(ConversationScreenTags.LOADING),
                             )
-                            ChannelPhase.Rows -> ChannelTranscript(
-                                view, me, people, nameOf, listState, actions, Modifier, media, onAttachmentError, glass, keyboard, flight, bubble,
-                                bar = top, dock = dockHeight, onEdit = { editingId = it.id }, references = references,
-                            )
+                            ChannelPhase.Rows -> CompositionLocalProvider(LocalChannelCallCards provides callCards) {
+                                ChannelTranscript(
+                                    view, me, people, nameOf, listState, actions, Modifier, media, onAttachmentError, glass, keyboard, flight, bubble,
+                                    bar = top, dock = dockHeight, onEdit = { editingId = it.id }, references = references,
+                                    calls = callHistory, joinedCallId = call?.active?.callId, pins = pins, seen = seen,
+                                )
+                            }
                         }
+                    }
+                    if (call != null && phase == ChannelPhase.Rows) {
+                        ChannelCallPanel(
+                            call, me, people, isDm = channel?.isDm == true, actions = callActions,
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = barFoot),
+                        )
                     }
                     if (composes) {
                         // What scrolls under the dock goes soft and pale over it, as under the agent chat's.
@@ -282,7 +329,7 @@ internal fun ChannelScreen(
                                 .glassFade(glass, ground, blurs)
                                 .testTag(ConversationScreenTags.FADE),
                         )
-                        if (phase == ChannelPhase.Rows) Box(Modifier.matchParentSize().aboveKeyboard(keyboard)) { ConversationJump(listState, activity = null, dock = dockHeight) }
+                        if (phase == ChannelPhase.Rows) Box(Modifier.matchParentSize().aboveKeyboard(keyboard)) { ConversationJump(listState, activity = null, dock = dockHeight, away = view.hasNewer, onJump = actions.onJumpToLatest) }
                         Column(
                             Modifier
                                 .align(Alignment.BottomCenter)
@@ -293,7 +340,17 @@ internal fun ChannelScreen(
                                 .liftClear(lift)
                                 .windowInsetsPadding(WindowInsets.navigationBars),
                         ) {
-                            ChannelComposerDock(
+                            if (view.joined == null && view.preview != null) {
+                                // Read before joining (a shared folder's): Join in the composer's place.
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                    com.slopus.happy.ui.components.RoundButton(
+                                        stringResource(R.string.messaging_join_channel, view.preview.name.orEmpty()),
+                                        actions.onJoin,
+                                        modifier = Modifier.testTag(ChannelTags.JOIN),
+                                        loading = joining,
+                                    )
+                                }
+                            } else ChannelComposerDock(
                                 placeholder = when {
                                     channel == null -> ""
                                     channel.isDm -> stringResource(R.string.messaging_message_dm_placeholder, names)
@@ -334,10 +391,14 @@ internal fun ChannelScreen(
                         corner = com.slopus.happy.ui.chat.PeerSpec.radius,
                     )
                     Toast(notice, actions.onNoticeClosed)
+                    call?.failure?.let { failure -> Toast(callRefusalWords(failure), callActions.onFailureClosed) }
                 }
             }
         }
         CompositionLocalProvider(LocalMessageLift provides null, LocalCodeCopy provides CodeCopy.Icon) { MessageLiftOverlay(lift) }
         ChannelComposerEditor(draft)
+        if (callConfirm && call != null) {
+            ChannelCallConfirm(join = false, busy = call.busyElsewhere, onConfirm = callActions.onStart, onDismiss = { callConfirm = false })
+        }
     }
 }

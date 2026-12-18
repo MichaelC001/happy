@@ -145,8 +145,11 @@ public enum MessagingWire {
         public var mentions: Int
         public var markedUnread: Bool
         public var updatedAt: Double
+        /// The oldest unread message mentioning the caller, to open on.
+        public var firstMentionId: String?
 
-        public init(readSeq: Int, lastSeq: Int, unread: Int = 0, mentions: Int = 0, markedUnread: Bool = false, updatedAt: Double = 0) {
+        public init(readSeq: Int, lastSeq: Int, unread: Int = 0, mentions: Int = 0, markedUnread: Bool = false, updatedAt: Double = 0, firstMentionId: String? = nil) {
+            self.firstMentionId = firstMentionId
             self.readSeq = readSeq
             self.lastSeq = lastSeq
             self.unread = unread
@@ -155,7 +158,7 @@ public enum MessagingWire {
             self.updatedAt = updatedAt
         }
 
-        enum CodingKeys: String, CodingKey { case readSeq, lastSeq, unread, mentions, markedUnread, updatedAt }
+        enum CodingKeys: String, CodingKey { case readSeq, lastSeq, unread, mentions, markedUnread, updatedAt, firstMentionId }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -165,6 +168,7 @@ public enum MessagingWire {
             mentions = (try? c.decodeIfPresent(Int.self, forKey: .mentions)) ?? 0
             markedUnread = (try? c.decodeIfPresent(Bool.self, forKey: .markedUnread)) ?? false
             updatedAt = (try? c.decodeIfPresent(Double.self, forKey: .updatedAt)) ?? 0
+            firstMentionId = (try? c.decodeIfPresent(String.self, forKey: .firstMentionId)) ?? nil
         }
 
         public var isUnread: Bool { unread > 0 || markedUnread }
@@ -244,6 +248,20 @@ public enum MessagingWire {
         public var editedAt: Double?
         public var deletedAt: Double?
         public var version: String
+        /// Emoji reactions, on a message ever reacted to (none without).
+        public var reactions: [MessageReactions.Reaction]?
+        public var myReactions: [String]?
+        public var reactionsRevision: Int?
+
+        /// Its reactions as held, nil without any.
+        public var heldReactions: MessageReactions? { MessageReactions(reactions: reactions, mine: myReactions, revision: reactionsRevision) }
+
+        /// `held` written into the message.
+        public mutating func setReactions(_ held: MessageReactions?) {
+            reactions = held?.reactions
+            myReactions = held?.mine
+            reactionsRevision = held?.revision
+        }
 
         public init(id: String, channelId: String, seq: Int, authorUserId: String, kind: Kind = .user, service: Service? = nil, text: String, mentions: [String] = [],
                     attachments: [File] = [], status: Status = .active, createdAt: Double, editedAt: Double? = nil, deletedAt: Double? = nil, version: String = "") {
@@ -263,7 +281,7 @@ public enum MessagingWire {
             self.version = version
         }
 
-        enum CodingKeys: String, CodingKey { case id, channelId, seq, authorUserId, kind, service, text, mentions, attachments, status, createdAt, editedAt, deletedAt, version }
+        enum CodingKeys: String, CodingKey { case id, channelId, seq, authorUserId, kind, service, text, mentions, attachments, status, createdAt, editedAt, deletedAt, version, reactions, myReactions, reactionsRevision }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -282,6 +300,9 @@ public enum MessagingWire {
             editedAt = try? c.decodeIfPresent(Double.self, forKey: .editedAt)
             deletedAt = try? c.decodeIfPresent(Double.self, forKey: .deletedAt)
             version = MessagingWire.version(c, .version)
+            reactions = (try? c.decodeIfPresent([MessageReactions.Reaction].self, forKey: .reactions)) ?? nil
+            myReactions = (try? c.decodeIfPresent([String].self, forKey: .myReactions)) ?? nil
+            reactionsRevision = (try? c.decodeIfPresent(Int.self, forKey: .reactionsRevision)) ?? nil
         }
 
         public var isService: Bool { kind == .service }

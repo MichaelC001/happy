@@ -281,7 +281,52 @@ final class AgentChatUltraList: UIView {
         reveal.keep { plan($0) != nil }
     }
 
+    /// Rows of someone else's that grow in as the pass mounting them shows
+    /// them (`ArrivalMotion`), with their delays and when they were marked:
+    /// a row the pass doesn't mount soon is no arrival any more.
+    private var arrivals: [String: (delay: Double, at: CFTimeInterval)] = [:]
+
+    /// `identity`'s growth, once, if it is arriving.
+    func takeArrival(_ identity: String) -> Double? {
+        guard let arrival = arrivals.removeValue(forKey: identity), CACurrentMediaTime() - arrival.at < 0.5 else { return nil }
+        return arrival.delay
+    }
+
+    /// The row a mention or a link opened on, and when its glow began.
+    private var glowing: (identity: String, at: CFTimeInterval)?
+
+    /// `identity`'s glow, once, with how far into it the row comes on screen.
+    func takeGlow(_ identity: String) -> CFTimeInterval? {
+        guard let glowing, glowing.identity == identity else { return nil }
+        self.glowing = nil
+        let elapsed = CACurrentMediaTime() - glowing.at
+        return elapsed < ChatFocus.glowDuration ? elapsed : nil
+    }
+
+    /// Brings `messageId`'s row to the middle of the screen and lights it
+    /// once (`ChatFocus`); false while no row here is it.
+    @discardableResult
+    func focus(_ messageId: String) -> Bool {
+        guard viewportHeight > 0 else { return false }
+        let identity = "chat:row:\(messageId)"
+        guard let index = list.items.firstIndex(where: { $0.identity == identity || $0.identity.hasPrefix(identity + ":") }),
+              let row = list.items[index] as? AgentChatRow else { return false }
+        followsNewest = false
+        opensAt = nil
+        glowing = (row.identity, CACurrentMediaTime())
+        let top = ChatFocus.top(rowHeight: row.height, visibleHeight: viewportHeight)
+        list.scrollTo(ListScrollTarget(index: index, identity: row.identity, pointOffset: Double(top)),
+                      transition: UIAccessibility.isReduceMotionEnabled ? .none : .uiKitScroll())
+        // On screen already: it lights where it is.
+        if let view = list.loadedItemViews.lazy.compactMap({ $0 as? AgentChatRowView }).first(where: { $0.row.identity == row.identity }),
+           let elapsed = takeGlow(row.identity) {
+            view.glow(elapsed: elapsed)
+        }
+        return true
+    }
+
     private func submit(_ plans: [ChatRowPlan], intro: (view: UIView, height: CGFloat)?, transition: ListTransition, followOnly: Bool) {
+        let known = rows
         var items: [any ListRow] = []
         var next: [String: AgentChatRow] = [:]
         var places: [String: CGFloat] = [:]
@@ -372,6 +417,19 @@ final class AgentChatUltraList: UIView {
             ChatSendFlight.Motion.list
         } else {
             followOnly && !follows ? .none : transition
+        }
+        arrivals = [:]
+        // A pass may be immediate (a reply's first words come out on
+        // their own clock): the row's growth is its own, either way.
+        if follows, !UIAccessibility.isReduceMotionEnabled {
+            let now = CACurrentMediaTime()
+            let grown = ArrivalMotion.arrivals(plans.suffix(ArrivalMotion.maxRows + 1).map { plan in
+                let identity = "chat:row:\(plan.id)"
+                // Another person's message, or an agent's words: once, as
+                // the row first shows, however its reply goes on streaming.
+                return (id: identity, grows: plan.fromAnotherPerson || plan.revealable, known: known[identity] != nil)
+            })
+            arrivals = grown.filter { $0.key != landing?.identity }.mapValues { (delay: $0, at: now) }
         }
         list.applyChanges(items: items, newSize: viewportSize,
                           newInsets: .init(top: insets.top, bottom: insets.bottom),
@@ -695,6 +753,14 @@ final class AgentChatRowView: ListRowView, UIGestureRecognizerDelegate {
     }
 
     func apply(_ row: AgentChatRow) {
+        // A view taken for another row leaves the last one's growth behind.
+        if row.identity != self.row.identity {
+            for layer in [canvas.layer, reveal.overlay] {
+                layer.removeAnimation(forKey: "arrival")
+                layer.removeAnimation(forKey: "arrival.fade")
+            }
+            glowBand?.removeAnimation(forKey: "glow")
+        }
         self.row = row
         plan = row.transcript?.inPlacePlan(for: row) ?? row.plan
         canvas.veiled = row.transcript?.veiled == row.identity
@@ -705,11 +771,76 @@ final class AgentChatRowView: ListRowView, UIGestureRecognizerDelegate {
         if let state = row.transcript?.reveal.state(row.identity) { reveal.show(state.map, count: state.count) }
         else if reveal.isActive { reveal.clear() }
         isLifted = row.transcript?.liftedId == row.plan.id
+        if let delay = row.transcript?.takeArrival(row.identity) { arrive(after: delay) }
+        if let elapsed = row.transcript?.takeGlow(row.identity) { glow(elapsed: elapsed) }
+    }
+
+    /// A tint over the message a mention or a link opened on: it lights
+    /// and fades once, on Core Animation's clock.
+    private var glowBand: CALayer?
+
+    func glow(elapsed: CFTimeInterval = 0) {
+        let glowBand = self.glowBand ?? CALayer()
+        if self.glowBand == nil {
+            glowBand.opacity = 0
+            glowBand.cornerCurve = .continuous
+            layer.addSublayer(glowBand)
+            self.glowBand = glowBand
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glowBand.frame = ChatFocus.band(in: bounds)
+        glowBand.cornerRadius = ChatFocus.cornerRadius
+        glowBand.backgroundColor = UIColor.systemBlue.withAlphaComponent(ChatFocus.glowAlpha).cgColor
+        CATransaction.commit()
+        let light = CAKeyframeAnimation(keyPath: "opacity")
+        light.values = ChatFocus.glowValues
+        light.keyTimes = ChatFocus.glowKeyTimes.map { NSNumber(value: $0) }
+        light.duration = ChatFocus.glowDuration
+        light.timeOffset = elapsed
+        glowBand.add(light, forKey: "glow")
+    }
+
+    /// Someone else's new message, a person's or an agent's, grows in from
+    /// its sender's side, on Core Animation's clock: the main thread only
+    /// hands the animations over. A streaming reply's words keep coming out
+    /// over it (`reveal`), on the same layers, untouched.
+    private func arrive(after delay: Double) {
+        // The canvas is as tall as the whole message; a reply coming out
+        // shows only its first words, and grows from their foot.
+        let size = CGSize(width: plan.size.width, height: max(height, plan.size.height))
+        let start = CATransform3DMakeAffineTransform(ArrivalMotion.startTransform(size: size, foot: height))
+        let begin = CACurrentMediaTime() + delay
+        for layer in [canvas.layer, reveal.overlay] {
+            let grow = CASpringAnimation(keyPath: "transform")
+            grow.fromValue = NSValue(caTransform3D: start)
+            grow.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            grow.stiffness = ArrivalMotion.stiffness
+            grow.damping = ArrivalMotion.damping
+            grow.duration = grow.settlingDuration
+            grow.beginTime = begin
+            grow.fillMode = .backwards
+            layer.add(grow, forKey: "arrival")
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = layer.opacity
+            fade.duration = ArrivalMotion.fadeDuration
+            fade.beginTime = begin
+            fade.fillMode = .backwards
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(fade, forKey: "arrival.fade")
+        }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         layoutCanvas()
+        if let glowBand {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            glowBand.frame = ChatFocus.band(in: bounds)
+            CATransaction.commit()
+        }
     }
 
     /// The plan at its own size from the row's top: a row coming out is

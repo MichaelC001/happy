@@ -6,6 +6,7 @@ import com.slopus.happy.chat.str
 import com.slopus.happy.connection.AgentConnectionException
 import com.slopus.happy.connection.RequestCategory
 import com.slopus.happy.connection.TransportResponse
+import com.slopus.happy.references.HappyReferences
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -37,6 +38,7 @@ typealias AgentFileRequest = suspend (method: String, path: String, body: ByteAr
  * The client-chosen ids of new work made on first send (`POST /v0/tasks` or
  * `/v0/bots`); the same ids again are the same task or bot.
  */
+@kotlinx.serialization.Serializable
 data class NewTask(val taskId: String, val workspaceId: String, val agentId: String, val mutationId: String) {
     companion object {
         fun make() = NewTask(ConversationApi.clientId(), ConversationApi.clientId(), ConversationApi.clientId(), ConversationApi.clientId())
@@ -44,6 +46,7 @@ data class NewTask(val taskId: String, val workspaceId: String, val agentId: Str
 }
 
 /** A tool the agent runs before it reads the message that asks for it (`tool_call_request`). */
+@kotlinx.serialization.Serializable
 data class ToolRequest(val name: String, val arguments: Map<String, String>)
 
 /** What a slash command's invocation answered: the agent, and its commands as they now are. */
@@ -57,6 +60,7 @@ enum class WorkKind { Task, Bot }
  * unless a bot was picked, and the name given, blank for the computer to
  * name it from its first message.
  */
+@kotlinx.serialization.Serializable
 data class WorkChoice(val kind: WorkKind = WorkKind.Task, val name: String = "")
 
 /**
@@ -85,6 +89,8 @@ open class ConversationApi(
      * an older one refuses the whole send.
      */
     private val sendingDevice: () -> String? = { null },
+    /** Whether a send names whom it mentions (`mentions`, health's `conversationMentions`). */
+    private val mentions: () -> Boolean = { false },
 ) {
     constructor(request: AgentRequest) : this(null, request)
 
@@ -140,6 +146,14 @@ open class ConversationApi(
         return MessagesPage.parse(call("GET", "/v0/agents/${escape(agentId)}/messages?$query")) ?: throw invalid()
     }
 
+    /** The runs around [messageId] ([MessageWindow]); 404 where it is no message of this conversation. */
+    open suspend fun messagesAround(agentId: String, messageId: String, limit: Int = 60): MessageWindow =
+        MessageWindow.parse(call("GET", "/v0/agents/${escape(agentId)}/messages?around=${escape(messageId)}&limit=$limit&omitToolData=true")) ?: throw invalid()
+
+    /** Adds ([on]) or takes back the caller's [emoji] on [messageId]: the message's reactions after, `{reactions, myReactions}`. */
+    open suspend fun react(agentId: String, messageId: String, emoji: String, on: Boolean): JsonObject =
+        call(if (on) "PUT" else "DELETE", "/v0/agents/${escape(agentId)}/messages/${escape(messageId)}/reactions/${escape(emoji)}", if (on) JsonObject(emptyMap()) else null)
+
     /** The models a message can run with, and the mode new work is sent with when nothing was picked. */
     open suspend fun catalog(): ModeCatalog {
         val catalog = ModeCatalog.parse(call("GET", "/v0/config"))
@@ -194,6 +208,7 @@ open class ConversationApi(
                 }
             })
             put("mode", mode.json())
+            if (mentions()) HappyReferences.mentioned(text).takeIf { it.isNotEmpty() }?.let { ids -> put("mentions", JsonArray(ids.map(::JsonPrimitive))) }
         }
         // Pictures make it a file's size: a file's client and deadline.
         val category = if (images.isEmpty()) RequestCategory.Query else RequestCategory.File
@@ -321,8 +336,9 @@ open class ConversationApi(
         call("POST", "/v0/agents/${escape(agentId)}/abort", JsonObject(emptyMap()))
     }
 
-    open suspend fun markRead(agentId: String) {
-        call("POST", "/v0/agents/${escape(agentId)}/read", JsonObject(emptyMap()))
+    /** Reads the chat, as far as [messageId] where given (happy-cluster's §5). */
+    open suspend fun markRead(agentId: String, messageId: String? = null) {
+        call("POST", "/v0/agents/${escape(agentId)}/read", buildJsonObject { messageId?.let { put("messageId", it) } })
     }
 
     /** A failed turn run again: the failure's message, now carrying its resolution. */

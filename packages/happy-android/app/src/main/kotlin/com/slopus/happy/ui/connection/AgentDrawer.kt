@@ -1,6 +1,8 @@
 package com.slopus.happy.ui.connection
 
 import com.slopus.happy.ui.spaces.openSpace
+import com.slopus.happy.ui.layout.LocalWindowLayout
+import com.slopus.happy.ui.layout.contentMaxWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,7 +85,7 @@ data class AgentDrawerItems(val places: List<AgentFeedRow>) {
     companion object {
         const val HOME = "home"
 
-        private val order = listOf(MainPanelKey.FEED, MainPanelKey.ARTIFACTS, MainPanelKey.PLUGINS, MainPanelKey.PIPELINES)
+        private val order = listOf(MainPanelKey.INBOX, MainPanelKey.FEED, MainPanelKey.ARTIFACTS, MainPanelKey.PLUGINS, MainPanelKey.PIPELINES)
 
         fun of(feed: AgentFeed): AgentDrawerItems {
             val places = feed.places()
@@ -126,8 +128,8 @@ fun AgentFeed.withoutPlaces(): AgentFeed {
         if (section == AgentFeedSection.Places || section == AgentFeedSection.Spaces) continue
         out += row
     }
-    // A heading with nothing under it goes.
-    val kept = out.filterIndexed { i, row -> row !is AgentFeedRow.Section || out.getOrNull(i + 1).let { it != null && it !is AgentFeedRow.Section } }
+    // A heading with nothing under it goes, but for one whose + makes the first (Channels, Direct messages, Bots).
+    val kept = out.filterIndexed { i, row -> row !is AgentFeedRow.Section || row.section.actionable || out.getOrNull(i + 1).let { it != null && it !is AgentFeedRow.Section } }
     return copy(rows = kept)
 }
 
@@ -183,11 +185,11 @@ fun AgentDrawer(
                 for (row in items.places) {
                     if (row is AgentFeedRow.OpenSpace) continue
                     val key = row.panelKey() ?: continue
-                    DrawerItem(placeName(row), { PlaceMark(row) }, selected == key, key, { onPlace(row) }, count = (row as? AgentFeedRow.Feed)?.unread?.takeIf { it > 0 })
+                    DrawerItem(placeName(row), { PlaceMark(row) }, selected == key, key, { onPlace(row) }, count = ((row as? AgentFeedRow.Feed)?.unread ?: (row as? AgentFeedRow.Inbox)?.unread)?.takeIf { it > 0 })
                 }
                 val shortcuts = items.places.filterIsInstance<AgentFeedRow.OpenSpace>()
                 if (shortcuts.isNotEmpty()) {
-                    com.slopus.happy.ui.messaging.MessagingSectionTitle(AgentFeedSection.Spaces, Modifier.padding(top = AgentHomeSpec.cardGap))
+                    HomeSectionTitle(AgentFeedSection.Spaces, adds = null, modifier = Modifier.contentMaxWidth(LocalWindowLayout.current).padding(top = AgentHomeSpec.cardGap))
                 }
                 for (row in shortcuts) androidx.compose.runtime.key(row.id) {
                     val key = MainPanelKey.space(row.id)
@@ -290,6 +292,7 @@ private fun placeName(row: AgentFeedRow): String = when (row) {
     AgentFeedRow.Plugins -> stringResource(R.string.plugins_title)
     AgentFeedRow.Pipelines -> stringResource(R.string.pipelines_title)
     is AgentFeedRow.Feed -> stringResource(R.string.feed_title)
+    is AgentFeedRow.Inbox -> stringResource(R.string.tabs_inbox)
     else -> ""
 }
 

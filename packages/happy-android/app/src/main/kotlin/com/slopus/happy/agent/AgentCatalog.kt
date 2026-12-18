@@ -45,29 +45,21 @@ data class AgentCatalog(
     val loaded: Boolean = false,
     /** Whether this daemon's bootstrap provides the person's user settings. */
     val userSettingsSupported: Boolean = false,
-    /**
-     * The person's pinned tasks as the server last said (happy-cluster
-     * docs/pinned-tasks.md), the highest `revision` seen; null where the
-     * bootstrap carries none (a server without pins, a Happy Agent).
-     */
-    val taskPins: JsonObject? = null,
+    /** The person's reads of agent conversations by agent ID (§3.3): their unread mentions there. */
+    val conversationReads: Map<String, JsonObject> = emptyMap(),
 ) {
-    /** [taskPins] read; null where the server has no pins. */
-    fun pins(): TaskPins? = TaskPins.of(taskPins)
+    /** The person's reads ([ConversationRead]) by agent ID. */
+    fun reads(): Map<String, ConversationRead> = conversationReads.mapNotNull { (id, json) -> ConversationRead.of(json)?.let { id to it } }.toMap()
 
-    /** The server's whole pin state, kept when its `revision` is above the one here. */
-    fun withTaskPins(value: JsonElement?): AgentCatalog {
-        val pins = value as? JsonObject ?: return this
-        if (TaskPins.of(pins) == null || TaskPins.revisionOf(pins) <= TaskPins.revisionOf(taskPins)) return this
-        return copy(taskPins = pins)
-    }
-
-    /** Tasks an unpin or a group's deletion made here put back in Recent: their memberships' `returnedAt`, until the server's own comes. */
-    fun withReturned(returned: Map<String, Long>): AgentCatalog {
-        if (returned.isEmpty()) return this
-        val next = memberships.toMutableMap()
-        for ((taskId, at) in returned) next[taskId]?.let { next[taskId] = JsonObject(it + ("returnedAt" to JsonPrimitive(at))) }
-        return copy(memberships = next)
+    /**
+     * Reads as `GET /v0/conversation-reads` or an event gave them, over those
+     * held; a page read since [asOf] leaves alone any read an event changed meanwhile.
+     */
+    fun withReads(reads: List<JsonObject>, asOf: Map<String, JsonObject>? = null): AgentCatalog {
+        if (reads.isEmpty()) return this
+        val next = conversationReads.toMutableMap()
+        for (read in reads) read.string("agentId")?.let { id -> if (asOf == null || next[id] == asOf[id]) next[id] = read }
+        return copy(conversationReads = next)
     }
 
     /** A change to one setting made here: what it sets, its `mutationId`, and when the person made it. */
@@ -173,8 +165,7 @@ data class AgentCatalog(
             cursor = bootstrap.cursor?.takeIf { it.isNotEmpty() } ?: cursor,
             loaded = true,
             userSettingsSupported = bootstrap.userSettings != null,
-            // Only a higher revision replaces what an answer or event already brought.
-            taskPins = bootstrap.taskPins?.let { read -> if (TaskPins.revisionOf(taskPins) > TaskPins.revisionOf(read)) taskPins else read },
+            conversationReads = bootstrap.conversationReads?.mapNotNull { read -> read.string("agentId")?.let { it to read } }?.toMap().orEmpty(),
         )
     }
 
@@ -205,14 +196,13 @@ data class AgentCatalog(
 
     /**
      * The agent of a draft task still as it was made (happy-cluster's rule for
-     * the one `POST /v0/tasks` reuses): unnamed, nothing sent, in no pin group.
+     * the one `POST /v0/tasks` reuses): unnamed, nothing sent.
      * Compose opens it rather than making another.
      */
     fun emptyDraftAgent(): String? = tasks.values.filter { task ->
         val agent = (task["agent"] as? JsonObject)?.string("id")?.let(agents::get) ?: task["agent"] as? JsonObject
         task.string("id") in memberships && (task["draft"] as? JsonPrimitive)?.content == "true" && !task.isArchived() &&
             task.string("name").let { it == null || it == DRAFT_NAME } &&
-            task.string("id") !in pins()?.pinned.orEmpty() &&
             (agent?.get("lastActivityAt") as? JsonPrimitive)?.content.let { it == null || it == (task["createdAt"] as? JsonPrimitive)?.content }
     }.maxByOrNull { (it["createdAt"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0 }?.let { (it["agent"] as? JsonObject)?.string("id") }
 
@@ -326,8 +316,7 @@ data class AgentCatalog(
                 val taskId = (data["membership"] as? JsonObject)?.string("taskId")
                 Applied(if (taskId == null) moved else moved.copy(memberships = memberships - taskId))
             }
-            // The whole state each time; the highest revision wins (pinned-tasks.md, "Events").
-            "task_pins.updated" -> Applied(moved.withTaskPins(data["taskPins"]))
+            "conversation.read.updated" -> Applied((data["read"] as? JsonObject)?.let { moved.withReads(listOf(it)) } ?: moved)
             // Standalone, the whole profile comes; a team's is only who changed ([withProfile] when read).
             "profile.updated" -> Applied((data["profile"] as? JsonObject)?.let(moved::withProfile) ?: moved)
             // A whole setting, not a version-chained diff: the greater version wins.

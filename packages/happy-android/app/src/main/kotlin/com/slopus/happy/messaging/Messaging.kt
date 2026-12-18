@@ -7,6 +7,7 @@ import com.slopus.happy.chat.long
 import com.slopus.happy.chat.obj
 import com.slopus.happy.chat.str
 import com.slopus.happy.chat.strings
+import com.slopus.happy.conversation.Reactions
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
@@ -156,6 +157,8 @@ data class ReadState(
     val mentions: Int = 0,
     val markedUnread: Boolean = false,
     val updatedAt: Long = 0,
+    /** The reader's oldest unread mention here, where the channel opens while it has one; null when none. */
+    val firstMentionId: String? = null,
 ) {
     /** Unread either way: a count, or marked. A count beats the dot. */
     val isUnread: Boolean get() = unread > 0 || markedUnread
@@ -172,6 +175,7 @@ data class ReadState(
                 mentions = (o["mentions"].long ?: 0).toInt().coerceIn(0, CAP),
                 markedUnread = o["markedUnread"].bool == true,
                 updatedAt = o["updatedAt"].long ?: 0,
+                firstMentionId = o["firstMentionId"].str,
             )
         }
     }
@@ -213,6 +217,8 @@ data class ChannelMessage(
     val version: String? = null,
     val attachments: List<MessagingFile> = emptyList(),
     val service: ServiceMessage? = null,
+    /** Its emoji reactions (happy-cluster's §8); null where the server sent none, as an event's copy. */
+    val reactions: Reactions? = null,
 ) {
     val isService: Boolean get() = service != null
 
@@ -233,6 +239,7 @@ data class ChannelMessage(
                 version = versionOf(o["version"]),
                 attachments = o["attachments"].arr.orEmpty().mapNotNull(MessagingFile::parse).take(MAX_MESSAGING_FILES),
                 service = if (o["kind"].str == "service") ServiceMessage.parse(o["service"]) else null,
+                reactions = Reactions.of(o),
             )
         }
     }

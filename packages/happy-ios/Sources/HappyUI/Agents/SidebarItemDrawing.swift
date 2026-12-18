@@ -77,6 +77,11 @@ struct SidebarItemDrawing: Drawing, Equatable {
             if row.collapsed != nil, let glyph = frame.chevronGlyph {
                 Self.drawGlyph(chevron(GroupedSidebarMetrics.headingGlyph), color: UIColor(Palette.settingsSecondary), in: glyph)
             }
+            if let add = frame.add {
+                let side = GroupedSidebarMetrics.headingAddGlyph
+                Self.drawGlyph(glyph("add", size: side), color: UIColor(Palette.settingsSecondary),
+                               in: CGRect(x: add.midX - side / 2, y: add.midY - side / 2, width: side, height: side))
+            }
             return
         default:
             break
@@ -90,7 +95,7 @@ struct SidebarItemDrawing: Drawing, Equatable {
         }
         if let box = frame.lineChanges {
             if row.isDraft { SidebarLineChanges.drawDraft(in: box, scale: displayScale) }
-            else if case .count = row.badge { MessagingBadge.draw(row.badge, in: box, scale: displayScale) }
+            else if row.badge.isCapsule { MessagingBadge.draw(row.badge, in: box, scale: displayScale) }
             else if let count = row.count { SidebarLineChanges.draw(count: count, in: box, scale: displayScale) }
             else { SidebarLineChanges.draw(row.lineChanges, in: box, scale: displayScale) }
         }

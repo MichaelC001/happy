@@ -111,7 +111,9 @@ public enum Search {
             return row.agentId.map { "agent:\($0)" }
         case .space:
             if row.targetKind == "surface", let id = row.targetId { return row.surfaceType == "document" ? "document:\(id)" : "surface:\(id)" }
-            if ["task", "bot", "agent"].contains(row.targetKind ?? ""), let agentId = row.agentId { return "agent:\(agentId)" }
+            if ["task", "bot", "agent", "automaton"].contains(row.targetKind ?? ""), let agentId = row.agentId { return "agent:\(agentId)" }
+            // A channel is its own, wherever it is filed.
+            if row.targetKind == MessagingRows.channelKind, let id = row.targetId { return "channel:\(id)" }
             return row.id
         default:
             return nil

@@ -119,6 +119,23 @@ extension AgentClient {
         return try await messagingValue(MessagingWire.MessagePage.self, "GET", "/channels/\(Self.escape(id))/messages?" + query.joined(separator: "&"))
     }
 
+    /// The reader's own `emoji` on a channel's message, added or taken back.
+    public func channelReact(_ channelId: String, messageId: String, emoji: String, on: Bool) async throws -> ReactionsAnswer {
+        try await messagingValue(ReactionsAnswer.self, on ? "PUT" : "DELETE",
+                                 "/channels/\(Self.escape(channelId))/messages/\(Self.escape(messageId))/reactions/\(Self.escape(emoji))")
+    }
+
+    /// A channel message's reactions read again (an event was missed).
+    public func channelReactions(_ channelId: String, messageId: String) async throws -> ReactionsAnswer {
+        try await messagingValue(ReactionsAnswer.self, "GET", "/channels/\(Self.escape(channelId))/messages/\(Self.escape(messageId))/reactions")
+    }
+
+    /// The message and the ones around it, paged on with its cursors; 404
+    /// when it isn't in the channel (a deleted one keeps its place).
+    public func channelMessages(_ id: String, aroundId: String, limit: Int) async throws -> MessagingWire.MessagePage {
+        try await messagingValue(MessagingWire.MessagePage.self, "GET", "/channels/\(Self.escape(id))/messages?limit=\(limit)&aroundId=\(Self.escape(aroundId))")
+    }
+
     /// Sends a message under the client's own `id`, so a retry after a lost
     /// answer is the same message.
     public func postMessage(_ channelId: String, id: String, text: String, mentions: [String], attachments: [MessagingWire.AttachmentRef], mutationId: String) async throws -> MessagingWire.Message {

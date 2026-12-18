@@ -53,6 +53,38 @@ extension Strings {
         public static var startingChat: String { localized("session.startingChat", "Starting a new chat…") }
         /// EmptyMessages.tsx (not in en.ts)
         public static let noMessages = "No messages yet"
+        /// A link to a message that is deleted, or isn't this person's to
+        /// read: desktop's banner (not in en.ts).
+        public static let messageUnavailable = "This message isn’t available"
+        /// A message's reactions, as VoiceOver reads them after it (not in en.ts).
+        public static func reactions(_ list: String) -> String { "Reactions: \(list)" }
+        /// The lift menu's quick reactions, and a chip's action (not in en.ts).
+        public static func react(_ emoji: String) -> String { "React with \(emoji)" }
+        public static let reactionFailed = "Couldn’t react"
+        /// Who has seen the reader's newest message (not in en.ts; Android's
+        /// conversation_seen_by_one and _many).
+        public static let seen = "Seen"
+        public static func seenBy(_ name: String, when: String?) -> String { when.map { "Seen by \(name) · \($0)" } ?? "Seen by \(name)" }
+        public static func seenByMany(_ name: String, others: Int) -> String { others == 1 ? "Seen by \(name) and 1 other" : "Seen by \(name) and \(others) others" }
+        /// Who else is typing, in the header (not in en.ts): nil for nobody.
+        public static func typing(_ names: [String]) -> String? {
+            switch names.count {
+            case 0: nil
+            case 1: "\(names[0]) is typing…"
+            case 2: "\(names[0]) and \(names[1]) are typing…"
+            default: "\(names[0]) and \(names.count - 1) others are typing…"
+            }
+        }
+        /// The pinned-message bar and its list (not in en.ts).
+        public static let pinnedMessage = "Pinned message"
+        public static func pinnedOf(_ index: Int, _ count: Int) -> String { "Pinned message \(index) of \(count)" }
+        public static func pinnedMessages(_ count: Int) -> String { count == 1 ? "1 pinned message" : "\(count) pinned messages" }
+        public static let allPinnedMessages = "All pinned messages"
+        public static let pinnedAttachment = "Attachment"
+        public static let pinFailed = "Couldn’t pin"
+        public static let unpinFailed = "Couldn’t unpin"
+        public static let tooManyPins = "This conversation has 50 pinned messages, the most it can have. Unpin one first."
+        public static let tooManyReactions = "That message has as many reactions as it can take."
         /// EmptyMessages.tsx (not in en.ts)
         public static func created(_ time: String) -> String { "Created \(time)" }
         /// RigActivityBar.tsx (not in en.ts): "2 agents", "1 +3 queued tasks".

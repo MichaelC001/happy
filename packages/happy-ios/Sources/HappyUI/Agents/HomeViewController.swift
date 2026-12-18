@@ -22,10 +22,10 @@ final class HomeViewController: UIViewController {
     private let fixedAgentConnection: String?
     let sidebar = SidebarList()
     private let empty = EmptyView()
-    private var session: Session?
+    private(set) var session: Session?
     private var accountsObservation: AccountsObservation?
     private var snapshot = Snapshot()
-    private var agentHome = HomeSnapshot()
+    private(set) var agentHome = HomeSnapshot()
     /// The computer's last snapshot as it came, before this phone's
     /// subtask highlighting (`LocalSettings.highlightsSubtasks`) is laid on.
     private var connectionHome = HomeSnapshot()
@@ -98,7 +98,9 @@ final class HomeViewController: UIViewController {
     }
 
     /// The rows home's list draws.
-    private func listed(_ rows: [Row]) -> [Row] { placesInDrawer ? Drawer.home(rows) : rows }
+    private func listed(_ rows: [Row]) -> [Row] {
+        placesInDrawer ? Drawer.home(rows) : rows
+    }
 
     /// Home's rows as last derived, for the drawer opening before the next change.
     var rows: [Row] { snapshot.rows }
@@ -154,12 +156,11 @@ final class HomeViewController: UIViewController {
         }
         sidebar.preview = { [weak self] row in self?.preview(for: row) }
         sidebar.onOpenPreview = { [weak self] row in self?.open(row, animated: false) }
-        sidebar.menu = { [weak self] row in self?.messagingMenu(row) }
         sidebar.onReorder = { [weak self] move in self?.reorder(move) }
         sidebar.onSwipe = { [weak self] row in self?.swiped(row) }
-        sidebar.menu = { [weak self] row in self?.pinMenu(for: row) }
+        sidebar.menu = { [weak self] row in self?.messagingMenu(row) }
         sidebar.spaceRemoval = { [weak self] row in self?.spaceRemoval(row) }
-        sidebar.onFold = { [weak self] row in self?.fold(row) }
+        sidebar.onAdd = { [weak self] row in self?.add(row) }
         sidebar.onWillBeginDragging = { [weak self] in self?.listWillBeginDragging() }
         sidebar.onScroll = { [weak self] in self?.listDidScroll() }
         sidebar.onMove = { [weak self] in self?.onListScroll?() }
@@ -289,15 +290,21 @@ final class HomeViewController: UIViewController {
         // redo): a link on its way back says so in the title alone.
         let notice = snapshot.error.map { $0.isEmpty ? Strings.refused : $0 }
         // Prioritizing being off is Settings' business: home says nothing of it.
-        sidebar.notice = notice
+        // The server has no row to open yet when creation itself failed.
+        // The same account outbox can retry it even after an app restart.
+        sidebar.onRetryNotice = nil
+        if notice == nil, let session, session.isCloud, let pending = connectionHome.pendingSend {
+            sidebar.notice = pending.failed ? Strings.sendFailed : Strings.queuedMessage
+            if pending.failed {
+                sidebar.onRetryNotice = { [weak self, weak session] in
+                    guard let self, let session, self.session === session,
+                          self.connectionHome.pendingSend == pending else { return }
+                    Task { try? await session.engine.retryMessage(pending.id) }
+                }
+            }
+        } else { sidebar.notice = notice }
         view.setNeedsLayout()
     }
-
-    /// The engine pins go through, while home shows a server with pins.
-    var pinsEngine: SyncEngine? { agentHome.taskPins != nil ? session?.engine : nil }
-
-    /// The person's pins as home shows them now.
-    var taskPins: TaskPins? { agentHome.taskPins }
 
     // MARK: Moving and archiving
 
@@ -346,7 +353,8 @@ final class HomeViewController: UIViewController {
                 servesSearch = serves
                 guard serves else { return }
             }
-            guard !Task.isCancelled, let answer = try? await client.search(typed), !Task.isCancelled, search?.query == query else { return }
+            let v2 = session?.home.serves("searchV2") == true
+            guard !Task.isCancelled, let answer = try? await client.search(typed, v2: v2), !Task.isCancelled, search?.query == query else { return }
             search?.remote = (query, answer.results)
             showResults()
             readPeople(answer.results, client: client)
@@ -488,7 +496,7 @@ final class HomeViewController: UIViewController {
         let names = searchNames()
         let servesSpaces = session?.snapshot.references.servesSpaces == true
         let remote = (answer ?? []).filter { $0.type != "space" || servesSpaces }.compactMap { result in HappyCore.Search.shown(result, names: names).map { (result: result, shown: $0) } }
-        let fused = HappyCore.Search.found(local: local.map(\.key), remote: remote.map { ($0.result.key, $0.result.rank) })
+        let fused = HappyCore.Search.found(local: local.map(\.key), remote: remote.map { (HappyCore.Search.fusionKey($0.result), $0.result.rank) })
         var rows: [Row] = []
         var runs: [String: () -> Void] = [:]
         for one in fused {
@@ -566,7 +574,7 @@ final class HomeViewController: UIViewController {
         for row in snapshot.allRows where row.targetKind != "surface" {
             if let agentId = row.agentId, conversations[agentId] == nil { conversations[agentId] = row.label }
         }
-        return HappyCore.Search.Names(surfaces: named, artifacts: titles, conversations: conversations)
+        return HappyCore.Search.Names(surfaces: named, artifacts: titles, conversations: conversations, v2: session?.home.serves("searchV2") == true)
     }
 
     /// A sidebar row's glyph among the results, as the computer's result
@@ -593,6 +601,11 @@ final class HomeViewController: UIViewController {
         case .conversation(let agentId, let title):
             session.warm.tap(agentId)
             show(ChatViewController(session: session, agentId: agentId, title: title.isEmpty ? Strings.untitledSession : title, spaceId: nil, intro: nil), for: row)
+        case .message(let agentId, let messageId, let title):
+            session.warm.tap(agentId)
+            show(ChatViewController(session: session, agentId: agentId, title: title, spaceId: nil, intro: nil, focusing: messageId), for: row)
+        case .channel(let id, let title):
+            show(ChannelViewController(session: session, channelId: id, title: title), for: row)
         case .surface(let id, let type, let name):
             openSurface(AgentWire.Surface(id: id, type: type, name: name), row: row)
         case .space(let id, let preview, let title):
@@ -767,6 +780,7 @@ final class HomeViewController: UIViewController {
         if shown is PluginsViewController { return rows.first { $0.targetKind == "plugins" }?.id }
         if shown is PipelinesViewController { return rows.first { $0.targetKind == "pipelines" }?.id }
         if shown is FeedViewController { return rows.first { $0.targetKind == "feed" }?.id }
+        if shown is InboxViewController { return rows.first { $0.targetKind == "inbox" }?.id }
         if let channel = shown as? ChannelViewController { return MessagingRows.rowId(channel.channelId) }
         return nil
     }
@@ -792,9 +806,7 @@ final class HomeViewController: UIViewController {
         switch row.kind {
         case .space where row.targetKind == MessagingRows.channelKind:
             guard let id = row.targetId else { return }
-            show(ChannelViewController(session: session, channelId: id, title: MessagingRows.screenTitle(row)), for: row, animated: animated)
-        case .space where row.targetKind == MessagingRows.actionKind:
-            openMessagingAction(row, session: session)
+            show(ChannelViewController(session: session, channelId: id, title: MessagingRows.screenTitle(row), focusing: row.mentionAt?.messageId), for: row, animated: animated)
         case .space where row.targetKind == "project" || row.targetKind == "workspace":
             // A folder opens nothing: its sessions are listed under it.
             break
@@ -816,21 +828,39 @@ final class HomeViewController: UIViewController {
         case .create:
             makeNewWork()
         case .space, .session:
-            guard let agentId = row.agentId else { return }
+            guard var agentId = row.agentId else { return }
             sidebar.selectedRowId = row.id
+            // Mentioned there: it opens on the mention, in whichever of the
+            // task's conversations it is.
+            let mention = row.mentionAt
+            if let mentioned = mention?.agentId { agentId = mentioned }
             session.warm.tap(agentId)
             let space = row.spaceId.flatMap { id in snapshotSpace(id) }
-            let chat = ChatViewController(session: session, agentId: agentId, title: row.label, spaceId: row.spaceId, intro: space)
+            let chat = ChatViewController(session: session, agentId: agentId, title: agentId == row.agentId ? row.label : "", spaceId: row.spaceId, intro: space,
+                                          focusing: mention?.messageId)
             show(chat, for: row, animated: animated)
         default:
             break
         }
     }
 
-    private func openMessagingAction(_ row: Row, session: Session) {
+    /// A heading's "+": new work of its kind, or Happy Messaging's own.
+    func add(_ row: Row) {
+        guard let session, let add = row.add else { return }
+        switch add {
+        case .task: makeNewWork()
+        case .bot:
+            // People don't make bots here: the Chief of Staff does, asked in its conversation.
+            guard let host = parent ?? navigationController?.topViewController else { return }
+            ChiefOfStaffAsk.open(.newBot, session: session, from: host)
+        case .channel, .directMessage: openMessagingAction(add, row: row, session: session)
+        }
+    }
+
+    private func openMessagingAction(_ add: SectionAdd, row: Row, session: Session) {
         guard let host = parent ?? navigationController?.topViewController else { return }
-        switch row.id {
-        case MessagingRows.addChannel:
+        switch add {
+        case .channel:
             let browse = { [weak self] in self?.show(BrowseChannelsViewController(session: session), for: row, animated: true) }
             if session.gate.allows(.messagingChannelsCreate) {
                 let sheet = UIAlertController(title: Strings.Messaging.addChannels, message: nil, preferredStyle: .actionSheet)
@@ -842,7 +872,7 @@ final class HomeViewController: UIViewController {
             } else {
                 browse()
             }
-        case MessagingRows.newMessage:
+        case .directMessage:
             let picker = PeoplePickerViewController(session: session, title: Strings.Messaging.pickPeople, action: Strings.Messaging.start,
                                                     maximum: 8) { _ in }
             picker.openChannel = { ids in
@@ -933,6 +963,7 @@ final class HomeViewController: UIViewController {
         case "plugins": return PluginsViewController(session: session)
         case "pipelines": return PipelinesViewController(session: session)
         case "feed": return FeedViewController(session: session)
+        case "inbox": return InboxViewController(session: session)
         default: return nil
         }
     }

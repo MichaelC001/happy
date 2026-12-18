@@ -61,6 +61,8 @@ extension Strings {
         static let start = "Start"
         static let done = "Done"
         static let join = "Join"
+        /// A public channel read as a preview: its composer's place.
+        static func joinChannel(_ name: String) -> String { name.isEmpty ? "Join channel" : "Join #\(name)" }
         static let archive = "Archive channel"
         static let archiveConfirm = "Archive this channel?"
         static let archiveBody = "It leaves everyone’s list. Its messages are kept."
@@ -108,6 +110,10 @@ extension Strings {
         nonisolated static func unreadCount(_ count: Int, mentions: Bool) -> String {
             let words = count == 1 ? "1 unread message" : "\(MessagingRules.countText(count)) unread messages"
             return mentions ? words + ", mentioning you" : words
+        }
+
+        nonisolated static func mentionCount(_ count: Int) -> String {
+            count == 1 ? "1 mention of you" : "\(MessagingRules.countText(count)) mentions of you"
         }
 
         static func memberCount(_ count: Int) -> String { count == 1 ? "1 member" : "\(count) members" }
