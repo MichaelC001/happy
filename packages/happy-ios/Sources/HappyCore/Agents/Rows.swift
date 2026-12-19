@@ -68,6 +68,9 @@ public struct Row: Equatable, Sendable, Identifiable {
         case search, create, section, separator, widget, space, session
         /// Not the document's: a quick action or a setting search found.
         case result
+        /// The new sidebar's icons widget: its items as a grid of tiles
+        /// (`tiles`), one row for all of them (`SidebarArrangementRows`).
+        case tiles
     }
 
     /// The mark in a row's leading lane.
@@ -165,6 +168,10 @@ public struct Row: Equatable, Sendable, Identifiable {
     /// A draft task, nobody else's to see until its first message: the row
     /// says "Draft" where a count would stand.
     public var isDraft = false
+    /// A private task, its owner's alone for good (`private`).
+    public var isPrivate = false
+    /// A private task's self-destruct time (ms); nil for no timer.
+    public var selfDestructAt: Double?
     /// A channel's or DM's unread messages (`MessagingRules.badge`): a count
     /// at the row's end, or a dot in its trailing square.
     public var badge: MessagingRules.Badge = .none
@@ -177,6 +184,12 @@ public struct Row: Equatable, Sendable, Identifiable {
     /// mention's conversation (a subtask's, for a task; none for a
     /// channel's, which is its own) and message.
     public var mentionAt: MentionAt?
+    /// A Space or an automaton someone shared with the person, listed in
+    /// Recent (`Shares`): new until opened, with who shared it.
+    public var share: Shares.Entry?
+    /// The name of whoever shared it, as the team directory has it; nil
+    /// while unknown.
+    public var sharedByName: String?
     public struct MentionAt: Equatable, Sendable {
         public var agentId: String?
         public var messageId: String
@@ -185,6 +198,27 @@ public struct Row: Equatable, Sendable, Identifiable {
             self.messageId = messageId
         }
     }
+
+    /// Where the row stands in the new sidebar's shown space
+    /// (`SidebarArrangementRows`); nil outside it, and for a nested row.
+    public var arranged: Arranged?
+    public struct Arranged: Equatable, Sendable {
+        /// The item it stands for (`bot:<id>` …); nil for a widget's own
+        /// row: its tiles, or its empty place.
+        public var item: String?
+        /// The widget it is pinned in; nil in the recents.
+        public var widgetId: String?
+        /// The server placed it there; false for one drawn on top of the
+        /// recents until the server does.
+        public var placed: Bool
+        public init(item: String?, widgetId: String?, placed: Bool) {
+            self.item = item
+            self.widgetId = widgetId
+            self.placed = placed
+        }
+    }
+    /// An icons widget's items, as the tiles of its one row (`Kind.tiles`).
+    public var tiles: [Row] = []
 
     public init(id: String, nodeId: String, kind: Kind, depth: Int = 0, label: String, mark: Mark = .none, status: Status = .none, unread: Bool = false, collapsed: Bool? = nil, isHappy: Bool = false, agentId: String? = nil, workspaceId: String? = nil, spaceId: String? = nil, targetKind: String? = nil, isUntouchedSeedling: Bool = false) {
         self.id = id
@@ -331,6 +365,9 @@ public enum Rows {
     }
 
     /// A moment to its minute, so a change within the minute redraws nothing.
+    /// An automaton's glyph, in search and in Recent.
+    public static let automatonGlyph = "flash-outline"
+
     static func minute(_ ms: Double) -> Double { (ms / 60_000).rounded(.down) * 60_000 }
 
     static func sessionTree(_ agents: [AgentWire.Agent]) -> [SidebarDocumentEdits.SessionTree] {

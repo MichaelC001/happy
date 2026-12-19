@@ -42,6 +42,7 @@ import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.toRoute
 import com.slopus.happy.AppGraph
 import com.slopus.happy.R
@@ -304,6 +305,7 @@ internal fun AgentSession.makeConversation(
     initialChoice = initialChoice,
     makesBots = makesBots,
     draftTask = draftTask,
+    privateTasks = { privateTasksAvailable.value },
     onTaskCreated = { answer ->
         created()
         answer["task"].obj?.let { upsertTask(it, answer["membership"].obj) }
@@ -577,6 +579,24 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
     // Still a draft task: private, its agent unstarted, until its first message publishes it.
     val draft by remember(session, conversation) { session.catalog.map { it.isDraft(conversation.agentId) }.distinctUntilChanged() }
         .collectAsStateWithLifecycle(session.catalog.value.isDraft(conversation.agentId))
+    // The task this chat is, as the catalog has it: a draft opened empty is new work still, Private as the
+    // computer has it; a private one deleted for good (its owner elsewhere, or its timer) closes the chat.
+    val taskJson by remember(session, conversation) { session.catalog.map { it.taskOf(conversation.agentId) }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(session.catalog.value.taskOf(conversation.agentId))
+    LaunchedEffect(conversation, taskJson) {
+        val known = taskJson
+        conversation.followDraft(known?.string("id"), known?.let { session.catalog.value.isDraft(conversation.agentId) }, session.catalog.value.isPrivate(known))
+    }
+    val wasPrivate = remember(conversation) { booleanArrayOf(false) }
+    // Closed once it is on top again: its agent page over it goes first.
+    val top by nav.currentBackStackEntryAsState()
+    LaunchedEffect(taskJson, top?.id) {
+        if (session.catalog.value.isPrivate(taskJson)) wasPrivate[0] = true
+        else if (taskJson == null && wasPrivate[0] && top?.id == entry.id) {
+            wasPrivate[0] = false
+            nav.popBackStack()
+        }
+    }
     // Pipelines uninstalled for the account: a run's card is only read, opening nothing.
     val spacesAvailable by session.spacesAvailable.collectAsStateWithLifecycle()
     val pipelinesOff by session.pipelinesTurnedOff.collectAsStateWithLifecycle()
@@ -606,17 +626,9 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
     val typing = remember(session, conversation) { agentTyping(session, conversation.agentId, scope) }
     if (features.typing) LaunchedEffect(typing) { typing.follow() }
     val typers by typing.typing.collectAsStateWithLifecycle()
-    val reads = remember(session, conversation) { agentReads(session, conversation.agentId) }
-    if (features.reads) LaunchedEffect(reads) { reads.follow() }
-    val readList by reads.reads.collectAsStateWithLifecycle()
-    val mine = newestOwn(state.rows, self)
-    val seen = remember(readList, mine?.messageId, self, state.rows) {
-        // Where each message stands among those held, newer larger: the rows are newest first.
-        val rows = state.rows
-        val place = HashMap<String, Int>()
-        rows.forEachIndexed { index, row -> row.messageId?.let { id -> place.putIfAbsent(id, rows.size - index) } }
-        com.slopus.happy.conversation.SeenBy.of(readList, self, mine?.messageId, mine?.createdAt ?: 0, order = place::get)
-    }
+    val receiptBoard = remember(session, conversation) { agentReceipts(session, conversation.agentId) }
+    val receipts = rememberReceipts(receiptBoard, features.readReceipts, state.rows)
+    var readsOf by remember(conversation) { mutableStateOf<String?>(null) }
     // A command's artwork is read and kept as the agent's other pictures are.
     ProvideLinks(links) { androidx.compose.runtime.CompositionLocalProvider(LocalPreviews provides previews, com.slopus.happy.ui.connection.LocalAgentPictures provides session.pictures, LocalConversationFeatures provides features) { com.slopus.happy.ui.references.ProvideBusyLinks(references, session.references) {
         ConversationScreen(
@@ -626,14 +638,18 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
             roleCanCompose = permissions.canWrite,
             // Opened at a message, it opens there and not where the reader left it.
             place = remember(conversation) { if (route.messageId == null) TranscriptPlace(session.scrollPlaces, conversation.agentId) else null },
-            viewers = { ViewersSlot(session, ViewerTarget.agent(conversation.agentId)) },
-            seen = seen,
+            viewers = {
+                ViewersSlot(session, ViewerTarget.agent(conversation.agentId))
+                com.slopus.happy.ui.shares.AutomatonBarActions(session, conversation.agentId)
+            },
+            receipts = receipts,
             typing = remember(typers, you, someone) { typers.map { reactorNames(session, you, someone)(com.slopus.happy.conversation.Reactor(false, it)) } },
             pinned = { PinnedBar(pinList, remember(conversation, you, someone) { PinActions({ id -> if (features.messageWindow) conversation.goTo(id) }, pinAuthors(session, you, someone)) }) },
             people = people,
             self = self,
             draft = draft,
             task = task,
+            privateTask = session.catalog.value.isPrivate(taskJson),
             link = link,
             usage = usage,
             onRefreshUsage = session.usage::refresh,
@@ -666,12 +682,14 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
                     onLoadOlder = { retry -> conversation.loadOlder(retry) },
                     onLoadNewer = conversation::loadNewer,
                     onJumpToLatest = conversation::jumpToLatest,
-                    messageExtras = { messageId, _ ->
+                    messageExtras = { messageId, own ->
                         val link = if (LocalConversationFeatures.current.messageWindow) copyLinkAction(HappyLink.Message(HappyLink.MessagePlace.Agent(conversation.agentId), messageId), ConversationScreenTags.MENU_COPY_LINK) else null
                         val pin = pinAction(messageId, pinList, ConversationScreenTags.MENU_PIN, setPinned)
+                        val info = receiptsInfo(receiptBoard, messageId, own) { readsOf = it }
                         val reactions = liftReactions(messageId, conversation::reactionsOf, conversation::toggleReaction)
-                        if (link == null && pin == null && reactions == null) null else com.slopus.happy.ui.chat.LiftExtras(listOfNotNull(link, pin), reactions)
+                        if (link == null && pin == null && info == null && reactions == null) null else com.slopus.happy.ui.chat.LiftExtras(listOfNotNull(link, pin, info), reactions)
                     },
+                    onOwnShown = receiptBoard::show,
                     reactions = if (features.reactions) ReactionActions(conversation::toggleReaction, reactorNames(session, you, someone)) else null,
                     onOpenArtifact = { row -> nav.openArtifact(route.connectionId, row.ref) },
                     onOpenSpace = if (!spacesAvailable) null else { result ->
@@ -724,6 +742,9 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
             },
         )
     } } }
+    readsOf?.let { messageId ->
+        ReadBySheet(receiptBoard, messageId, remember(session, you, someone) { val names = reactorNames(session, you, someone); { id: String -> names(com.slopus.happy.conversation.Reactor(false, id)) } }) { readsOf = null }
+    }
     state.alert?.let { problemText(it) }?.let {
         val title = stringResource(R.string.common_error)
         val ok = stringResource(R.string.common_ok)

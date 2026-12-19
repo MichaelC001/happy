@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -137,18 +138,27 @@ import kotlinx.serialization.Serializable
  * new account: home and Settings follow [AppGraph.openAccount].
  */
 @Composable
-fun HappyApp(graph: AppGraph, onNavigationReady: (NavHostController) -> Unit = {}, onDarkThemeChange: (Boolean) -> Unit = {}) {
-    val theme by graph.localSettings.themePreference.collectAsStateWithLifecycle()
+fun HappyApp(
+    graph: AppGraph,
+    onNavigationReady: (NavHostController) -> Unit = {},
+    onDarkThemeChange: (Boolean) -> Unit = {},
+    onWindowBackground: (Color) -> Unit = {},
+) {
+    val theme by graph.theme.resolution.collectAsStateWithLifecycle()
     val language by graph.language.language.collectAsStateWithLifecycle()
     val settings by graph.settings.settings.collectAsStateWithLifecycle()
     val animatedAvatars by graph.liveAvatars.enabled.collectAsStateWithLifecycle()
     val subtasksHighlighted by graph.subtasksHighlighted.enabled.collectAsStateWithLifecycle()
 
     // Avatar.tsx reads the avatar settings everywhere: the chat header and Settings as well as Home.
-    LocalizedContent(language.locale) { HappyTheme(preference = theme) { ProvideAvatarSettings(settings) { CompositionLocalProvider(LocalAnimatedAvatars provides animatedAvatars, com.slopus.happy.ui.connection.LocalSubtasksHighlighted provides subtasksHighlighted) {
+    LocalizedContent(language.locale) { HappyTheme(preference = theme.preference, custom = theme.theme) { ProvideAvatarSettings(settings) { CompositionLocalProvider(LocalAnimatedAvatars provides animatedAvatars, com.slopus.happy.ui.connection.LocalSubtasksHighlighted provides subtasksHighlighted) {
         val dark = HappyTheme.colors.dark
+        val window = HappyTheme.colors.grouped.background
         // In the frame that composes it, before that frame is drawn: the window's colour is the theme's from the first frame.
-        SideEffect { onDarkThemeChange(dark) }
+        SideEffect {
+            onDarkThemeChange(dark)
+            onWindowBackground(window)
+        }
 
         val open by graph.openAccount.collectAsStateWithLifecycle()
         val agent = (open as? OpenAccount.Agent)?.id
@@ -458,13 +468,16 @@ private fun Server(graph: AppGraph, nav: NavHostController) {
  * ([AnalyticsReasons.relaySignIn]). Only a key that isn't one, or one the
  * server refused, says to check the key: happy-app said so for every
  * failure, which sent people retyping a right key while offline or while
- * the server failed.
+ * the server failed. Neither blames the server: they are said about the
+ * connection.
  */
 @StringRes
 internal fun restoreFailureMessage(error: SignInError): Int = when (error) {
     SignInError.InvalidToken, SignInError.Rejected -> R.string.connect_invalid_secret_key
-    SignInError.Unreachable -> R.string.errors_network_error
-    SignInError.ServerError, SignInError.RateLimited, SignInError.InvalidResponse -> R.string.errors_server_error
+    // Out of reach or a 5xx is said about the connection, never as the server's fault.
+    SignInError.Unreachable, SignInError.ServerError -> R.string.network_unknown
+    SignInError.RateLimited -> R.string.computer_sign_in_error_rate_limited
+    SignInError.InvalidResponse -> R.string.cloud_failed
     SignInError.StorageFailed -> R.string.errors_token_storage_failed
     else -> R.string.errors_unknown_error
 }
@@ -478,7 +491,9 @@ private fun RestoreManual(graph: AppGraph, nav: NavHostController) {
     val error = stringResource(R.string.common_error)
     val ok = stringResource(R.string.common_ok)
     val enterKey = stringResource(R.string.connect_enter_secret_key)
-    val messages = SignInError.entries.associateWith { stringResource(restoreFailureMessage(it)) }
+    // What the network is doing, where it says ([com.slopus.happy.ui.connection.networkProblem]).
+    val network = com.slopus.happy.ui.connection.networkProblem(R.string.network_unknown)
+    val messages = SignInError.entries.associateWith { restoreFailureMessage(it).let { text -> if (text == R.string.network_unknown) network else stringResource(text) } }
     com.slopus.happy.analytics.OnboardingStepShown(com.slopus.happy.analytics.OnboardingStep.RestoreAccount, surface = { graph.signInSurface() })
 
     RestoreManualScreen(

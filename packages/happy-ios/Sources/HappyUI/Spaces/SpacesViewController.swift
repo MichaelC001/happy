@@ -59,7 +59,7 @@ final class SpacesViewController: UIViewController, UISearchResultsUpdating {
             }
             return true
         })
-        registerForTraitChanges(UIView.textSizeTraits + [UITraitUserInterfaceStyle.self, UITraitDisplayScale.self]) { (self: Self, _) in self.update() }
+        registerForTraitChanges(UIView.textSizeTraits + [UITraitUserInterfaceStyle.self, ThemeTrait.self, UITraitDisplayScale.self]) { (self: Self, _) in self.update() }
         var offered = session.snapshot.references.servesSpaces
         access = session.watch { [weak self] snapshot in
             let enabled = snapshot.references.servesSpaces
@@ -134,6 +134,7 @@ final class SpacesViewController: UIViewController, UISearchResultsUpdating {
         input.scale = traitCollection.textEnvironment?.scale.multiplier ?? 1
         input.displayScale = max(1, traitCollection.displayScale)
         input.dark = traitCollection.userInterfaceStyle == .dark
+        input.theme = traitCollection.theme
         pipeline?.update { [input] in $0 = input }
     }
 
@@ -265,6 +266,9 @@ final class SpacesViewController: UIViewController, UISearchResultsUpdating {
             group.append(action(space, .fork(version: number), W.fork, W.forkPrompt))
             options.append(UIMenu(title: W.version(number, preview: preview), options: .displayInline, children: group))
         }
+        // Share… where the person may share it, and its link.
+        let shares = ShareActions.actions(.space(id), title: space.title, canShare: space.canShare, preview: space.publishedVersion == nil, session: session, from: self)
+        if !shares.isEmpty { options.append(UIMenu(options: .displayInline, children: shares)) }
         if let joined = space.joined {
             options.append(UIAction(title: joined ? W.leave : W.join) { [weak self] _ in self?.change(id) })
         }

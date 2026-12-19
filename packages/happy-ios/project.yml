@@ -118,7 +118,7 @@ targets:
           INFOPLIST_FILE: App/Info-Production.plist
           CODE_SIGN_ENTITLEMENTS: App/Happy-Production.entitlements
           HAPPY_GOOGLE_CLIENT: 902947412706-3a9fl74rsj3566r0a9i2310mgeu1qd09
-          CURRENT_PROJECT_VERSION: "196"
+          CURRENT_PROJECT_VERSION: "198"
   HappyMac:
     # Genuine AppKit/macOS SDK target. No UIKit, Catalyst or iPad binary.
     type: application
@@ -234,6 +234,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.slopus.happy.hosted-uikit-tests
+        INFOPLIST_KEY_NSPrincipalClass: HostedTestObserver
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/HappyUIKitTestHost.app/HappyUIKitTestHost"
         BUNDLE_LOADER: "$(TEST_HOST)"
   HappyChatHarness:

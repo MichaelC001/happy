@@ -58,8 +58,6 @@ import com.slopus.happy.R
 import com.slopus.happy.connection.TransportResponse
 import com.slopus.happy.conversation.Activity
 import com.slopus.happy.conversation.ConversationRow
-import com.slopus.happy.conversation.SeenReader
-import com.slopus.happy.conversation.withSeen
 import com.slopus.happy.conversation.messageId
 import com.slopus.happy.conversation.ConversationState
 import com.slopus.happy.conversation.ConversationViewing
@@ -112,6 +110,8 @@ object ConversationScreenTags {
     const val SCREEN = "conversation.screen"
     const val BAR = "conversation.bar"
     const val TITLE = "conversation.bar.title"
+    /** A private task's lock before the title. */
+    const val TITLE_LOCK = "conversation.bar.titleLock"
     /** The title and status together: a tap opens the agent page. */
     const val TITLE_BUTTON = "conversation.bar.titleButton"
     const val SUBTITLE = "conversation.bar.subtitle"
@@ -216,6 +216,8 @@ class ConversationScreenActions(
     val messageExtras: @Composable (messageId: String, own: Boolean) -> com.slopus.happy.ui.chat.LiftExtras? = { _, _ -> null },
     /** What reaction chips do; null where the server keeps no reactions. */
     val reactions: ReactionActions? = null,
+    /** The reader's own messages the server holds, on screen now: their receipts are asked for ([com.slopus.happy.conversation.ReceiptBoard.show]). */
+    val onOwnShown: (messageIds: List<String>) -> Unit = {},
 )
 
 /**
@@ -262,8 +264,8 @@ fun ConversationScreen(
     pinned: @Composable () -> Unit = {},
     /** The other people typing here by name ([com.slopus.happy.conversation.TypingBoard]), said in the bar's status line. */
     typing: List<String> = emptyList(),
-    /** Who has seen the reader's newest message ([com.slopus.happy.conversation.SeenBy]), said under it; null for nobody. */
-    seen: com.slopus.happy.conversation.SeenBy? = null,
+    /** The reader's own messages' read receipts (§5), their ticks; null where the server keeps none. */
+    receipts: com.slopus.happy.conversation.ReceiptsShown? = null,
     /** The team, in name order, whom an `@` in the composer can mention; [self], the reader, is never offered. */
     people: List<com.slopus.happy.agent.TeamUser> = emptyList(),
     self: String? = null,
@@ -275,6 +277,8 @@ fun ConversationScreen(
      * own agent is still archived. Null for no task's.
      */
     task: com.slopus.happy.agent.TaskAccess? = null,
+    /** A private task, its owner's alone: a lock by its title. */
+    privateTask: Boolean = false,
 ) {
     RecomposeProbe.mark(ConversationScreenTags.PROBE_SCREEN)
     val colors = HappyTheme.colors
@@ -328,7 +332,9 @@ fun ConversationScreen(
     // Every person's bubble here is a DM's ([peopleRows]): the reader's own at the end, another
     // member's at the start with their name and face.
     val someone = stringResource(R.string.messaging_someone)
-    val shownRows = remember(state.rows, self, people, someone, seen) { withSeen(peopleRows(state.rows, self, people, someone), seenRow(seen, people.associate { it.id to it.name }, someone)) }
+    val shownRows = remember(state.rows, self, people, someone, receipts) {
+        com.slopus.happy.conversation.withReceipts(peopleRows(state.rows, self, people, someone), receipts?.states, receipts?.enabled == true)
+    }
     val rows by rememberUpdatedState(shownRows)
     val pictureLabel = stringResource(R.string.conversation_picture)
     val videoLabel = stringResource(R.string.artifact_video)
@@ -467,11 +473,17 @@ fun ConversationScreen(
                         onBack = actions.onBack,
                         // The title opens the agent's page, as iOS's header capsule and Telegram's do.
                         onDetails = actions.onDetails,
-                        shown = state.created,
+                        // New work, a draft made at once included, is Back alone until its first send.
+                        shown = state.created && state.newWork == null,
                         running = running,
+                        locked = privateTask || state.newWork?.choice?.privacy?.private == true,
                         modifier = Modifier.liftBackdrop(lift, blur),
                     ) {
                         if (state.created) viewers()
+                        // New work's Shared | Private, where its server makes private tasks.
+                        state.newWork?.takeIf { it.privateTasks && it.choice.kind == com.slopus.happy.conversation.WorkKind.Task }?.let { work ->
+                            TaskModeSwitch(work.choice.private, enabled = !work.locked) { private -> actions.onChoiceChange(work.choice.copy(private = private)) }
+                        }
                         ConversationHeaderActions(state, actions, composes = roleCanCompose)
                     }
                     Box(Modifier.liftBackdrop(lift, blur)) { pinned() }
@@ -496,7 +508,7 @@ fun ConversationScreen(
                                 modifier = Modifier.padding(top = barFoot).keyboardPadding(keyboard, dockHeight),
                             )
                             // New work is asked in the middle instead. Read live: fading out under the first message, it says nothing.
-                            TranscriptPhase.Empty -> if (state.created && state.rows.isEmpty()) {
+                            TranscriptPhase.Empty -> if (state.created && state.rows.isEmpty() && state.newWork == null) {
                                 StatePage(
                                     title = null,
                                     body = stringResource(R.string.conversation_empty),
@@ -511,6 +523,7 @@ fun ConversationScreen(
                                 shownRows, state.hasMore, state.loadingOlder, state.olderFailed, listState, bubble, rowActions, actions.onLoadOlder, top, dockHeight, glass, keyboard, flight, folds, place,
                                 focus = state.focus,
                                 newer = if (state.newerHidden) NewerEnd(state.loadingNewer, actions.onLoadNewer) else null,
+                                onOwnShown = actions.onOwnShown.takeIf { receipts != null },
                             )
                         }
                     }
@@ -519,7 +532,7 @@ fun ConversationScreen(
                     // As last chosen, for the fade after it is made.
                     val last = remember { arrayOfNulls<NewWork>(1) }
                     (state.newWork?.also { last[0] = it } ?: last[0])?.let { shown ->
-                        NewWorkRoom(state.newWork != null, Modifier.riding(keyboard, 0.5f).padding(top = barFoot).keyboardPadding(keyboard, dockHeight), art = shown.choice.kind.art) {
+                        NewWorkRoom(state.newWork != null, Modifier.riding(keyboard, 0.5f).padding(top = barFoot).keyboardPadding(keyboard, dockHeight), art = shown.choice.art) {
                             NewWorkChoicePanel(shown, onChange = actions.onChoiceChange, onReturn = { nameReturns++ })
                         }
                     }
@@ -693,7 +706,24 @@ internal fun ConversationTranscript(
     focus: com.slopus.happy.conversation.MessageFocus? = null,
     /** The rows are a window around an older message: its newest end reads on. */
     newer: NewerEnd? = null,
+    /** Told the reader's own messages the server holds as they come on screen ([com.slopus.happy.conversation.ownCommitted]); null asks nothing. */
+    onOwnShown: ((List<String>) -> Unit)? = null,
 ) {
+    if (onOwnShown != null) {
+        val shown by rememberUpdatedState(onOwnShown)
+        // Each own committed message's ID by its row's key, made as the rows change and not as they scroll.
+        val own = remember(rows) {
+            rows.mapNotNull { row -> (row as? ConversationRow.User)?.takeIf { com.slopus.happy.conversation.ownCommitted(it) }?.let { it.key to it.messageId } }.toMap()
+        }
+        val current by rememberUpdatedState(own)
+        LaunchedEffect(listState) {
+            // Reads the index too, so a message committed while on screen is told.
+            androidx.compose.runtime.snapshotFlow {
+                val index = current
+                listState.layoutInfo.visibleItemsInfo.mapNotNull { index[it.key] }
+            }.collect { shown(it) }
+        }
+    }
     val nearOldest by remember {
         derivedStateOf {
             val info = listState.layoutInfo
@@ -916,11 +946,6 @@ internal fun activityLabel(activity: Activity?): String? = activity?.let {
 internal fun primaryActionOf(hasContent: Boolean, state: ConversationState): PrimaryAction =
     resolvePrimaryAction(hasContent = hasContent, showAbort = state.working, canAbort = state.created, blocked = false, disabled = false)
 
-/** [seen] as its row, each reader by name ([names], else [someone]). */
-internal fun seenRow(seen: com.slopus.happy.conversation.SeenBy?, names: Map<String, String>, someone: String): ConversationRow.Seen? = seen?.let {
-    ConversationRow.Seen("${it.messageId}:seen", it.messageId, it.readers.map { read -> SeenReader(read.userId, names[read.userId]?.takeIf(String::isNotBlank) ?: someone, read.seenAt) })
-}
-
 /**
  * [rows] with every person's message standing as it does in a DM ([ConversationRow.Person],
  * [com.slopus.happy.ui.chat.PeerSpec]): the reader's own at the end, another member's
@@ -934,10 +959,10 @@ internal fun peopleRows(rows: List<ConversationRow>, self: String?, people: List
     fun author(row: ConversationRow?): String? = (row as? ConversationRow.User)?.let { user ->
         if (self == null || user.author == null || user.author == self) "" else user.author
     }
-    // A message's reactions, and who has seen it, stand under it without parting its run.
+    // A message's reactions stand under it without parting its run.
     fun near(index: Int, step: Int): ConversationRow? {
         var at = index + step
-        while (rows.getOrNull(at).let { it is ConversationRow.ReactionBar || it is ConversationRow.Seen }) at += step
+        while (rows.getOrNull(at) is ConversationRow.ReactionBar) at += step
         return rows.getOrNull(at)
     }
     return rows.mapIndexed { index, row ->

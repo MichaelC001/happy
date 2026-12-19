@@ -116,7 +116,7 @@ private actor GroupedHomeTransport: AgentTransport {
 
     /// `GET /v0/health`'s answer, which the bootstrap carries too.
     private func health() -> [String: Any] {
-        var health: [String: Any] = ["ready": true, "version": ["protocol": 27], "capabilities": ["sidebarOperations": true, "taskDrafts": taskDrafts]]
+        var health: [String: Any] = ["ready": true, "version": ["protocol": 27], "capabilities": ["sidebarOperations": true, "taskDrafts": taskDrafts, "sidebarLayout": sidebar != nil]]
         if shareLinks || linkChips { health["instanceId"] = Self.instanceId }
         return health
     }
@@ -124,7 +124,7 @@ private actor GroupedHomeTransport: AgentTransport {
     private func desktop() -> [String: Any] {
         [
             "cursor": "c1", "health": health(), "profile": ["userId": NSNull()],
-            "userSettings": [],
+            "userSettings": userSettings,
             "bots": lengthened(bots), "tasks": lengthened(marked(tasks)),
             "taskMemberships": joined.map { task -> [String: Any] in
                 let id = task["id"] as! String
@@ -194,6 +194,36 @@ private actor GroupedHomeTransport: AgentTransport {
         let run: [String: Any] = ["id": "r1", "status": "completed", "startedAt": now - 60_000, "endedAt": now - 50_000, "reason": "completed", "messages": [
             ["id": "u1", "role": "user", "createdAt": now - 60_000, "metadata": [:], "status": "accepted", "delivery": "queue", "runId": "r1", "mode": ["providerId": "claude", "modelId": "opus", "effort": "medium", "serviceTier": NSNull(), "permissionMode": "auto"], "content": [["type": "text", "text": "Who should I ask about the headlines?"]]],
             ["id": "m1", "role": "agent", "createdAt": now - 55_000, "metadata": [:], "content": [["type": "text", "text": reply]]],
+        ]]
+        return (try? JSONSerialization.data(withJSONObject: ["runs": [run], "hasMore": false])) ?? Data()
+    }
+
+    /// `-themeChat`: Landing page copy's conversation as the theme
+    /// preview's reference: a person's ask, a Markdown reply with bold, a
+    /// link and code, an edit's diff and a last word.
+    var themeChat = false
+    func setThemeChat(_ on: Bool) { themeChat = on }
+    private static var themeChatRuns: Data {
+        // Today at 9:40, so a screenshot reads the same whenever it is taken.
+        let at = ((Calendar.current.date(bySettingHour: 9, minute: 40, second: 0, of: Date()) ?? Date()).timeIntervalSince1970 * 1000).rounded()
+        let reply = "Saved **Gruvbox Dark** and switched to it. The [contrast report](https://happy.engineering) passes.\n\n```ts\nconst accent = theme.colors[\"text-link\"]\n// falls back to the base\n```"
+        let diff: [String: Any] = ["type": "file_diff", "files": [[
+            "path": "src/theme.ts", "kind": "update", "added": 2, "deleted": 1, "language": "ts", "hunks": [[
+                "oldStart": 3, "newStart": 3, "lines": [
+                    ["kind": "context", "text": "  base: \"dark\","],
+                    ["kind": "delete", "text": "  surface: \"#212121\","],
+                    ["kind": "add", "text": "  surface: \"#282828\","],
+                    ["kind": "add", "text": "  \"text-link\": \"#d79921\","],
+                ],
+            ]],
+        ]]]
+        let run: [String: Any] = ["id": "r1", "status": "completed", "startedAt": at, "endedAt": at + 10_000, "reason": "completed", "messages": [
+            ["id": "u1", "role": "user", "createdAt": at, "metadata": [:], "status": "accepted", "delivery": "queue", "runId": "r1", "mode": ["providerId": "claude", "modelId": "opus", "effort": "medium", "serviceTier": NSNull(), "permissionMode": "auto"], "content": [["type": "text", "text": "Make me a theme and put it on my phone."]]],
+            ["id": "m1", "role": "agent", "createdAt": at + 5_000, "metadata": [:], "content": [
+                ["type": "text", "text": reply],
+                ["type": "tool_call", "id": "t-edit", "name": "apply_patch", "status": "completed", "presentation": diff],
+                ["type": "text", "text": "Done."],
+            ]],
         ]]
         return (try? JSONSerialization.data(withJSONObject: ["runs": [run], "hasMore": false])) ?? Data()
     }
@@ -278,6 +308,187 @@ private actor GroupedHomeTransport: AgentTransport {
     }
 
     func setTaskDrafts(_ on: Bool) { taskDrafts = on }
+    /// `-customTheme`: the person's settings hold a saved Gruvbox Dark
+    /// theme and choose it, as an agent's `personal_save_theme` leaves them.
+    private var customTheme = false
+    func setCustomTheme(_ on: Bool) { customTheme = on }
+
+    private var userSettings: [[String: Any]] {
+        guard customTheme else { return [] }
+        // Exactly happy-desktop's happy-theme-preview/examples/gruvbox-dark.json,
+        // so the theme preview renders the same theme as these screens.
+        let colors = [
+            "groupped-background": "#1d2021", "groupped-section-title": "#a89984", "groupped-chevron": "#928374",
+            "surface": "#282828", "surface-high": "#1d2021", "surface-highest": "#32302f",
+            "surface-selected": "#3c3836", "surface-pressed": "#3c3836", "divider": "#3c3836",
+            "header-background": "#282828", "header-tint": "#ebdbb2", "header-tint-secondary": "#a89984",
+            "text": "#ebdbb2", "text-secondary": "#a89984", "text-link": "#fabd2f",
+            "text-destructive": "#fe6f5c", "success": "#b8bb26", "warning-critical": "#fb4934",
+            "input-background": "#3c3836", "input-text": "#ebdbb2", "input-placeholder": "#928374",
+            "user-message-background": "#3c3836", "user-message-text": "#ebdbb2", "agent-message-text": "#ebdbb2",
+            "agent-event-text": "#a89984", "button-primary-background": "#fabd2f", "button-primary-tint": "#1d2021",
+            "button-secondary-tint": "#bdae93", "composer-send-background": "#fabd2f", "composer-send-icon": "#1d2021",
+            "switch-track-active": "#d79921", "switch-track-inactive": "#504945", "radio-active": "#fabd2f",
+            "radio-dot": "#fabd2f", "status-connected": "#b8bb26", "status-error": "#fb4934",
+            "code-keyword": "#fb4934", "code-string": "#b8bb26", "code-number": "#d3869b",
+            "code-type": "#fabd2f", "code-function": "#8ec07c", "code-variable": "#83a598",
+            "code-constant": "#d3869b", "code-operator": "#fe8019", "code-comment": "#928374",
+            "code-punctuation": "#a89984", "syntax-keyword": "#fb4934", "syntax-string": "#b8bb26",
+            "syntax-comment": "#928374", "syntax-number": "#d3869b", "syntax-function": "#8ec07c",
+            "syntax-default": "#ebdbb2", "diff-outline": "#3c3836", "diff-context-bg": "#282828",
+            "diff-context-text": "#a89984", "diff-line-number-bg": "#282828", "diff-line-number-text": "#7c6f64",
+            "diff-hunk-header-bg": "#32302f", "diff-hunk-header-text": "#83a598", "diff-added-bg": "#32361a",
+            "diff-added-border": "#b8bb26", "diff-added-text": "#ebdbb2", "diff-removed-bg": "#3c1f1e",
+            "diff-removed-border": "#fb4934", "diff-removed-text": "#ebdbb2", "terminal-background": "#1d2021",
+            "terminal-stdout": "#ebdbb2", "terminal-command": "#ebdbb2",
+        ]
+        let theme: [String: Any] = ["id": "gruvbox-dark", "name": "Gruvbox Dark", "base": "dark", "colors": colors]
+        return [
+            ["key": "ui.themes", "value": ["version": 1, "themes": [theme]], "updatedAt": Self.now, "version": "1"],
+            ["key": "ui.theme", "value": "custom:gruvbox-dark", "updatedAt": Self.now, "version": "1"],
+        ]
+    }
+
+    // MARK: The new sidebar
+
+    /// The new sidebar's layout as the server keeps it (`-sidebarLayout`;
+    /// docs/sidebar-layout.md in happy-cluster): Home pins Activity and a
+    /// task in a list and two bots as icons, has hidden Artifacts, and
+    /// lists the rest in its recents; Work pins the nav items alone. Each
+    /// change is the phone's own optimistic apply, answered with the whole
+    /// sidebar and announced as `sidebar.updated`; a creation is named
+    /// here and found again by its mutation ID.
+    private var sidebar: SidebarArrangement?
+    private var sidebarCreated: [String: [String: Any]] = [:]
+    private var sidebarNames = 0
+
+    func setSidebarLayout(_ on: Bool) {
+        sidebar = on ? SidebarArrangement(spaces: [
+            .init(id: "home", name: "Home", widgets: [
+                .init(id: "home-pins", kind: .list, items: ["nav:activity", "task:crash"]),
+                .init(id: "home-icons", kind: .icons, items: ["bot:happy", "bot:release"]),
+            ], recents: ["task:landing", "bot:research", "task:report"], hidden: ["nav:artifacts"]),
+            .init(id: "work", name: "Work", widgets: [
+                .init(id: "work-pins", kind: .list, items: SidebarArrangement.startingPins),
+            ]),
+        ], revision: 1) : nil
+    }
+
+    /// The bots and tasks every space lists on its own.
+    private var implicitItems: [String] {
+        bots.filter { $0["status"] as? String != "archived" }.compactMap { ($0["id"] as? String).map { "bot:\($0)" } }
+            + joined.compactMap { ($0["id"] as? String).map { "task:\($0)" } }
+    }
+
+    /// Every read places what has no entry yet at the bottom of the recents.
+    private func placeImplicit() {
+        guard var layout = sidebar else { return }
+        for index in layout.spaces.indices {
+            let space = layout.spaces[index]
+            for item in implicitItems where !space.places(item) && !space.hidden.contains(item) {
+                layout.spaces[index].recents.append(item)
+            }
+        }
+        if layout != sidebar {
+            layout.revision += 1
+            sidebar = layout
+        }
+    }
+
+    /// Something new happened in `item`: on top of the recents wherever it
+    /// isn't pinned, shown again where it was hidden.
+    private func raise(_ item: String) {
+        guard var layout = sidebar else { return }
+        for index in layout.spaces.indices where layout.spaces[index].widget(pinning: item) == nil {
+            layout.spaces[index].hidden.removeAll { $0 == item }
+            layout.spaces[index].recents.removeAll { $0 == item }
+            layout.spaces[index].recents.insert(item, at: 0)
+        }
+        layout.revision += 1
+        sidebar = layout
+        tell("sidebar.updated", ["revision": layout.revision])
+    }
+
+    private func sidebarAnswer(_ extra: [String: Any] = [:]) -> [String: Any] {
+        guard let layout = sidebar else { return [:] }
+        func key(_ index: Int) -> String { String(format: "a%04d", index) }
+        var entries: [[String: Any]] = []
+        var hidden: [[String: Any]] = []
+        var spaces: [[String: Any]] = []
+        for (place, space) in layout.spaces.enumerated() {
+            for widget in space.widgets {
+                for (index, item) in widget.items.enumerated() { entries.append(["spaceId": space.id, "item": item, "widgetId": widget.id, "orderKey": key(index)]) }
+            }
+            for (index, item) in space.recents.enumerated() { entries.append(["spaceId": space.id, "item": item, "widgetId": NSNull(), "orderKey": key(index)]) }
+            for item in space.hidden.sorted() { hidden.append(["spaceId": space.id, "item": item]) }
+            spaces.append(["id": space.id, "name": space.name, "orderKey": key(place),
+                           "widgets": space.widgets.enumerated().map { ["id": $1.id, "kind": $1.kind.rawValue, "orderKey": key($0)] }])
+        }
+        return ["spaces": spaces, "entries": entries, "hidden": hidden, "revision": layout.revision, "cursor": "c\(sequence)"].merging(extra) { $1 }
+    }
+
+    /// `/v0/sidebar…`: read, or changed as the server changes it.
+    private func sidebarRequest(method: String, parts: [String], sent: [String: Any]) throws -> HTTP1Response {
+        guard let layout = sidebar else { return .init(status: 404, body: Data("{}".utf8)) }
+        func answer(_ extra: [String: Any] = [:]) throws -> HTTP1Response {
+            .init(status: 200, body: try JSONSerialization.data(withJSONObject: sidebarAnswer(extra)))
+        }
+        func refuse(_ status: Int, _ code: String) throws -> HTTP1Response {
+            .init(status: status, body: try JSONSerialization.data(withJSONObject: ["code": code, "error": code]))
+        }
+        let mutationId = sent["mutationId"] as? String
+        if let mutationId, let created = sidebarCreated[mutationId] { return try answer(created) }
+        let rest = Array(parts.dropFirst(2))
+        var ops: [SidebarArrangement.Op] = []
+        var extra: [String: Any] = [:]
+        switch (method, rest.first ?? "", rest.count) {
+        case ("GET", "", 0):
+            placeImplicit()
+            return try answer()
+        case ("POST", "spaces", 1):
+            sidebarNames += 1
+            let id = "space-\(sidebarNames)"
+            ops = [.spaceCreate(spaceId: id, name: sent["name"] as? String ?? "Space \(layout.spaces.count + 1)")]
+            extra["spaceId"] = id
+        case ("PATCH", "spaces", 2):
+            if let name = sent["name"] as? String { ops.append(.spaceRename(spaceId: rest[1], name: name)) }
+            if sent.keys.contains("afterSpaceId") { ops.append(.spaceMove(spaceId: rest[1], afterSpaceId: sent["afterSpaceId"] as? String)) }
+        case ("DELETE", "spaces", 2):
+            if layout.spaces.count == 1 { return try refuse(409, "last_space") }
+            ops = [.spaceRemove(spaceId: rest[1])]
+        case ("POST", "spaces", 3) where rest[2] == "widgets":
+            sidebarNames += 1
+            let id = "widget-\(sidebarNames)"
+            ops = [.widgetCreate(spaceId: rest[1], widgetId: id, kind: SidebarArrangement.WidgetKind(rawValue: sent["kind"] as? String ?? "") ?? .list)]
+            extra["widgetId"] = id
+        case ("DELETE", "widgets", 2):
+            guard let space = layout.spaces.first(where: { $0.widgets.contains { $0.id == rest[1] } }) else { return try answer() }
+            ops = [.widgetRemove(spaceId: space.id, widgetId: rest[1])]
+        case ("POST", "entries", 2):
+            guard let spaceId = sent["spaceId"] as? String, let item = sent["item"] as? String else { return try refuse(400, "invalid_request") }
+            switch rest[1] {
+            case "move":
+                let after: SidebarArrangement.Op.Place = !sent.keys.contains("afterItem") ? .stays : (sent["afterItem"] as? String).map { .after($0) } ?? .first
+                ops = [.itemMove(spaceId: spaceId, item: item, widgetId: sent["widgetId"] as? String, after: after)]
+            case "remove": ops = [.itemRemove(spaceId: spaceId, item: item)]
+            case "open": ops = [.itemOpen(spaceId: spaceId, item: item)]
+            default: return try refuse(404, "not_found")
+            }
+        default:
+            return try refuse(404, "not_found")
+        }
+        var next = ops.reduce(layout) { $0.applying($1) }
+        if next != layout {
+            next.revision = layout.revision + 1
+            sidebar = next
+            placeImplicit()
+            var told: [String: Any] = ["revision": sidebar!.revision]
+            if let mutationId { told["mutationId"] = mutationId }
+            tell("sidebar.updated", told)
+        }
+        if let mutationId, !extra.isEmpty { sidebarCreated[mutationId] = extra }
+        return try answer(extra)
+    }
 
     private func tell(_ type: String, _ payload: [String: Any]) {
         sequence += 1
@@ -289,6 +500,9 @@ private actor GroupedHomeTransport: AgentTransport {
         let route = path.split(separator: "?").first.map(String.init) ?? path
         if route == "/v0/projects/p1/avatar" { return .init(status: 200, body: avatar) }
         let sent = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        if route == "/v0/sidebar" || route.hasPrefix("/v0/sidebar/") {
+            return try sidebarRequest(method: method, parts: route.split(separator: "/").map(String.init), sent: sent)
+        }
         if route == "/v0/git/watch" {
             if churns {
                 var snapshots: [String: Any] = [:]
@@ -324,10 +538,12 @@ private actor GroupedHomeTransport: AgentTransport {
             if bot {
                 madeBots.insert(made, at: 0)
                 tell("bot.created", ["bot": made])
+                raise("bot:\(made["id"]!)")
                 return .init(status: 201, body: try JSONSerialization.data(withJSONObject: ["bot": made]))
             }
             self.made.insert(made, at: 0)
             tell("task.created", ["task": made])
+            raise("task:\(made["id"]!)")
             if taskDrafts { tell("task.joined", ["membership": ["taskId": made["id"]!, "orderKey": "0"]]) }
             return .init(status: 200, body: try JSONSerialization.data(withJSONObject: ["task": made, "membership": ["taskId": made["id"]!]]))
         }
@@ -396,6 +612,7 @@ private actor GroupedHomeTransport: AgentTransport {
                 return .init(status: 200, body: Data("{}".utf8))
             }
             if route.hasSuffix("/messages") {
+                if themeChat, agentId == "landing-agent" { return .init(status: 200, body: Self.themeChatRuns) }
                 if linkChips, agentId == "landing-agent" { return .init(status: 200, body: Self.linkChipsRuns) }
                 if shareLinks, agentId == "landing-agent" { return .init(status: 200, body: Self.shareLinksRuns) }
                 return .init(status: 200, body: Data(#"{"runs":[],"hasMore":false}"#.utf8))
@@ -454,6 +671,7 @@ final class GroupedHomeHarness {
             }.joined(separator: "\n")
             try? report.write(to: URL.documentsDirectory.appendingPathComponent("font-metrics.txt"), atomically: true, encoding: .utf8)
         }
+        ViewDump.schedule(window: window, arguments: arguments)
         lineCounts = arguments.contains("-lineCounts")
         longTitles = arguments.contains("-longTitles")
         statusMarks = arguments.contains("-statusMarks")
@@ -605,6 +823,9 @@ final class GroupedHomeHarness {
         await transport.setShareLinks(shareLinks)
         await transport.setLinkChips(linkChips)
         await transport.setTaskDrafts(ProcessInfo.processInfo.arguments.contains("-taskDrafts"))
+        await transport.setCustomTheme(ProcessInfo.processInfo.arguments.contains("-customTheme"))
+        await transport.setThemeChat(ProcessInfo.processInfo.arguments.contains("-themeChat"))
+        await transport.setSidebarLayout(ProcessInfo.processInfo.arguments.contains("-sidebarLayout"))
         self.transport = transport
         let account = AccountController(
             serverConfig: ServerConfig(storage: InMemoryKeyValueStore()), clientID: "ios/grouped-home",
@@ -625,6 +846,16 @@ final class GroupedHomeHarness {
             window.rootViewController = ShellViewController(context: context, phone: navigation)
             window.layoutIfNeeded()
             let arguments = ProcessInfo.processInfo.arguments
+            // The open server's themes, as `AppCoordinator` follows them.
+            ThemeController.follow(context)
+            // `-openAppearance`: Settings › Appearance over home.
+            if arguments.contains("-openAppearance") {
+                try? await Task.sleep(for: .seconds(2))
+                let settings = SettingsViewController(context: context, computer: connection.id)
+                navigation.pushViewController(settings, animated: false)
+                try? await Task.sleep(for: .seconds(1))
+                settings.openAppearanceForHarness()
+            }
             // `-recordFrames SECONDS`: what the window draws, for a video off a phone.
             if let index = arguments.firstIndex(of: "-recordFrames"), arguments.indices.contains(index + 1), let seconds = Double(arguments[index + 1]) {
                 recorder = FrameRecorder(window: window, seconds: seconds, top: nil)
@@ -633,7 +864,10 @@ final class GroupedHomeHarness {
             if let index = arguments.firstIndex(of: "-openChat"), arguments.indices.contains(index + 1) {
                 try? await Task.sleep(for: .seconds(2))
                 if let session = Session.session(for: connection.id, context: context) {
-                    navigation.pushViewController(ChatViewController(session: session, agentId: arguments[index + 1], title: "Landing page copy", spaceId: nil, intro: nil), animated: false)
+                    let chat = ChatViewController(session: session, agentId: arguments[index + 1], title: "Landing page copy", spaceId: nil, intro: nil)
+                    // `-openTraces`: the fixture's turn open on its work.
+                    if arguments.contains("-openTraces") { chat.openTurnForHarness("r1") }
+                    navigation.pushViewController(chat, animated: false)
                 }
             }
             // `-openArtifact <id>`: that Markdown artifact over home, the same way.

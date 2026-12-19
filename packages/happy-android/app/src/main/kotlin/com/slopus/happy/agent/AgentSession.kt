@@ -62,6 +62,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -486,6 +487,10 @@ class AgentSession internal constructor(
     private val taskDraftsAvailability = keptCapability(TASK_DRAFTS_AVAILABLE)
     val taskDraftsAvailable: StateFlow<Boolean> get() = taskDraftsAvailability.available
 
+    /** Whether new work may be made private (its owner's alone, with a self-destruct timer): bootstrap health's `capabilities.privateTasks`. */
+    private val privateTasksAvailability = keptCapability(PRIVATE_TASKS_AVAILABLE)
+    val privateTasksAvailable: StateFlow<Boolean> get() = privateTasksAvailability.available
+
     /** The connection's artifacts, kept on the phone and read on every connect. */
     val artifacts = com.slopus.happy.artifacts.ArtifactCatalogFeed(
         scope, fetch = { cursor -> ArtifactClient(client).catalog(cursor) },
@@ -498,6 +503,16 @@ class AgentSession internal constructor(
     val inbox: com.slopus.happy.inbox.InboxStore? =
         if (client.cloud) com.slopus.happy.inbox.InboxStore({ method, path, body -> client.decode<JsonObject>(method, path, body) }, events, scope, me = { catalogState.value.userId }) else null
 
+    /** What was shared with the person and the automata they see, followed while health says `shares`. */
+    val shares = com.slopus.happy.shares.SharesStore(com.slopus.happy.shares.SharesClient { method, path, body -> client.decode<JsonObject>(method, path, body) }, events, scope)
+
+    /** Health's `capabilities.shares`: Share… shows, and shared things join Recent. */
+    val sharesAvailable: StateFlow<Boolean> = client.conversationFeatures.map { it.shares }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, false)
+
+    /** What was shared, while the server has shares. */
+    private val sharedEntries: Flow<List<com.slopus.happy.shares.SharedEntry>> =
+        combine(sharesAvailable, shares.state) { on, state -> if (on) state.entries else emptyList() }.distinctUntilChanged()
+
     /** The inbox's unread for home's row; null where the server keeps no inbox. */
     private val inboxUnread: Flow<Int?> =
         if (inbox == null) flowOf(null) else combine(client.conversationFeatures, inbox.state) { features, state -> if (features.inbox) state.unread else null }.distinctUntilChanged()
@@ -505,6 +520,17 @@ class AgentSession internal constructor(
     /** Whether the server keeps Hide subtasks (§11): bootstrap health's `capabilities.hideSubtasksSetting`. */
     private val hideSubtasksAvailability = keptCapability(HIDE_SUBTASKS_AVAILABLE)
     val hideSubtasksAvailable: StateFlow<Boolean> get() = hideSubtasksAvailability.available
+
+    /** Whether the server lays out the new sidebar (docs/sidebar-layout.md): bootstrap health's `capabilities.sidebarLayout`. */
+    private val sidebarLayoutAvailability = keptCapability(SIDEBAR_LAYOUT_AVAILABLE)
+    val sidebarLayoutAvailable: StateFlow<Boolean> get() = sidebarLayoutAvailability.available
+
+    /** The person's new sidebar, its spaces, pins and recents, followed while health says `sidebarLayout`; kept on the phone. */
+    val sidebarLayout = com.slopus.happy.sidebar.SidebarLayoutStore(
+        { method, path, body -> client.decode<JsonObject>(method, path, body) }, events, scope,
+        kept = { withContext(Dispatchers.IO) { cachedResource(com.slopus.happy.sidebar.SidebarLayoutStore.RESOURCE) } },
+        keep = { value -> withContext(Dispatchers.IO) { keepResource(com.slopus.happy.sidebar.SidebarLayoutStore.RESOURCE, value) } },
+    )
 
     /** Hide subtasks as the person set it, on any device: on unless set off (§11), and off where the server doesn't keep it. */
     val subtasksHidden: StateFlow<Boolean> = combine(catalogState.map { DesktopSettings.subtasksHidden(it.settingValues) }, hideSubtasksAvailable) { hidden, kept -> hidden && kept }
@@ -518,6 +544,16 @@ class AgentSession internal constructor(
     /** Hides or shows subtasks on home, here and on every device. */
     fun setSubtasksHidden(hidden: Boolean) {
         scope.launch { setSetting(DesktopSettings.HIDE_SUBTASKS, JsonPrimitive(hidden)) }
+    }
+
+    /** Whether the person shares when they read others' messages (§5.4); on unless turned off. */
+    val receiptsSent: StateFlow<Boolean> = catalogState.map { DesktopSettings.receiptsSent(it.settingValues) }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, true)
+
+    /** Shares or stops sharing the person's reads, here and on every device. */
+    fun setReceiptsSent(sent: Boolean) {
+        scope.launch { setSetting(DesktopSettings.SEND_RECEIPTS, JsonPrimitive(sent)) }
     }
 
     /** The provider accounts' sign-ins (Settings › Inference), made when a page first asks. */
@@ -738,6 +774,21 @@ class AgentSession internal constructor(
         keep = { value -> withContext(Dispatchers.IO) { keepResource(TeamDirectory.RESOURCE, value) } },
     )
 
+    /** People's names read by ID (`GET /v0/users?ids=`, [references]): anyone on the server, the team directory's or not. */
+    private val readNames = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /**
+     * Everyone this phone can name: the team directory's people, then
+     * anyone else's name as read by ID, such as a DM's other person who
+     * shares no team or task with the reader.
+     */
+    val people: StateFlow<Map<String, TeamUser>> = combine(team.users, readNames) { known, read ->
+        known + read.mapNotNull { (id, name) ->
+            val user = known[id]
+            if (user != null && user.name.isNotEmpty()) null else id to (user?.copy(name = name) ?: TeamUser(id, name))
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, team.users.value)
+
     /**
      * Happy Messaging on a Happy Cloud server (happy-cluster `/v0/messaging`):
      * the person's channels and DMs, kept beside the catalog and read on
@@ -834,8 +885,8 @@ class AgentSession internal constructor(
     val feed: StateFlow<AgentFeed> = combine(
         combine(catalogWithIntents, subtasksHidden, ::Pair), combine(gitSnapshots, taskChanges, ::Pair),
         feedLibrary.state.map { if (it.available == true) it.unread else null }.distinctUntilChanged(),
-        combine(team.users, pluginsAvailable, pipelinesAvailable, combine(messaging?.list ?: MutableStateFlow(null), spacesAvailable, inboxUnread, ::Triple)) { users, plugins, pipelines, (channels, spaces, inbox) ->
-            FeedExtras(users, plugins, pipelines, channels, spaces, inbox)
+        combine(people, pluginsAvailable, pipelinesAvailable, combine(messaging?.list ?: MutableStateFlow(null), spacesAvailable, inboxUnread, ::Triple), sharedEntries) { users, plugins, pipelines, (channels, spaces, inbox), shared ->
+            FeedExtras(users, plugins, pipelines, channels, spaces, inbox, shared)
         },
     ) { (current, subtasksHidden), (git, tasks), feedUnread, extras ->
         val (catalog, pending) = current
@@ -844,6 +895,7 @@ class AgentSession internal constructor(
             plugins = extras.plugins, pipelines = extras.pipelines, recent = client.cloud, messaging = extras.channels, spaces = extras.spaces,
             reads = catalog.reads(), hideSubtasks = subtasksHidden,
             inboxUnread = extras.inbox,
+            shared = extras.shared,
         )
     }
         .distinctUntilChanged()
@@ -936,6 +988,12 @@ class AgentSession internal constructor(
         settingsQueued.trySend(Unit)
     }
 
+    /** The server's read receipts as the owner's Settings › Server shows and changes them, on the main thread ([ServerReceiptsEditor]). */
+    val serverReceipts: ServerReceiptsEditor by lazy {
+        val source = ServerReceiptsSource { method, path, body -> client.decode<JsonObject>(method, path, body) }
+        ServerReceiptsEditor(source, events, CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]) + Dispatchers.Main.immediate))
+    }
+
     /** The person's own profile on this agent, as Settings' Profile row and page show it. */
     val profile: AgentProfileSource by lazy { AgentProfileSource(client, events, scope) }
 
@@ -981,9 +1039,31 @@ class AgentSession internal constructor(
         com.slopus.happy.references.ReferenceReader(
             scope, catalog, events,
             readArtifact = { checkSessionAllowed(); ArtifactClient(client).artifact(it) },
-            readUsers = { checkSessionAllowed(); team.names(it.toSet()) },
+            readUsers = { checkSessionAllowed(); TeamMembers.names(client, it) },
+            readAgent = { id ->
+                checkSessionAllowed()
+                client.decode<JsonObject>("GET", "/v0/agents/${AgentClient.escape(id)}")["agent"] as? JsonObject
+                    ?: throw AgentConnectionException(AgentConnectionException.Reason.InvalidResponse)
+            },
             directory = team.users.map { users -> users.mapNotNull { (id, user) -> user.name.takeIf(String::isNotEmpty)?.let { id to it } }.toMap() },
+            users = readNames,
         )
+    }
+
+    init {
+        // A DM's people the team directory doesn't name are read by ID; one a read failed for is asked
+        // again when the DMs or the names change, and on every reconnect.
+        messaging?.let { source ->
+            scope.launch {
+                kotlinx.coroutines.flow.merge(
+                    combine(source.list, people) { list, _ -> list },
+                    events.filter { it.type == AgentEvent.HELLO }.map { source.list.value },
+                ).collect { list ->
+                    val me = catalogState.value.userId
+                    references.readPeople(list.channels.filter { it.channel.isDm }.flatMap { it.channel.others(me) })
+                }
+            }
+        }
     }
     /**
      * The connection's todo lists, kept on the phone and changed offline
@@ -1053,6 +1133,21 @@ class AgentSession internal constructor(
 
     /** Leaves a task or Surface (`kind`): out of this person's list at once. */
     suspend fun leave(kind: String, id: String): Intent = intents.enqueue(Intent.LEAVE, id, of(kind))
+
+    /** Sets a private task's self-destruct timer to [afterMs] from now, or clears it with null (`PATCH /v0/tasks/:id`); `task.updated` brings the time. */
+    suspend fun setTaskSelfDestruct(taskId: String, afterMs: Long?) {
+        client.send("PATCH", "/v0/tasks/$taskId", buildJsonObject { put("selfDestructAfterMs", afterMs?.let { JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull) })
+    }
+
+    /** Deletes a private task for good (`DELETE /v0/tasks/:id`): off home at once. One already gone is gone. */
+    suspend fun deleteTask(taskId: String) {
+        try {
+            client.send("DELETE", "/v0/tasks/$taskId")
+        } catch (e: AgentApiException) {
+            if (e.status != 404) throw e
+        }
+        catalogLock.withLock { catalogState.update { it.withoutTask(taskId) } }
+    }
 
     /** Names a task or bot (`kind`): the row wears it at once. */
     suspend fun rename(kind: String, id: String, title: String): Intent =
@@ -1390,7 +1485,9 @@ class AgentSession internal constructor(
         feedLibrary.start()
         // Disk and journal here; startSecondary owns the once-per-connect catalog read.
         artifacts.start(events, verified = flowOf(false))
+        scope.launch { sharesAvailable.collectLatest { if (it) shares.follow() } }
         inbox?.let { store -> scope.launch { client.conversationFeatures.map { it.inbox }.distinctUntilChanged().collectLatest { if (it) store.follow() } } }
+        scope.launch { sidebarLayoutAvailable.collectLatest { if (it) sidebarLayout.follow() } }
         scope.launch {
             intents.rejections.collectLatest { rejection ->
                 if (rejection.intent.kind == SURFACE_JOIN) {
@@ -1667,8 +1764,10 @@ class AgentSession internal constructor(
         systemMonitorAvailability.noteHealth(info.systemMonitorSurfaces || info.hostSystemMonitor)
         hostSystemMonitorAvailability.noteHealth(info.hostSystemMonitor)
         taskDraftsAvailability.noteHealth(info.taskDrafts)
+        privateTasksAvailability.noteHealth(info.privateTasks)
         val capabilities = bootstrap.health?.get("capabilities") as? JsonObject
         hideSubtasksAvailability.noteHealth(capabilities?.get("hideSubtasksSetting") == JsonPrimitive(true))
+        sidebarLayoutAvailability.noteHealth(capabilities?.get("sidebarLayout") == JsonPrimitive(true))
         callsAvailability.noteHealth(info.calls)
         avatarHash = info.thumbhash?.takeIf { it != known?.thumbhash || known.avatarFile == null }
         if (known != null) {
@@ -1763,11 +1862,13 @@ class AgentSession internal constructor(
                         // An interrupted replacement must fetch a whole snapshot next time. A
                         // heartbeat here does not make the new cursor safe to resume from.
                         if (replace) resumeAllowed = false
+                        // Hello ends connecting before P0 is live, with nothing suspending between: a
+                        // reader that sees P0Live never sees the link still connecting.
+                        drainingState.value = hello.draining
+                        if (!client.cloud) statusState.value = AgentLinkStatus.Connected
                         phaseState.value = SyncPhase.P0Live
                         catalogLock.withLock { catalogState.update { it.withHello(hello) } }
                         helloDaemon = hello.daemonId
-                        drainingState.value = hello.draining
-                        if (!client.cloud) statusState.value = AgentLinkStatus.Connected
                         viewers.opened(event.data.string("streamId"))
                         snapshot.await()
                         if (replace) readSnapshot()
@@ -2119,7 +2220,9 @@ class AgentSession internal constructor(
         const val SYSTEM_MONITOR_AVAILABLE = "system-monitor-available"
         const val HOST_SYSTEM_MONITOR_AVAILABLE = "host-system-monitor-available"
         const val TASK_DRAFTS_AVAILABLE = "task-drafts-available"
+        const val PRIVATE_TASKS_AVAILABLE = "private-tasks-available"
         const val HIDE_SUBTASKS_AVAILABLE = "hide-subtasks-available"
+        const val SIDEBAR_LAYOUT_AVAILABLE = "sidebar-layout-available"
         const val CALLS_AVAILABLE = "calls-available"
         /** The person wrote in a chat: its push alerts go (happy-cluster's private event). */
         const val PUSH_NOTIFICATION_CLEARED = "push.notification.cleared"
@@ -2143,6 +2246,7 @@ private data class FeedExtras(
     val channels: com.slopus.happy.messaging.MessagingList?,
     val spaces: Boolean,
     val inbox: Int?,
+    val shared: List<com.slopus.happy.shares.SharedEntry>,
 )
 
 /** `completed` of a computer's onboarding answer when it is a JSON boolean; null when it isn't there or is anything else. */

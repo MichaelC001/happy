@@ -181,9 +181,10 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
     /// The message the reactions are on (an agent's words after a tool
     /// call are a row of their own, `<id>/<n>`).
     public var reactionsOn: String? { didSet { revision = 0 } }
-    /// "Seen by Ann · 5 min ago" under the reader's newest message, which
-    /// the screen sets from the conversation's reads; nil elsewhere.
-    public var seenBy: String? { didSet { revision = 0 } }
+    /// How far the reader's own message has been read (read receipts),
+    /// which the screen sets where the server keeps them: its ticks say
+    /// so. Nil leaves them to `delivery`.
+    public var receipt: ReadReceipt? { didSet { revision = 0 } }
 
     /// One emoji's chip: how many, and whether the reader is among them.
     public struct Reaction: Equatable, Sendable {
@@ -235,7 +236,7 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
         if lhs.revision != 0, lhs.revision == rhs.revision { return true }
         return lhs.id == rhs.id && lhs.role == rhs.role && lhs.pieces == rhs.pieces && lhs.delivery == rhs.delivery && lhs.turn == rhs.turn && lhs.time == rhs.time && lhs.author == rhs.author && lhs.madeAt == rhs.madeAt
             && lhs.mentions == rhs.mentions && lhs.edited == rhs.edited && lhs.deleted == rhs.deleted && lhs.continues == rhs.continues && lhs.endsRun == rhs.endsRun
-            && lhs.reactions == rhs.reactions && lhs.reactionsOn == rhs.reactionsOn && lhs.seenBy == rhs.seenBy
+            && lhs.reactions == rhs.reactions && lhs.reactionsOn == rhs.reactionsOn && lhs.receipt == rhs.receipt
     }
 
     /// Stamps unique across the app, so items of two conversations are never
@@ -1698,6 +1699,15 @@ public actor Conversation {
         // A Cloud message is accepted only with all of its owned bytes.
         guard persistence?.cloud != true || previews.isEmpty else { return false }
         guard !outgoing.contains(where: { $0.id == id }), transcript[message: id] == nil else { return false }
+        // A draft made before Private was chosen: the computer has it
+        // first, so its first message never publishes it shared.
+        if let task = unpublished ?? creation {
+            do { try await task.settlePrivacy() } catch {
+                snapshot.error = Store.describe(error)
+                publish()
+                return false
+            }
+        }
         // Sent from a window far back: the conversation is followed from its newest again.
         returnToNewest()
         admitting.insert(id)

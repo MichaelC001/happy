@@ -100,6 +100,8 @@ import com.slopus.happy.connection.TailcatTransport
 import com.slopus.happy.connection.agentTransport
 import com.slopus.happy.connection.networkPath
 import com.slopus.happy.connection.defaultNetwork
+import com.slopus.happy.connection.networkSnapshots
+import com.slopus.happy.connection.validations
 import com.slopus.happy.sync.AccountSync
 import com.slopus.happy.sync.SessionFileCache
 import com.slopus.happy.ui.changelog.ChangelogReadMarker
@@ -921,6 +923,7 @@ class AppGraph(
         openId = openAgentId,
         foreground = isForeground,
         network = appContext.defaultNetwork(),
+        validated = appContext.networkSnapshots().validations(),
         chime = CompletionChime(appContext)::play,
         // In the background its notification is what is heard.
         humanSound = { if (messageSound.enabled.value && isForeground.value) humanSound.play() },
@@ -984,6 +987,9 @@ class AppGraph(
     private val userEnvironment = com.slopus.happy.agent.UserEnvironmentRuntime(
         appContext, openAgentId, isForeground, { agentSessions.session(it)?.client }, installationId, scope,
     ).also { it.start() }
+
+    /** The theme: the open connection's (`ui.theme`, its overrides and library), else this phone's. */
+    val theme = com.slopus.happy.config.ThemeSync(localSettings, openAgentId, { agentSessions.session(it) }, installationId::getOrCreate, scope)
 
     init {
         analyticsTarget?.let(::startAnalytics)
@@ -1369,6 +1375,7 @@ class AppGraph(
             parent = scope.coroutineContext[Job]!!,
             foreground = foreground,
             network = appContext.networkPath(),
+            validated = appContext.networkSnapshots().validations(),
         )
         accountState.value = account
         account.start()

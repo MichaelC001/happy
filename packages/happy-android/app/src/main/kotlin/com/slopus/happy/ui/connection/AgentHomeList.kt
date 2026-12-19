@@ -19,6 +19,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.slopus.happy.agent.homePage
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -47,6 +54,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.slopus.happy.ui.spaces.guardRemovedSpace
@@ -126,6 +135,10 @@ object AgentHomeTags {
     const val ROW_MARK = "agentHome.rowMark"
     /** A draft task's "Draft" after its title. */
     const val ROW_DRAFT = "agentHome.rowDraft"
+    /** A shared thing's "New" while the person hasn't opened it. */
+    const val ROW_NEW = "agentHome.rowNew"
+    /** A shared thing's "Shared by …" under its title, while it is new. */
+    const val ROW_SHARED_BY = "agentHome.rowSharedBy"
     /** The Feed row's unread count. */
     const val ROW_COUNT = "agentHome.rowCount"
     const val ROW_DIVIDER = HomeCardTags.DIVIDER
@@ -375,6 +388,21 @@ sealed interface AgentHomeItem {
         /** As its line draws it ([AgentFeedRow.Conversation.drawn]). */
         fun drawn(): Row = (row as? AgentFeedRow.Conversation)?.drawn()?.takeIf { it !== row }?.let { copy(row = it) } ?: this
     }
+
+    /** The room before one of the new sidebar's widgets ([homeLayoutItems]): no title, pins are told by where they stand. */
+    data class LayoutGap(val widgetId: String, val first: Boolean) : AgentHomeItem {
+        override val key get() = "layout-$widgetId"
+    }
+
+    /** A widget with nothing pinned in it: a quiet card saying how to fill it, a place a carried entry can land. */
+    data class LayoutEmpty(val widgetId: String, val kind: com.slopus.happy.sidebar.SidebarWidgetKind) : AgentHomeItem {
+        override val key get() = "layout-empty-$widgetId"
+    }
+
+    /** An icons widget: its entries' marks as a grid of tiles in one card, as Arc pins its favourites. */
+    data class Tiles(val widgetId: String, val rows: List<AgentFeedRow>) : AgentHomeItem {
+        override val key get() = "layout-tiles-$widgetId"
+    }
 }
 
 /** The feed's rows, each knowing where it stands in its section's card. */
@@ -413,13 +441,16 @@ fun LazyListScope.agentHomeRows(
     /** What the sections' titles' + do; null offers none. */
     adds: HomeSectionAdds? = null,
     onOpenInbox: () -> Unit = {},
+    /** The new sidebar's layout home is drawn from ([HomeLayout]); null for home's own order. */
+    layout: HomeLayout? = null,
 ) {
+    val openers = HomeRowOpeners(onOpen, onOpenArtifacts, onOpenSurface, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging, onOpenInbox)
     items(items, key = { it.key }, contentType = { (it as? AgentHomeItem.Row)?.row?.let { row -> row::class } ?: it::class }) { item ->
-        val motion = if (reduceMotion) Modifier else Modifier.animateItem(
+        val motion = (if (reduceMotion) Modifier else Modifier.animateItem(
             fadeInSpec = tween(180),
             placementSpec = tween(220),
             fadeOutSpec = tween(140),
-        )
+        )).homeLayoutSwipe(layout)
         when (item) {
             is AgentHomeItem.Gap -> if (item.section.titled) {
                 Column(motion.contentMaxWidth(LocalWindowLayout.current).testTag(AgentHomeTags.row(item.key))) {
@@ -436,9 +467,20 @@ fun LazyListScope.agentHomeRows(
             }
             // Drawn from what its line shows: a change to nothing on it composes nothing.
             is AgentHomeItem.Row -> AgentHomeCardRow(
-                item.drawn(), motion, selected != null && selected == item.row.panelKey(), AgentHomeTags.row(item.key),
+                item.drawn(),
+                // The carried entry's own row keeps its room, empty, where it will land.
+                if (layout == null) motion else motion.graphicsLayer { alpha = if (layout.hides(item.key)) 0f else 1f },
+                selected != null && selected == item.row.panelKey(), AgentHomeTags.row(item.key),
                 onOpen, onOpenArtifacts, onOpenSurface, onHold, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging, onOpenInbox = onOpenInbox,
             )
+            is AgentHomeItem.LayoutGap -> Spacer(
+                motion
+                    .contentMaxWidth(LocalWindowLayout.current)
+                    .height(if (item.first) AgentHomeSpec.contentTop else AgentHomeSpec.cardGap)
+                    .testTag(AgentHomeTags.row(item.key)),
+            )
+            is AgentHomeItem.LayoutEmpty -> if (layout != null) LayoutEmptyCard(item, layout, motion)
+            is AgentHomeItem.Tiles -> if (layout != null) LayoutTilesCard(item, layout, openers, selected, motion)
         }
     }
 }
@@ -467,29 +509,133 @@ internal fun AgentHomeCardRow(
 ) {
     HomeCardRow(
         place = HomeCardPlace(item.first, item.last),
-        height = AgentHomeSpec.rowHeight(),
+        height = if ((item.row as? AgentFeedRow.Shared)?.new == true) AgentHomeSpec.detailRowHeight() else AgentHomeSpec.rowHeight(),
         dividerStart = titleStart(item.row),
         modifier = modifier,
         tag = tag,
         selected = selected,
     ) {
+        // In the new sidebar a place's hold offers where it stands ([HomeLayout.holdActions]).
+        val layout = LocalHomeLayout.current
+        var held by remember { mutableStateOf(false) }
+        val haptics = LocalHapticFeedback.current
+        val hold = layout?.takeIf { item.row.homePage && it.keyOf(item.row.key) != null }?.let {
+            { haptics.performHapticFeedback(HapticFeedbackType.LongPress); held = true }
+        }
+        if (layout != null) {
+            LaunchedEffect(layout, layout.carried) { held = false }
+            ActionMenu(held, remember(held) { if (held) layout.holdActions(item.row.key) else emptyList() }) { held = false }
+        }
         when (val row = item.row) {
             is AgentFeedRow.Conversation -> ConversationRow(row, onOpen, onHold)
             is AgentFeedRow.Folder -> FolderRow(row)
-            is AgentFeedRow.OpenSpace -> com.slopus.happy.ui.spaces.SpaceShortcut(row, { onOpenSpace(row.id, row.preview) }) { modifier, tap ->
+            // In the layout a Space's entry leaves as any other does, from its hold.
+            is AgentFeedRow.OpenSpace -> if (layout != null) PlaceRow(row.title, { PlaceMark(row) }, { onOpenSpace(row.id, row.preview) }, onLongClick = hold)
+            else com.slopus.happy.ui.spaces.SpaceShortcut(row, { onOpenSpace(row.id, row.preview) }) { modifier, tap ->
                 PlaceRow(row.title, { PlaceMark(row) }, tap, modifier = modifier)
             }
-            AgentFeedRow.Artifacts -> PlaceRow(stringResource(R.string.artifacts_title), { PlaceMark(row) }, onOpenArtifacts)
+            AgentFeedRow.Artifacts -> PlaceRow(stringResource(R.string.artifacts_title), { PlaceMark(row) }, onOpenArtifacts, onLongClick = hold)
             AgentFeedRow.Plugins -> PlaceRow(stringResource(R.string.plugins_title), { PlaceMark(row) }, onOpenPlugins)
-            AgentFeedRow.Pipelines -> PlaceRow(stringResource(R.string.pipelines_title), { PlaceMark(row) }, onOpenPipelines)
-            is AgentFeedRow.Feed -> FeedPlaceRow(row.unread, onOpenFeed)
-            is AgentFeedRow.Inbox -> InboxPlaceRow(row.unread, onOpenInbox)
+            AgentFeedRow.Pipelines -> PlaceRow(stringResource(R.string.pipelines_title), { PlaceMark(row) }, onOpenPipelines, onLongClick = hold)
+            is AgentFeedRow.Feed -> FeedPlaceRow(row.unread, onOpenFeed, hold)
+            is AgentFeedRow.Inbox -> InboxPlaceRow(row.unread, onOpenInbox, hold)
             is AgentFeedRow.Surface -> SurfaceRow(row) { onOpenSurface(row) }
             is AgentFeedRow.Channel -> ChannelHomeRow(row, messaging)
             is AgentFeedRow.DirectMessage -> DirectMessageHomeRow(row, messaging)
+            is AgentFeedRow.Shared -> SharedHomeRow(row, LocalSharedRowActions.current)
             is AgentFeedRow.Section -> Unit
         }
     }
+}
+
+/** What a shared row does: opens it, and its hold's Share… and Share link where it has them. */
+@Immutable
+class SharedRowActions(
+    val onOpen: (AgentFeedRow.Shared) -> Unit,
+    /** Share… on: null where the server has no shares. */
+    val onShare: ((AgentFeedRow.Shared) -> Unit)? = null,
+    /** Its link to the Android sharesheet; null where it has none. */
+    val link: (AgentFeedRow.Shared) -> String? = { null },
+    val onShareLink: (String) -> Unit = {},
+)
+
+/** The shared rows' actions, given by home; none where it gives none (tests, fixtures). */
+val LocalSharedRowActions = staticCompositionLocalOf<SharedRowActions?> { null }
+
+/** A shared thing's mark: a Space's layers on blue, an automaton's sparkles on purple. */
+@Composable
+internal fun SharedMark(item: com.slopus.happy.shares.ShareItem, size: Dp = AgentHomeSpec.mark) = when (item) {
+    is com.slopus.happy.shares.ShareItem.Space -> TileMark(Ionicon.LayersOutline, RowTile.Blue, size)
+    is com.slopus.happy.shares.ShareItem.Automaton -> TileMark(Ionicon.SparklesOutline, RowTile.Purple, size)
+}
+
+/**
+ * A Space or an automaton shared with the person, in Recent: its mark and title. While it is new
+ * (unopened) the title is semibold over "Shared by <name>", with a "New" pill at its end; opened,
+ * it is a plain one-line row. A hold offers Share… where the person may share it on, and its link.
+ */
+@Composable
+private fun SharedHomeRow(row: AgentFeedRow.Shared, actions: SharedRowActions?) {
+    val colors = HappyTheme.colors
+    var menu by remember { mutableStateOf(false) }
+    val link = actions?.link?.invoke(row)
+    val share = actions?.onShare?.takeIf { row.canShare }
+    // In the new sidebar its hold also offers where it stands ([HomeLayout.holdActions]).
+    val layout = LocalHomeLayout.current
+    if (layout != null) LaunchedEffect(layout, layout.carried) { menu = false }
+    val layoutActions = remember(menu, layout) { if (menu) layout?.holdActions(row.key).orEmpty() else emptyList() }
+    val holdable = share != null || link != null || layout?.keyOf(row.key) != null
+    val title = row.title.ifBlank { stringResource(if (row.item is com.slopus.happy.shares.ShareItem.Space) R.string.spaces_space else R.string.search_kind_automaton) }
+    Box {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .combinedClickable(role = Role.Button, onLongClick = if (holdable) ({ menu = true }) else null) { actions?.onOpen?.invoke(row) }
+                .padding(start = AgentHomeSpec.markInset, end = AgentHomeSpec.paddingEnd),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = Modifier.size(AgentHomeSpec.mark).testTag(AgentHomeTags.ROW_MARK)) { SharedMark(row.item) }
+            Column(Modifier.padding(start = AgentHomeSpec.markGap).weight(1f)) {
+                Text(
+                    title,
+                    style = if (row.new) AgentHomeSpec.title.copy(fontWeight = FontWeight.SemiBold) else AgentHomeSpec.title,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag(AgentHomeTags.ROW_TITLE),
+                )
+                if (row.new) {
+                    Text(
+                        row.byName?.let { stringResource(R.string.shares_shared_by, it) } ?: stringResource(R.string.shares_done),
+                        style = AgentHomeSpec.detail,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag(AgentHomeTags.ROW_SHARED_BY),
+                    )
+                }
+            }
+            if (row.new) NewPill(Modifier.padding(start = AgentHomeSpec.markGap).testTag(AgentHomeTags.ROW_NEW))
+        }
+        com.slopus.happy.ui.components.HappyDropdownMenu(menu, { menu = false }) {
+            layoutActions.forEach { action -> com.slopus.happy.ui.components.HappyMenuItem(action.title, { menu = false; action.run() }) }
+            if (share != null) com.slopus.happy.ui.components.HappyMenuItem(stringResource(R.string.shares_share), { menu = false; share(row) })
+            if (link != null) com.slopus.happy.ui.components.HappyMenuItem(stringResource(R.string.shares_share_link), { menu = false; actions.onShareLink(link) })
+        }
+    }
+}
+
+/** "New" in a small filled capsule: the unread blue, white words, 12/16 semibold, 8 at the sides. */
+@Composable
+internal fun NewPill(modifier: Modifier = Modifier) {
+    val fill = if (HappyTheme.colors.dark) Color(0xFF0A84FF) else Color(0xFF007AFF)
+    Text(
+        stringResource(R.string.shares_new),
+        style = happyTextStyle(fontSize = 12, lineHeight = 16, weight = FontWeight.SemiBold),
+        color = Color.White,
+        maxLines = 1,
+        modifier = modifier.clip(RoundedCornerShape(50)).background(fill).padding(horizontal = 8.dp, vertical = 2.dp),
+    )
 }
 
 /**
@@ -559,6 +705,10 @@ internal fun AgentFeedRow.panelKey(): String? = when (val row = this) {
     is AgentFeedRow.Inbox -> MainPanelKey.INBOX
     is AgentFeedRow.Channel -> MainPanelKey.channel(row.channelId)
     is AgentFeedRow.DirectMessage -> MainPanelKey.channel(row.channelId)
+    is AgentFeedRow.Shared -> when (row.item) {
+        is com.slopus.happy.shares.ShareItem.Space -> MainPanelKey.space(row.item.id)
+        is com.slopus.happy.shares.ShareItem.Automaton -> row.agentId?.let(MainPanelKey::conversation)
+    }
     else -> null
 }
 
@@ -568,7 +718,7 @@ private fun titleStart(row: AgentFeedRow): Dp {
         is AgentFeedRow.Conversation -> row.depth to AgentHomeSpec.hasMark(row.kind)
         is AgentFeedRow.Folder -> row.depth to (row.mark != null)
         AgentFeedRow.Artifacts, is AgentFeedRow.OpenSpace, AgentFeedRow.Plugins, AgentFeedRow.Pipelines, is AgentFeedRow.Feed, is AgentFeedRow.Inbox, is AgentFeedRow.Surface,
-        is AgentFeedRow.Channel, is AgentFeedRow.DirectMessage -> 0 to true
+        is AgentFeedRow.Channel, is AgentFeedRow.DirectMessage, is AgentFeedRow.Shared -> 0 to true
         is AgentFeedRow.Section -> return 0.dp
     }
     return AgentHomeSpec.markInset + AgentHomeSpec.indent * depth + if (marked) AgentHomeSpec.mark + AgentHomeSpec.markGap else 0.dp
@@ -671,18 +821,18 @@ private fun SurfaceRow(row: AgentFeedRow.Surface, onOpen: () -> Unit) {
  * its name bold while something is unread, with how many beside it.
  */
 @Composable
-private fun FeedPlaceRow(unread: Int, onClick: () -> Unit) {
+private fun FeedPlaceRow(unread: Int, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     val count = unread.takeIf { it > 0 }
     val label = count?.let { pluralStringResource(R.plurals.feed_unread, it, it) }
-    PlaceRow(stringResource(R.string.feed_title), { PlaceMark(AgentFeedRow.Feed(unread)) }, onClick, count = count, countLabel = label)
+    PlaceRow(stringResource(R.string.feed_title), { PlaceMark(AgentFeedRow.Feed(unread)) }, onClick, onLongClick, count = count, countLabel = label)
 }
 
 /** The person's inbox (§12, iOS `SidebarRows`): the tray on its blue tile, bold while something is unread, with how many beside it. */
 @Composable
-private fun InboxPlaceRow(unread: Int, onClick: () -> Unit) {
+private fun InboxPlaceRow(unread: Int, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     val count = unread.takeIf { it > 0 }
     val label = count?.let { pluralStringResource(R.plurals.feed_unread, it, it) }
-    PlaceRow(stringResource(R.string.tabs_inbox), { PlaceMark(AgentFeedRow.Inbox(unread)) }, onClick, count = count, countLabel = label)
+    PlaceRow(stringResource(R.string.tabs_inbox), { PlaceMark(AgentFeedRow.Inbox(unread)) }, onClick, onLongClick, count = count, countLabel = label)
 }
 
 /** Artifacts, the Feed, or a Surface: its [mark] (a glyph on its tile), and its name, its end fading where it runs out of room ([com.slopus.happy.ui.components.TitleFade]); bold with a [count] after it while something in it is unread. */
@@ -832,6 +982,8 @@ fun AgentHomeList(
     messaging: MessagingRowActions? = null,
     adds: HomeSectionAdds? = null,
     onOpenInbox: () -> Unit = {},
+    /** The new sidebar's layout, which home is drawn from and arranged with; null for home's own order. */
+    layout: HomeLayout? = null,
 ) {
     val opened = com.slopus.happy.ui.spaces.LocalOpenedSpaces.current
     androidx.compose.runtime.LaunchedEffect(state.isScrollInProgress) {
@@ -849,14 +1001,34 @@ fun AgentHomeList(
         VoiceTouch.rows = reveal
         onDispose { if (VoiceTouch.rows === reveal) VoiceTouch.rows = null }
     }
-    LazyColumn(
-        state = state,
-        modifier = modifier.fillMaxSize().guardRemovedSpace(opened).background(HappyTheme.colors.surface).testTag(AgentHomeTags.LIST),
-        contentPadding = contentPadding,
+    val list = @Composable { listModifier: Modifier ->
+        LazyColumn(
+            state = state,
+            modifier = listModifier.fillMaxSize().guardRemovedSpace(opened).background(HappyTheme.colors.surface).testTag(AgentHomeTags.LIST),
+            contentPadding = contentPadding,
+        ) {
+            header?.invoke(this)
+            agentHomeRows(items, reduceMotion, onOpen, onOpenArtifacts, onOpenSurface, onHold, selected, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging = messaging, adds = adds, onOpenInbox = onOpenInbox, layout = layout)
+            item(key = "bottom", contentType = "bottom") { bottom() }
+        }
+    }
+    if (layout == null) return list(modifier)
+    // The layout's box: where a finger picks an entry up and swipes between spaces, and the carried entry is drawn.
+    val top = with(LocalDensity.current) { contentPadding.calculateTopPadding().toPx() }
+    layout.topInset = top
+    Box(
+        modifier
+            .fillMaxSize()
+            .onGloballyPositioned {
+                layout.boxOrigin = it.boundsInWindow().topLeft
+                layout.boxSize = it.size
+            }
+            .homeLayoutGestures(layout, layoutRtl()),
     ) {
-        header?.invoke(this)
-        agentHomeRows(items, reduceMotion, onOpen, onOpenArtifacts, onOpenSurface, onHold, selected, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging = messaging, adds = adds, onOpenInbox = onOpenInbox)
-        item(key = "bottom", contentType = "bottom") { bottom() }
+        CompositionLocalProvider(LocalHomeLayout provides layout) { list(Modifier) }
+        CarriedEntry(layout) { row ->
+            AgentHomeCardRow(row, Modifier, false, AgentHomeTags.row("carried"), onOpen, onOpenArtifacts, onOpenSurface, null, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging, onOpenInbox = onOpenInbox)
+        }
     }
 }
 

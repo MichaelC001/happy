@@ -431,7 +431,8 @@ enum CloudScreens {
         case let error as CloudAccountError: Strings.HappyCloud.failure(error)
         // Happy Cloud's API out of reach, or its session's refresh: the
         // account stays signed in, to try again.
-        case OAuthError.network, is URLError: Strings.HappyCloud.unreachable
+        case OAuthError.network: Strings.HappyCloud.unreachable
+        case is URLError: Strings.Connectivity.message(for: error)
         default: Strings.ServerSignIn.failure(error)
         }
     }
@@ -811,7 +812,7 @@ final class CloudWelcomeViewController: CloudFullscreenViewController, CloudFlow
             }
         } catch {
             Analytics.shared.cloudSignInFailed(error, provider: provider.method)
-            warn(Strings.HappyCloud.failure(error))
+            warn(await Strings.HappyCloud.diagnosedFailure(error))
         }
         signingIn = nil
     }
@@ -1518,7 +1519,7 @@ final class CloudTestSignInViewController: CloudStageViewController, CloudSignIn
             await CloudScreens.signedIn(account, method: nil, context: context, from: self)
         } catch {
             Analytics.shared.cloudSignInFailed(error, provider: nil)
-            warn(Strings.HappyCloud.failure(error))
+            warn(await Strings.HappyCloud.diagnosedFailure(error))
         }
     }
 
@@ -1676,7 +1677,7 @@ final class CloudProviderButton: UIControl {
         // own button does, so none is cut short.
         traitOverrides.followsTextSize = false
         applyColors()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in self.applyColors() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeTrait.self]) { (self: Self, _) in self.applyColors() }
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
     }
 
@@ -1798,7 +1799,7 @@ final class CloudProviderMarkView: UIView {
         super.init(frame: .zero)
         isOpaque = false
         contentMode = .redraw
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in self.setNeedsDisplay() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeTrait.self]) { (self: Self, _) in self.setNeedsDisplay() }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -2482,7 +2483,7 @@ public enum CloudScreensPreview {
             driver.loads = { (.home(.init(waitlist: false, servers: [CloudFlowServer(server), temporary], chat: true, chats: [temporary], account: me)), nil) }
             navigation.setViewControllers([welcome, driver.begin()], animated: false)
             listed(.serverTapped(temporary))
-        case "chat", "chatWorking", "chatText", "chatOptions", "chatNone", "chatCompletable", "chatReconnecting", "chatInvalid":
+        case "chat", "chatWorking", "chatText", "chatOptions", "chatNone", "chatCompletable", "chatReconnecting", "chatInvalid", "chatCommitFails":
             let scene = OnboardingChatFake.Scene(rawValue: screen == "chat" ? "talk" : screen.dropFirst(4).lowercased()) ?? .talk
             driver.chats = OnboardingChatFake(scene: scene, named: name ?? "acme")
             driver.chatPending = .memory()
@@ -2494,7 +2495,7 @@ public enum CloudScreensPreview {
             driver.loads = { (.home(.init(waitlist: false, servers: [], chat: true, account: me)), nil) }
             navigation.setViewControllers([welcome, driver.begin()], animated: false)
             // An answer typed as soon as the field shows, for the scenes about sending.
-            if scene == .reconnecting || scene == .invalid {
+            if scene == .reconnecting || scene == .invalid || scene == .commitFails {
                 Task { @MainActor in
                     for _ in 0..<100 {
                         try? await Task.sleep(for: .milliseconds(100))

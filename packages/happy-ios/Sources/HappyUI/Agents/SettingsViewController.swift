@@ -77,8 +77,9 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
     /// What the page shows now, card by card, and where the profiles'
     /// strip is: for the tests, which read the page rather than the screen.
     var shownRowIDs: [[String]] { rows.map { $0.map(\.id) } }
-    /// The group names over the cards, top to bottom: for the tests.
-    var shownHeaders: [String] { headers.texts }
+    /// The group names over the cards, top to bottom: for the tests. They
+    /// are placed in layout, so this lays out first.
+    var shownHeaders: [String] { view.layoutIfNeeded(); return headers.texts }
     var shownRowTitles: [[String]] { rows.map { $0.map(\.title) } }
     var stripFrame: CGRect { settingsLayout.strip }
     /// The ids of the rows drawn with a tick.
@@ -106,6 +107,11 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
     private var projectsHidden = false
     /// "Hide subtasks", where the server keeps it: nil where it doesn't.
     private var subtasksHidden: Bool?
+    /// "Send read receipts", where the server keeps read receipts: nil where it doesn't.
+    private var receiptsSent: Bool?
+    /// The shown connection's themes (Happy Theme v1): nil until its
+    /// settings are read, and for a Happy CLI account.
+    private var themeSettings: ThemeSettings?
     /// Whether the shown computer serves provider sign-in; read from its
     /// health each time it is shown.
     private var providerSignIn = false
@@ -417,6 +423,8 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
         connectionSettingsWatch?.cancel(); connectionSettingsWatch = nil
         projectsHidden = false
         subtasksHidden = nil
+        receiptsSent = nil
+        themeSettings = nil
         pluginsServed = false
         devicesServed = false
         devicesServedRead?.cancel(); devicesServedRead = nil
@@ -456,9 +464,14 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
                 let preferences = ModelPreferences(snapshot.settings)
                 let plugins = snapshot.allRows.contains { $0.targetKind == "plugins" }
                 let subtasks = snapshot.hidesSubtasksServed ? DesktopSettingKeys.subtasksHidden(snapshot.settings) : nil
-                guard hidden != projectsHidden || preferences != modelPreferences || plugins != pluginsServed || subtasks != subtasksHidden else { continue }
+                let sent = snapshot.serves("readReceipts") ? ReceiptSettingKeys.sends(snapshot.settings) : nil
+                let themes = ThemeSettings(snapshot.settings)
+                guard hidden != projectsHidden || preferences != modelPreferences || plugins != pluginsServed || subtasks != subtasksHidden || sent != receiptsSent
+                        || themes != themeSettings else { continue }
+                themeSettings = themes
                 projectsHidden = hidden
                 subtasksHidden = subtasks
+                receiptsSent = sent
                 modelPreferences = preferences
                 pluginsServed = plugins
                 rebuild()
@@ -625,9 +638,17 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
             // start on, Inference, Compute, Secrets, Usage). The phone's own cards keep their
             // places: the accounts and the server at the top, Support
             // Happy under the first group, Privacy and About at the end.
+            // The server's own settings, after Appearance, for its owner
+            // where it has read receipts.
+            let serverSettingsRows: [SettingsRow] = session.flatMap { session in
+                ServerSettingsViewController.offered(session, receiptsServed: receiptsSent != nil) ? [Row(Index.server, action: { [weak self] in
+                    self?.navigationController?.pushViewController(ServerSettingsViewController(session: session), animated: true)
+                })] : nil
+            } ?? []
             let groups: [[SettingsRow]] = [
                 [
                     Row(Index.appearance, action: { [weak self] in self?.open(.appearance) }),
+                ] + serverSettingsRows + [
                     Row(Index.profile, image: profilePhoto, value: profileName.isEmpty ? nil : profileName, action: { [weak self] in self?.openProfile() }),
                 ] + devicesRows(session) + [
                     Row(Index.agentVoice, value: voiceValue(), action: { [weak self] in self?.open(.agentVoice) }),
@@ -776,6 +797,11 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
         Session.session(for: id, context: context).map(ServerRename.offered) ?? true
     }
 
+    #if DEBUG || HAPPY_FIXTURES
+    /// The harness's `-openAppearance`.
+    func openAppearanceForHarness() { open(.appearance) }
+    #endif
+
     private func open(_ page: Page, reveal: String? = nil) {
         guard isTop, let controller = make(page) else { return }
         controller.reveal = reveal
@@ -791,12 +817,7 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
     private func appearanceRows() -> [[SettingsRow]] {
         typealias Row = SettingsRow
         guard let id = shown?.id else { return [] }
-        let current = context.account.localSettings.themePreference
-        let themes: [ThemePreference] = [.adaptive, .light, .dark]
-        return [
-            themes.map { theme in
-                Row(id: "theme-\(theme)", title: Self.themeName(theme), value: theme == current ? "✓" : nil, accessory: .none, action: { [weak self] in self?.setTheme(theme) })
-            },
+        return themeRows(id) + [
             HappyCloud.isCloud(context.account.agentConnections.server(for: id)) ? [] : [Row(SettingsIndex.hideProjects, accessory: .toggle, isOn: projectsHidden, toggled: { [weak self] on in
                 guard let self, shown?.id == id, !HappyCloud.isCloud(context.account.agentConnections.server(for: id)),
                       let engine = context.account.agentConnections.syncEngine(for: id) else { return }
@@ -809,6 +830,25 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
                     subtasksHidden = on
                     Task { try? await engine.setSubtasksHidden(on) }
                 })].withFooter(Strings.SubtasksHidden.description)
+            } ?? [],
+            receiptsSent.map { sent in
+                [Row(SettingsIndex.sendReadReceipts, accessory: .toggle, isOn: sent, toggled: { [weak self] on in
+                    guard let self, shown?.id == id, let engine = context.account.agentConnections.syncEngine(for: id) else { return }
+                    receiptsSent = on
+                    Task { [weak self] in
+                        do {
+                            try await engine.setSetting(ReceiptSettingKeys.send, value: .bool(on))
+                        } catch {
+                            // Kept as it was: say so rather than seem to have stopped sharing.
+                            guard let self, receiptsSent == on else { return }
+                            receiptsSent = !on
+                            rebuild()
+                            let alert = UIAlertController(title: Strings.Receipts.changeFailed, message: nil, preferredStyle: .alert)
+                            alert.addAction(UIAlertAction(title: Strings.Receipts.ok, style: .cancel))
+                            present(alert, animated: true)
+                        }
+                    }
+                })].withFooter(Strings.Receipts.sendFooter)
             } ?? [],
             [Row(SettingsIndex.shimmerInLowPower, accessory: .toggle, isOn: ShimmerClock.shared.shimmersInLowPower, toggled: { on in
                 ShimmerClock.shared.shimmersInLowPower = on
@@ -1196,6 +1236,56 @@ final class SettingsViewController: UIViewController, UIScrollViewDelegate, UISe
     private func setTheme(_ theme: ThemePreference) {
         ThemeController.set(theme, in: context)
         rebuild()
+    }
+
+    /// The theme's cards: System, Light, Dark and the server's saved
+    /// themes, with a note when a more specific choice decides this device;
+    /// then "Only on this device". The phone's own three where no server
+    /// keeps themes.
+    private func themeRows(_ id: String) -> [[SettingsRow]] {
+        typealias Row = SettingsRow
+        guard let settings = themeSettings, let engine = context.account.agentConnections.syncEngine(for: id) else {
+            let current = context.account.localSettings.themePreference
+            return [ThemePreference.allCases.map { theme in
+                Row(id: "theme-\(theme)", title: Self.themeName(theme), value: theme == current ? "✓" : nil, accessory: .none, action: { [weak self] in self?.setTheme(theme) })
+            }]
+        }
+        let device = ThemeSettings.deviceKey
+        let resolution = settings.resolve(device: device)
+        let choices: [ThemeChoice] = [.system, .light, .dark] + settings.library.map { .custom($0.id) }
+        var picker = choices.map { choice in
+            Row(id: "theme-\(choice.rawValue)", title: Self.choiceName(choice, in: settings), value: choice == resolution.choice ? "✓" : nil, accessory: .none, action: { [weak self] in
+                guard let self, shown?.id == id else { return }
+                ThemeController.choose(choice, onlyThisDevice: nil, engine: engine, in: context)
+            })
+        }
+        if let note = Self.themeNote(resolution.level, settings: settings) { picker = picker.withFooter(note) }
+        guard device != nil else { return [picker] }
+        let own = resolution.level == .device
+        return [picker, [Row(id: "theme-only-this-device", title: Strings.Themes.onlyThisDevice, accessory: .toggle, isOn: own, toggled: { [weak self] on in
+            guard let self, shown?.id == id else { return }
+            ThemeController.onlyThisDevice(on, engine: engine)
+        })].withFooter(Strings.Themes.onlyThisDeviceFooter)]
+    }
+
+    private static func choiceName(_ choice: ThemeChoice, in settings: ThemeSettings) -> String {
+        switch choice {
+        case .system: Strings.SettingsAppearance.themeAdaptive
+        case .light: Strings.SettingsAppearance.themeLight
+        case .dark: Strings.SettingsAppearance.themeDark
+        case .custom(let id): settings.theme(id)?.name ?? id
+        }
+    }
+
+    /// Says when a choice more specific than the default decides this
+    /// device, and what the more general one shows elsewhere.
+    private static func themeNote(_ level: ThemeSettings.Level, settings: ThemeSettings) -> String? {
+        switch level {
+        case .device: Strings.Themes.deviceNote(choiceName(settings.resolveWithoutDevice().choice, in: settings))
+        case .platform: Strings.Themes.iosNote(choiceName(settings.resolveDefault().choice, in: settings))
+        case .mobile: Strings.Themes.mobileNote(choiceName(settings.resolveDefault().choice, in: settings))
+        case .default, .fallback: nil
+        }
     }
 
     private static func themeName(_ theme: ThemePreference) -> String {

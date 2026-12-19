@@ -27,6 +27,10 @@ enum SettingsIndex {
     /// On Appearance, this phone's own: whether an unread subtask's row stands out on home.
     /// On Appearance, the person's own on this server: whether home lists subtasks.
     static var hideSubtasks: Entry { Entry(id: "hide-subtasks", title: Strings.SubtasksHidden.title, glyph: "git-branch-outline", tile: .gray) }
+    /// On Appearance, the person's own on this server: whether others see that they read.
+    static var sendReadReceipts: Entry { Entry(id: "send-read-receipts", title: Strings.Receipts.send, glyph: "checkmark-done-outline", tile: .green) }
+    /// The server's own settings, for its owner.
+    static var server: Entry { Entry(id: "server-settings", title: Strings.ServerSettings.title, glyph: "server-outline", tile: .gray) }
     static var highlightSubtasks: Entry { Entry(id: "highlight-subtasks", title: Strings.SubtaskHighlight.title, glyph: "git-branch-outline", tile: .blue) }
     static var connection: Entry { Entry(id: "connection", title: Strings.Connection.title, glyph: "pulse-outline", tile: .teal) }
     static var computes: Entry { Entry(id: "computes", title: Strings.Compute.title, glyph: "server-outline", tile: .blue) }
@@ -102,7 +106,7 @@ enum SettingsIndex {
     /// is Data and Storage's. Disconnect is left
     /// out: a search doesn't offer to take the computer away.
     static var computer: [Entry] {
-        [appearance, hideProjects, shimmerInLowPower, groupToolCalls, showThinking, hideSubtasks, highlightSubtasks, profile, changeAgentName, changeAgentAvatar, agentVoice, dataStorage, connection, supportBoba, agents, usage, systemMonitor, dictationOpensTask, multilingualDictation, chatPages, contextRing, subtleSend, privacySettings, analytics, connectAgent, addAccount] + aboutRows
+        [appearance, hideProjects, shimmerInLowPower, groupToolCalls, showThinking, hideSubtasks, sendReadReceipts, highlightSubtasks, profile, changeAgentName, changeAgentAvatar, agentVoice, dataStorage, connection, supportBoba, agents, usage, systemMonitor, dictationOpensTask, multilingualDictation, chatPages, contextRing, subtleSend, privacySettings, analytics, connectAgent, addAccount] + aboutRows
     }
 
     /// Cloud has no project settings; paired and self-hosted agents keep them.

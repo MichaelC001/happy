@@ -56,16 +56,14 @@ extension Strings {
         /// A link to a message that is deleted, or isn't this person's to
         /// read: desktop's banner (not in en.ts).
         public static let messageUnavailable = "This message isn’t available"
+        /// A link to a conversation that is there but private to the
+        /// reader, tapped (not in en.ts).
+        public static let conversationNoAccess = "You don’t have access to this conversation."
         /// A message's reactions, as VoiceOver reads them after it (not in en.ts).
         public static func reactions(_ list: String) -> String { "Reactions: \(list)" }
         /// The lift menu's quick reactions, and a chip's action (not in en.ts).
         public static func react(_ emoji: String) -> String { "React with \(emoji)" }
         public static let reactionFailed = "Couldn’t react"
-        /// Who has seen the reader's newest message (not in en.ts; Android's
-        /// conversation_seen_by_one and _many).
-        public static let seen = "Seen"
-        public static func seenBy(_ name: String, when: String?) -> String { when.map { "Seen by \(name) · \($0)" } ?? "Seen by \(name)" }
-        public static func seenByMany(_ name: String, others: Int) -> String { others == 1 ? "Seen by \(name) and 1 other" : "Seen by \(name) and \(others) others" }
         /// Who else is typing, in the header (not in en.ts): nil for nobody.
         public static func typing(_ names: [String]) -> String? {
             switch names.count {

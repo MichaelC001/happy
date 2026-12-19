@@ -99,7 +99,7 @@ final class SidebarView: UIScrollView {
         away.cancelsTouchesInView = false
         away.delegate = PressRecognizer.simultaneous
         addGestureRecognizer(away)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeTrait.self]) { (self: Self, _) in
             self.connectors.fillColor = UIColor(Palette.rowText).withAlphaComponent(Metrics.connectorAlpha).resolvedColor(with: self.traitCollection).cgColor
         }
     }
@@ -307,9 +307,10 @@ final class SidebarView: UIScrollView {
             case .section: .section
             case .separator: .separator
             case .widget: .widget
+            case .tiles: .tiles
             default: .row
             }
-            return SidebarLayout.Row(kind: kind, depth: row.depth, hasMark: row.mark != .none, hasTrailing: row.hasTrailingMark, hasWorkingSignal: row.status == .working, hasFold: (row.kind == .space || row.kind == .session || row.kind == .section) && row.collapsed != nil, hasAdd: row.kind == .section && row.add != nil, foldClosed: row.collapsed == true || row.hasHiddenSessions, lineChangesWidth: row.isDraft ? SidebarLineChanges.draftWidth : row.badge.isCapsule ? MessagingBadge.laneWidth(row.badge) : row.count.map(SidebarLineChanges.width(count:)) ?? SidebarLineChanges.width(row.lineChanges), trailingInk: SidebarTypography.trailingInk(row, scale: scale), hasDetail: row.detail != nil)
+            return SidebarLayout.Row(kind: kind, depth: row.depth, hasMark: row.mark != .none, hasTrailing: row.hasTrailingMark, hasWorkingSignal: row.status == .working, hasFold: (row.kind == .space || row.kind == .session || row.kind == .section) && row.collapsed != nil, hasAdd: row.kind == .section && row.add != nil, foldClosed: row.collapsed == true || row.hasHiddenSessions, lineChangesWidth: row.isDraft ? SidebarLineChanges.draftWidth : row.badge.isCapsule ? MessagingBadge.laneWidth(row.badge) : row.count.map(SidebarLineChanges.width(count:)) ?? SidebarLineChanges.width(row.lineChanges), trailingInk: SidebarTypography.trailingInk(row, scale: scale), hasDetail: row.detail != nil, tileCount: row.tiles.count)
         }
     }
 
