@@ -68,8 +68,8 @@ public struct Row: Equatable, Sendable, Identifiable {
         case search, create, section, separator, widget, space, session
         /// Not the document's: a quick action or a setting search found.
         case result
-        /// The new sidebar's icons widget: its items as a grid of tiles
-        /// (`tiles`), one row for all of them (`SidebarArrangementRows`).
+        /// The new sidebar's icons or avatars widget: its items as a grid of
+        /// tiles (`tiles`), one row for all of them (`SidebarArrangementRows`).
         case tiles
     }
 
@@ -162,6 +162,9 @@ public struct Row: Equatable, Sendable, Identifiable {
     public var isSubtask = false
     /// A line under the title: what a search found in the content.
     public var detail: String?
+    /// GenUI Forms waiting in the row's conversation: its label goes on
+    /// the detail line, its count in a capsule at the row's end.
+    public var formAlert: FormSummary?
     /// A task's row on a server that orders tasks by activity (`Recent`):
     /// the server's order, not one a finger sets.
     public var inRecent = false
@@ -219,6 +222,9 @@ public struct Row: Equatable, Sendable, Identifiable {
     }
     /// An icons widget's items, as the tiles of its one row (`Kind.tiles`).
     public var tiles: [Row] = []
+    /// The tiles are an avatars widget's: drawn large, three to a line,
+    /// each its bot's picture over its name.
+    public var avatars = false
 
     public init(id: String, nodeId: String, kind: Kind, depth: Int = 0, label: String, mark: Mark = .none, status: Status = .none, unread: Bool = false, collapsed: Bool? = nil, isHappy: Bool = false, agentId: String? = nil, workspaceId: String? = nil, spaceId: String? = nil, targetKind: String? = nil, isUntouchedSeedling: Bool = false) {
         self.id = id
@@ -242,7 +248,7 @@ public struct Row: Equatable, Sendable, Identifiable {
 
     /// Something stands in the trailing square: a question, a wait, or a new
     /// row's dot.
-    public var hasTrailingMark: Bool { status != .working && (status == .waiting || status == .awaitingInput || isNew || badge == .dot) }
+    public var hasTrailingMark: Bool { formAlert == nil && status != .working && (status == .waiting || status == .awaitingInput || isNew || badge == .dot) }
 }
 
 /// The document as the rows the sidebar draws.

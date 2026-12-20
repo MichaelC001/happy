@@ -6,6 +6,7 @@ extension Strings {
     enum SidebarArrangement {
         static let pin = "Pin"
         static let pinAsIcon = "Pin as icon"
+        static let pinAsAvatar = "Pin as large avatar"
         static let unpin = "Unpin"
         static let remove = "Remove from sidebar"
         static let removeList = "Remove pinned list"
@@ -15,6 +16,7 @@ extension Strings {
         static let rename = "Rename space"
         static let addList = "Add pinned list"
         static let addIcons = "Add pinned icons"
+        static let addAvatars = "Add large bot avatars"
         static let delete = "Delete space"
         static let name = "Name"
         static let save = "Save"

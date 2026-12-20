@@ -10,6 +10,8 @@ extension Strings {
         static let placeholder = "Message"
         static let send = "Send"
         static let complete = "Complete"
+        /// The theme picker's pill, naming the look tried.
+        static func useTheme(_ name: String) -> String { "Use \(name)" }
         static let tryAgain = "Try again"
         /// A server in Your servers whose chat is still open.
         static let listedTitle = "New server"
@@ -17,6 +19,10 @@ extension Strings {
 
         /// Under an answer that hasn't reached the server after a few tries.
         static let reconnecting = "Reconnecting…"
+        /// The phone couldn't sign in to the server a setup step is done on; it keeps trying.
+        static let notJoined = "Couldn’t connect to your server for this step. Trying again…"
+        /// The agent hasn't moved on for much longer than it takes.
+        static let stalled = "This is taking longer than it should."
 
         static func problem(_ problem: OnboardingChatState.Problem) -> String {
             let reason: OnboardingChatState.Reason

@@ -15,8 +15,8 @@ extension Strings {
     // (commandPaletteResults.ts `actionRows`).
     public static let quickActions = "Quick actions"
     public static let settingsResults = "Settings"
-    public static let newWork = "New thread"
-    public static let newWorkWithPicture = "New thread with a picture"
+    public static let newWork = "New Tab"
+    public static let newWorkWithPicture = "New Tab with a picture"
     public static let openSettingsAction = "Open settings"
     /// `happyAgentSpaceLabel`: work is "New" until it has a name.
     public static let untitled = "New"
@@ -38,7 +38,7 @@ extension Strings {
     public static func filesNotSent(_ names: [String]) -> String {
         names.count == 1 ? "\(names[0]) wasn't attached" : "\(names.count) files weren't attached"
     }
-    public static let closeNewWork = "Close new thread"
+    public static let closeNewWork = "Close New Tab"
     public static let leaveTask = "Leave task"
     /// A Surface's, as desktop's menu says it.
     public static let leaveSurface = "Leave"
@@ -391,5 +391,19 @@ extension Strings {
     public static func dayTime(_ date: Date, now: Date) -> String {
         let time = date.formatted(date: .omitted, time: .shortened)
         return Calendar.current.isDate(date, inSameDayAs: now) ? time : "\(date.formatted(.dateTime.weekday(.abbreviated))) \(time)"
+    }
+}
+
+// Home cards over new work's composer, as desktop's home shows them.
+extension Strings {
+    public enum HomeCards {
+        public static let greeting = "Hello again 👋"
+        public static let ask = "What can I help with?"
+        public static let showAll = "Show all suggestions"
+        public static let close = "Close suggestions"
+        public static let startFailed = "Couldn't start this"
+        /// No model to start on yet: the composer's picker has none.
+        public static let noModel = "Pick a model in the composer first."
+        public static let ok = "OK"
     }
 }

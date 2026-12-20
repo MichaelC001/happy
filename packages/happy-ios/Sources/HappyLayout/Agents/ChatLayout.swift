@@ -489,6 +489,10 @@ public struct MessageLayout: Equatable, Sendable {
     /// The card of the artifact the message links to, under everything
     /// else it shows (`ArtifactCardLayout`).
     public var artifactCard: CGRect? = nil
+    /// The card of the first web link the message holds, where it links
+    /// no artifact (`LinkPreviewCardLayout`): inside the bubble, under the
+    /// words, the time under it.
+    public var linkCard: LinkPreviewCardLayout? = nil
     /// Another person's message (`Author`): their name inside the bubble
     /// on the first of a run, and their face beside the last.
     public var name: CGRect? = nil
@@ -612,7 +616,7 @@ public struct MessageLayout: Equatable, Sendable {
     /// `top` and `bottom` are the room over and under the message
     /// (`runMargins` in a channel).
     public static func user(width: CGFloat, maxContentWidth: CGFloat = .greatestFiniteMagnitude, text: Measurable?, fold: Fold? = nil, pictures: [MediaFlow.Image] = [], cards: Int = 0,
-                            artifactCard: Bool = false, showsStatus: Bool, delivery: MessageStatusLayout? = nil, trailing: Measurable? = nil,
+                            artifactCard: Bool = false, linkCard: LinkPreviewCardLayout.Content? = nil, showsStatus: Bool, delivery: MessageStatusLayout? = nil, trailing: Measurable? = nil,
                             author: Author? = nil, bubbles: Bubbles = .chat, top: CGFloat = Metrics.marginV, bottom margin: CGFloat = Metrics.marginV) -> MessageLayout {
         typealias M = Metrics
         let column = ChatColumn(rowWidth: width, maxContentWidth: maxContentWidth)
@@ -641,6 +645,7 @@ public struct MessageLayout: Equatable, Sendable {
         var foldControl: CGRect?
         var deliveryFrame: CGRect?
         var deliveryPill: CGRect?
+        var linkFrame: LinkPreviewCardLayout?
         if let text {
             let measure = max(0, maxBubble - 2 * padH)
             var textSize = text.size(fitting: measure)
@@ -660,11 +665,20 @@ public struct MessageLayout: Equatable, Sendable {
                 }
             }
             var content = CGSize(width: contentWidth, height: textSize.height + (controlSize.map { M.foldGap + $0.height } ?? 0))
+            // A web link's card closes the words inside the bubble, across
+            // its column (a picture link's no wider than its picture); the
+            // bubble is as wide as it, and the time goes under it.
+            let card = artifactCard ? nil : linkCard.map { LinkPreviewCardLayout(content: $0, width: measure) }
+            let cardTop = content.height + LinkPreviewCardLayout.above
+            if let card {
+                content.width = max(content.width, card.frame.width)
+                content.height = cardTop + card.frame.height + LinkPreviewCardLayout.below
+            }
             var placedDelivery: CGRect?
             if let delivery, let rule = bubbles.time {
                 // Desktop's: the words wrap alone; the time shares their last
                 // line when it fits after it, else has its own under them.
-                let last = controlSize?.width ?? trailing?.size(fitting: measure).width ?? textSize.width
+                let last = card != nil ? measure : controlSize?.width ?? trailing?.size(fitting: measure).width ?? textSize.width
                 let extra = max(0, rule.gap - MessageStatusLayout.Metrics.gap)
                 let time = delivery.size.width + extra
                 let inline = last + time <= measure
@@ -673,7 +687,7 @@ public struct MessageLayout: Equatable, Sendable {
                 placedDelivery = CGRect(x: 0, y: content.height + padBottom - rule.bottom - delivery.size.height, width: delivery.size.width, height: delivery.size.height)
             } else if let delivery {
                 // The last line is Show full's when the text folds.
-                let last = controlSize?.width ?? trailing?.size(fitting: textSize.width).width
+                let last = card != nil ? content.width : controlSize?.width ?? trailing?.size(fitting: textSize.width).width
                 let placement = delivery.place(text: content, trailing: last, available: measure)
                 content = placement.content
                 placedDelivery = placement.frame
@@ -703,6 +717,7 @@ public struct MessageLayout: Equatable, Sendable {
             }
             let placed = CGRect(x: frame.minX + padH, y: frame.minY + head, width: textSize.width, height: textSize.height)
             textFrame = placed
+            linkFrame = card?.offsetBy(dx: placed.minX, dy: placed.minY + cardTop)
             deliveryFrame = placedDelivery?.offsetBy(dx: placed.minX, dy: placed.minY)
             if let controlSize {
                 foldControl = CGRect(x: placed.minX, y: placed.maxY + M.foldGap, width: controlSize.width, height: controlSize.height)
@@ -780,7 +795,7 @@ public struct MessageLayout: Equatable, Sendable {
         return MessageLayout(
             size: CGSize(width: max(0, width), height: bottom + margin),
             parts: [], bubble: bubble, text: textFrame, cut: cut, foldControl: foldControl, pictures: pictureFrames, status: status,
-            delivery: deliveryFrame, deliveryPill: deliveryPill, cards: cardFrames, artifactCard: artifactFrame, name: nameFrame, face: faceFrame, mediaBubble: mediaBubble
+            delivery: deliveryFrame, deliveryPill: deliveryPill, cards: cardFrames, artifactCard: artifactFrame, linkCard: linkFrame, name: nameFrame, face: faceFrame, mediaBubble: mediaBubble
         )
     }
 }

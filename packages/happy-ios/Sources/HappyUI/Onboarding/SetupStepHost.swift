@@ -1,0 +1,523 @@
+#if canImport(UIKit)
+import HappyCore
+import UIKit
+
+/// Does the onboarding chat's setup steps for its cards, on the server the
+/// person is setting up, and says where each stands between the chat's
+/// reads. The chat sends nothing for a step: the host completes or skips
+/// its gate the usual way, and the chat's next read says what became of it.
+@MainActor
+protocol SetupStepHost: AnyObject {
+    /// Each known step now, by its gate's ID: working once the person
+    /// started it here, done or skipped as soon as the server says so
+    /// (another device included), and whether it is required.
+    var live: [String: SetupStepLive] { get }
+    /// `live` changed.
+    var changed: (() -> Void)? { get set }
+    /// A control of `card` was pressed, with the chat's screen to present over.
+    func perform(_ action: SetupStepAction, on card: SetupStepCard, from screen: UIViewController)
+    /// The look the person picked in the chat: saved as the server's theme setting.
+    func keep(_ look: OnboardingChatInput.Look)
+    /// The chat is on screen and in front (`true`), or it no longer is:
+    /// the host hears of the server's gates only in between.
+    func setWatching(_ watching: Bool)
+}
+
+extension SetupStepHost {
+    func keep(_ look: OnboardingChatInput.Look) {}
+    func setWatching(_ watching: Bool) {}
+}
+
+extension CloudScreens {
+    /// Makes the host for a server's chat, by its ID. Nil until the app
+    /// connects to the server while it chats; fixtures set their own.
+    static var makeStepHost: (@MainActor (CloudServer) -> (any SetupStepHost)?)?
+}
+#endif
+
+#if canImport(UIKit)
+import HappyAnalytics
+import SafariServices
+
+/// The setup steps done for real, on the server the person is setting up:
+/// each card's action is its gate's own flow (the scanner and the
+/// computer's sign-in it approves, the provider sheet or a sign-in found on
+/// the person's computer imported there, a plugin's sign-in in the browser,
+/// an invite's link in the share sheet, the name saved, notifications
+/// turned on, Stripe's page for a card or credit in the app's own browser
+/// as Add a card and Add credit open it outside the chat), and skipping is
+/// `POST /v0/onboarding/gates/{id}/skip`. It reads `/v0/onboarding`
+/// when the server says a gate changed (`OnboardingWatch`: its own event
+/// stream to the server, open while the chat is on screen), so a step
+/// finished on another device turns done here too, and after each action
+/// here; never on a timer. It tells the chat nothing: the chat's server
+/// sees the same gates and writes the person's item itself.
+@MainActor
+final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewControllerDelegate {
+    private(set) var live: [String: SetupStepLive] = [:]
+    var changed: (() -> Void)?
+    private let client: AgentClient
+    private let context: AppContext
+    /// The server's handle, as the provider sheet names it.
+    private let handle: String
+    private var onboarding: Onboarding?
+    /// What the person started here and hasn't finished or stopped: by gate, or `plugins:<id>`.
+    private var started: Set<String> = []
+    /// The person did their part and the server hasn't seen the rest yet (a
+    /// computer approved, not signed in yet): by gate.
+    private var waiting: Set<String> = []
+    /// The phone's connection to the server, which signs a computer in; its settings keep the theme.
+    private let connection: String?
+    private let engine: SyncEngine?
+    /// How long a card waits on the computer before it is the person's again.
+    static var patience: Duration = .seconds(120)
+    /// Hears the server's gates change. The phone is signed in to the
+    /// chat's server but hasn't opened it, so no engine of its holds a
+    /// stream: this one is the host's own, closed before the server opens.
+    private var watch: OnboardingWatch?
+    /// The page over the chat, for the step `key`; `pays`: Stripe's, so
+    /// payments are synced when it closes, as Add a card's are.
+    private var browser: (page: SFSafariViewController, key: String, pays: Bool)?
+    /// The computer approved for a step, by its key: its card names it.
+    private var computers: [String: String] = [:]
+    /// The AI step's finds as its card shows them, and each import asked for here, by `FoundSignIn.id`.
+    private var found: [FoundSignIn] = []
+    private var imports: [String: FoundSignIn.State] = [:]
+    /// This phone's push registration was tried quietly for the mobileApp step.
+    private var pushTried = false
+    /// One per host, so a repeated Add credit answers the same top-up and page.
+    private let visit = UUID().uuidString.lowercased()
+
+    init(client: AgentClient, context: AppContext, handle: String, connection: String? = nil, engine: SyncEngine? = nil) {
+        self.client = client
+        self.context = context
+        self.handle = handle
+        self.connection = connection
+        self.engine = engine
+        super.init()
+        watch = OnboardingWatch(client: client) { [weak self] in await self?.read() }
+    }
+
+    func setWatching(_ watching: Bool) {
+        if watching { watch?.start() } else { watch?.stop() }
+    }
+
+    /// A plugin card follows its plugin; any other step (the AI step named for a provider too) its gate.
+    private static func key(_ card: SetupStepCard) -> String { card.step == "plugins" ? card.focus.map { card.step + ":" + $0 } ?? card.step : card.step }
+
+    func read() async {
+        guard let answer = try? await client.onboarding() else { return }
+        take(answer)
+    }
+
+    private func take(_ answer: Onboarding?) {
+        if let answer { onboarding = answer }
+        // What the server sees done is waited on no more.
+        waiting = waiting.filter { key in onboarding?.gates.first { $0.id == key }.map { $0.status != .done && $0.status != .skipped } ?? true }
+        var next = onboarding?.setupLive(started: started, waiting: waiting) ?? [:]
+        // The computer by its name: waited for, connecting once Happy Desktop has signed in
+        // with the grant (the handoff says so), then linked, until the chat's own words say more.
+        let handoff = onboarding?.desktopHandoff
+        let connecting = handoff?.pairRedeemed == true || handoff?.desktop == true || handoff?.state == .desktop || handoff?.state == .paired
+        for (key, name) in computers {
+            switch next[key]?.phase {
+            case .done(let label)? where label.isEmpty: next[key]?.phase = .done(Strings.SetupSteps.linked(name))
+            case .waiting?: next[key]?.note = connecting ? Strings.SetupSteps.connecting(name) : Strings.SetupSteps.waitingFor(name)
+            default: break
+            }
+        }
+        // The AI step's finds: the rows it showed stay, each as its import went; what it
+        // imported names its result until the chat's words say more.
+        if var ai = next["inference"] {
+            found = FoundSignIn.merge(kept: found, now: ai.found.map(\.found), imports: imports)
+            ai.found = found
+            let used = found.first { $0.state == .imported }
+            switch ai.phase {
+            case .done(let label) where label.isEmpty: ai.phase = .done(used.map { Strings.SetupSteps.importedResult($0.found) } ?? "")
+            case .waiting: ai.note = used.map { Strings.SetupSteps.checking($0.found) }
+            default: break
+            }
+            next["inference"] = ai
+        }
+        // The app is on this phone: once it takes notifications, so says the step.
+        if case .done(let label)? = next["mobileApp"]?.phase, label.isEmpty { next["mobileApp"]?.phase = .done(Strings.SetupSteps.onThisPhone) }
+        quietPush(next["mobileApp"])
+        // A step done while its page is open over the chat: the page goes, as the gate screens' do.
+        if let browser, case .done? = next[browser.key]?.phase, browser.page.presentingViewController != nil, !browser.page.isBeingDismissed {
+            self.browser = nil
+            started.remove(browser.key)
+            browser.page.dismiss(animated: true)
+        }
+        // A step this server's gate doesn't itemise (a plugin it doesn't name) still shows it was started.
+        for key in started where next[key] == nil {
+            let gate = next[String(key.prefix { $0 != ":" })]
+            if gate?.phase == .pending || gate == nil { next[key] = SetupStepLive(phase: .working, required: gate?.required ?? false) }
+        }
+        guard next != live else { return }
+        live = next
+        changed?()
+    }
+
+    private func begin(_ key: String) { started.insert(key); take(nil) }
+    private func end(_ key: String) { started.remove(key); take(nil) }
+
+    /// The person's part is done: the card waits on the server, for a while.
+    /// Its gate is read every few seconds meanwhile, besides what the event
+    /// stream says: a stream that drops or never opened must not leave the
+    /// card waiting when the computer has signed in (Kirill, 2026-12-19).
+    private func wait(_ key: String) {
+        started.remove(key)
+        waiting.insert(key)
+        take(nil)
+        Task { [weak self] in
+            let until = ContinuousClock.now + Self.patience
+            while ContinuousClock.now < until {
+                try? await Task.sleep(for: Self.recheck)
+                guard let self, waiting.contains(key) else { return }
+                await read()
+            }
+            guard let self, waiting.remove(key) != nil else { return }
+            take(nil)
+        }
+    }
+    /// How often a waiting card's gate is read.
+    static var recheck: Duration = .seconds(3)
+
+    func keep(_ look: OnboardingChatInput.Look) {
+        guard let engine else { return }
+        ThemeController.choose(look.choice, onlyThisDevice: nil, engine: engine, in: context)
+    }
+
+    func perform(_ action: SetupStepAction, on card: SetupStepCard, from screen: UIViewController) {
+        let key = Self.key(card)
+        switch action {
+        case .skip:
+            Task { [weak self, client] in
+                let answer = try? await client.skipOnboardingGate(card.step)
+                // Refused (a required step): what the server says now shows instead.
+                if let answer { self?.take(answer) } else { await self?.read() }
+            }
+        case .cancel:
+            if let browser, browser.key == key { browser.page.dismiss(animated: true); self.browser = nil }
+            end(key)
+        case .more:
+            guard card.kind == .inference else { return }
+            let first = card.lead == nil ? Self.named(card) : nil
+            Task { await self.providers(from: screen, key: key, first: first, more: true) }
+        case .use(let id):
+            use(id, key: key, lead: false)
+        case .primary:
+            guard !started.contains(key) else { return }
+            switch card.kind {
+            case .computer: Task { await self.scan(from: screen, key: key) }
+            case .inference:
+                // The named provider first: its find imported, else its own sign-in.
+                if let lead = card.lead { return use(lead.id, key: key, lead: true) }
+                let first = Self.named(card)
+                Task { await self.providers(from: screen, key: key, first: first) }
+            case .github: connect("github", key: key, from: screen)
+            case .gitlab: connect("gitlab", key: key, from: screen)
+            case .plugins:
+                // The first plugin the gate still needs.
+                guard let gate = onboarding?.gates.first(where: { $0.id == card.step }), case .plugins(let plugins) = gate.kind,
+                      let next = plugins.plugins.first(where: { $0.required && !$0.active }) ?? plugins.plugins.first(where: { !$0.active }) else { return }
+                connect(next.id, key: key, from: screen)
+            case .teammates: Task { await self.invite(from: screen, key: key) }
+            case .profile: Task { await self.name(from: screen, key: key) }
+            case .mobileApp: Task { await self.notifications(from: screen, key: key) }
+            case .paymentMethod:
+                pay(key: key, from: screen, required: card.required) { [client] in try await client.paymentsSetup() }
+            case .payment:
+                guard let price = card.price else { return }
+                pay(key: key, from: screen, required: card.required) { [client, visit] in
+                    try await client.paymentsTopUp(price, idempotencyKey: "\(visit)-\(price.minor)")
+                }
+            case .other: break
+            }
+        }
+    }
+
+    /// The scanner over the chat. The colorful H a new Happy Desktop shows
+    /// is its sign-in request: the person approves it for this server, and
+    /// the card then waits until the server sees the computer (the gate
+    /// turns done when Desktop has signed in and paired). Any other code
+    /// goes where every scan sends it.
+    private func scan(from screen: UIViewController, key: String) async {
+        begin(key)
+        guard let reading = await HappyScan.read(from: screen) else { return end(key) }
+        guard case .request(let link) = reading else {
+            _ = await HappyScan.open(reading, intent: .addAccount, context: context, on: screen)
+            await read()
+            return end(key)
+        }
+        // The grant is the chat's computer step: its handoff makes Happy Desktop open the
+        // server and join it as a computer, which is what turns the gate done.
+        let flow = ComputerSignInViewController.flow(link, connection: connection, context: context, intent: .pair)
+        guard let approval = flow.viewControllers.first as? ComputerSignInViewController else { return end(key) }
+        var presenter = screen
+        while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
+        await withCheckedContinuation { shown in presenter.present(flow, animated: true) { shown.resume() } }
+        // Until its screen closes, or the person has approved: then it goes at once, as in
+        // onboarding's own step, and the card says the rest (connecting, then linked).
+        while flow.presentingViewController != nil, approval.stage != .done { try? await Task.sleep(for: .milliseconds(150)) }
+        if approval.stage == .done {
+            computers[key] = approval.computerName
+            wait(key)
+            if flow.presentingViewController != nil, !flow.isBeingDismissed { flow.dismiss(animated: true) }
+            await read()
+            return
+        }
+        await read()
+        end(key)
+    }
+
+    /// The provider the AI card leads with: the one the person named, else ChatGPT.
+    private static func named(_ card: SetupStepCard) -> ProviderRow.Provider { card.focusService == "Claude" ? .claude : .chatGPT }
+
+    /// The leading provider's sign-in (`first`: ChatGPT's, or the one the
+    /// person named) at once; or (`more`) the other ways to connect AI
+    /// (Claude, API keys, Happy Inference where the server offers it), the
+    /// lead left out, each its own provider sheet as the AI step's.
+    private func providers(from screen: UIViewController, key: String, first: ProviderRow.Provider?, more: Bool = false) async {
+        begin(key)
+        guard let listing = try? await client.cloudProviderListing() else { return end(key) }
+        let destinations = CloudProvider.Destination.allCases
+        let rows = ProviderRow.rows(offer: listing.offer ?? .everything, destinations: destinations, listed: listing.providers, custom: 0)
+        func open(_ listed: ProviderRow, plan: Bool) async {
+            let row = await ChatGPTSignIn.offered(listed, client: client)
+            guard !row.ways.isEmpty, screen.presentedViewController == nil else { return end(key) }
+            let sheet = OnboardingProviderSheetViewController(client: client, row: row, destinations: destinations, server: handle) { [weak self] _ in
+                Task { await self?.read() }
+            }
+            sheet.startPrivatePlan = plan && row.ways.contains(.plan)
+            sheet.gate = .inference
+            screen.present(sheet.inSheet(), animated: true)
+            end(key)
+        }
+        if !more, let row = rows.first(where: { $0.provider == first }) { return await open(row, plan: true) }
+        guard !rows.isEmpty else { return end(key) }
+        let chooser = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        for row in rows where row.provider != first {
+            chooser.addAction(UIAlertAction(title: Strings.CloudOnboarding.Provider.name(row.provider), style: .default) { _ in
+                Task { await open(row, plan: false) }
+            })
+        }
+        chooser.addAction(UIAlertAction(title: Strings.SetupSteps.cancel, style: .cancel) { [weak self] _ in self?.end(key) })
+        chooser.popoverPresentationController?.sourceView = screen.view
+        screen.present(chooser, animated: true)
+    }
+
+    /// The plugin's own sign-in in the browser, over the chat: an
+    /// installation still waiting for its sign-in is used again.
+    private func connect(_ plugin: String, key: String, from screen: UIViewController) {
+        begin(key)
+        Task { [weak self, client] in
+            do {
+                let catalog = try? await client.pluginCatalog()
+                let method = plugin == "github" ? OnboardingGate.Plugins.githubSignIn
+                    : catalog?.plugin(plugin)?.authMethods.first(where: { if case .oauth = $0 { true } else { false } })?.id
+                guard let method else { throw CancellationError() }
+                let id: String
+                if let waiting = catalog?.installations(of: plugin).first(where: { $0.status != .active })?.id { id = waiting } else { id = try await client.installPlugin(plugin).id }
+                let url = try await client.connectPluginInstallation(id, method: method)
+                guard let self, started.contains(key) else { return }
+                open(url, key: key, pays: false, from: screen)
+            } catch {
+                self?.end(key)
+            }
+        }
+    }
+
+    private func open(_ url: URL, key: String, pays: Bool, from screen: UIViewController) {
+        let page = SFSafariViewController(url: url)
+        page.dismissButtonStyle = .close
+        page.delegate = self
+        browser = (page, key, pays)
+        Self.top(screen).present(page, animated: true)
+    }
+
+    func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        guard let browser, browser.page === controller else { return }
+        self.browser = nil
+        // Back from the browser: what the server says now (Stripe asked first, as Add a card
+        // does), then the card is the person's again if it isn't done.
+        Task { [client] in
+            if browser.pays { try? await client.paymentsSync() }
+            await self.read()
+            self.end(browser.key)
+        }
+    }
+
+    /// What is on top over the chat now, to present over.
+    private static func top(_ screen: UIViewController) -> UIViewController {
+        var presenter = screen
+        while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
+        return presenter
+    }
+
+    private static func tell(_ text: String, from screen: UIViewController) {
+        let alert = UIAlertController(title: nil, message: text, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        top(screen).present(alert, animated: true)
+    }
+
+    // MARK: Found AI sign-ins
+
+    /// The find `id` imported by the computer it was found on, as Desktop's
+    /// AI step does it: to the team's connections where the person may, else
+    /// their own. Its row turns importing, then imported or Retry; once
+    /// imported the card waits for the gate, which turns done when the
+    /// credential has signed in.
+    /// `lead`: the card's primary imports it, which works in its place, as a sign-in does.
+    private func use(_ id: String, key: String, lead: Bool) {
+        guard let row = found.first(where: { $0.id == id }), row.state == .available || row.state == .failed else { return }
+        imports[id] = .importing
+        if lead { begin(key) } else { take(nil) }
+        Task { [weak self, client] in
+            let state = await Self.importing(row.found, client: client)
+            guard let self else { return }
+            imports[id] = state
+            if state == .imported { wait(key) } else if lead { end(key) } else { take(nil) }
+            await read()
+        }
+    }
+
+    /// How long an import is watched before its row offers Retry.
+    static var importPatience: Duration = .seconds(90)
+
+    private static func importing(_ found: OnboardingGate.Found, client: AgentClient) async -> FoundSignIn.State {
+        let look = try? await client.inferenceDiscovery(computer: found.computerId)
+        let personal = look.map { !$0.team && $0.personal } ?? false
+        var asked = false
+        // A look that runs now is waited for, a little.
+        for _ in 0..<5 where !asked {
+            do {
+                _ = try await client.importInference(computer: found.computerId, item: found.itemId, personal: personal)
+                asked = true
+            } catch AgentClientError.status(409, _, _) {
+                try? await Task.sleep(for: .seconds(2))
+            } catch {
+                return .failed
+            }
+        }
+        guard asked else { return .failed }
+        let until = ContinuousClock.now + importPatience
+        while ContinuousClock.now < until {
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard let look = try? await client.inferenceDiscovery(computer: found.computerId) else { continue }
+            switch look.items[found.itemId] {
+            case .imported?: return .imported
+            case .failed?, .unsupported?: return .failed
+            default:
+                // Over without it imported: not found again, or not taken.
+                if look.status == .done || look.status == .failed { return .failed }
+            }
+        }
+        return .failed
+    }
+
+    // MARK: The name, notifications, a card and credit
+
+    /// The person's name over the chat, prefilled with the profile's: saving it completes the step.
+    private func name(from screen: UIViewController, key: String) async {
+        begin(key)
+        guard let profile = try? await client.profile() else { return end(key) }
+        typealias Text = Strings.SetupSteps
+        let alert = UIAlertController(title: Text.nameTitle, message: Text.nameMessage, preferredStyle: .alert)
+        alert.addTextField { field in
+            field.text = profile.name ?? CloudScreens.appleName
+            field.placeholder = Text.namePlaceholder
+            field.autocapitalizationType = .words
+            field.textContentType = .name
+            field.returnKeyType = .done
+            field.accessibilityIdentifier = "setup-step-name"
+        }
+        alert.addAction(UIAlertAction(title: Text.cancel, style: .cancel) { [weak self] _ in self?.end(key) })
+        alert.addAction(UIAlertAction(title: Text.save, style: .default) { [weak self, weak alert, client] _ in
+            let name = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            Task {
+                guard !name.isEmpty else { self?.end(key); return }
+                do {
+                    _ = try await client.renameProfile(name, email: profile.email, version: profile.version)
+                    CloudScreens.appleName = nil
+                } catch {
+                    Self.tell(Text.nameFailed, from: screen)
+                }
+                await self?.read()
+                self?.end(key)
+            }
+        })
+        Self.top(screen).present(alert, animated: true)
+    }
+
+    /// Notifications for this phone, as the gate screen turns them on:
+    /// iOS asks, then the phone registers with the server, which turns the
+    /// step done. Turned off for Happy, Settings opens.
+    private func notifications(from screen: UIViewController, key: String) async {
+        typealias Text = Strings.CloudOnboarding
+        guard let push = SettingsHooks.cloudPush, let connection else { return Self.tell(Text.notificationsUnsupported, from: screen) }
+        begin(key)
+        defer { end(key) }
+        let outcome = try? await NotificationPrompt.$surface.withValue(.onboarding) {
+            try await push.register(connection: connection, client: client, ask: true, cloud: true)
+        }
+        switch outcome {
+        case .denied?: if let url = URL(string: UIApplication.openSettingsURLString) { await UIApplication.shared.open(url) }
+        case .unsupported?: Self.tell(Text.notificationsUnsupported, from: screen)
+        case nil: Self.tell(Text.notificationsFailed, from: screen)
+        default: break
+        }
+        await read()
+    }
+
+    /// Where notifications are allowed already, the phone registers as the
+    /// step shows, quietly, once: the step turns done with nothing to tap.
+    private func quietPush(_ step: SetupStepLive?) {
+        guard !pushTried, step?.phase == .pending, let push = SettingsHooks.cloudPush, let connection else { return }
+        pushTried = true
+        Task { [weak self, client] in
+            let outcome = try? await push.register(connection: connection, client: client, ask: false, cloud: true)
+            guard outcome == .registered || outcome == .current else { return }
+            await self?.read()
+        }
+    }
+
+    /// Stripe's page in the app's own browser, as Add a card and Add credit
+    /// open it outside the chat: the card waits until the page closes or
+    /// the server sees the step done. A top-up already paid has no page:
+    /// it is only synced. A server that can't take payments says so.
+    private func pay(key: String, from screen: UIViewController, required: Bool, page: @escaping () async throws -> URL?) {
+        begin(key)
+        Task { [weak self, client] in
+            do {
+                guard let url = try await page() else {
+                    try? await client.paymentsSync()
+                    await self?.read()
+                    self?.end(key)
+                    return
+                }
+                guard let self, started.contains(key) else { return }
+                open(url, key: key, pays: true, from: screen)
+            } catch {
+                self?.end(key)
+                let card = key == "paymentMethod"
+                let words = Payments.unavailable(error)
+                    ? (card ? Strings.CloudOnboarding.cardUnavailable(skippable: !required) : Strings.CloudOnboarding.creditUnavailable(skippable: !required))
+                    : (card ? Strings.CloudOnboarding.cardFailed : Strings.CloudOnboarding.creditFailed)
+                Self.tell(words, from: screen)
+            }
+        }
+    }
+
+    /// An invite's link in the share sheet.
+    private func invite(from screen: UIViewController, key: String) async {
+        begin(key)
+        defer { end(key) }
+        guard let invite = try? await client.invite(email: nil), let link = invite.link.flatMap(URL.init(string:)) else { return }
+        let sheet = UIActivityViewController(activityItems: [link], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = screen.view
+        screen.present(sheet, animated: true)
+        await read()
+    }
+}
+#endif

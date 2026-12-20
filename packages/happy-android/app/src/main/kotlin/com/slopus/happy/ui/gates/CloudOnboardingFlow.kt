@@ -170,15 +170,21 @@ fun rememberCloudOnboarding(graph: AppGraph, connectionId: String?): AgentSessio
  */
 @Composable
 fun CloudOnboardingCoverView(graph: AppGraph, session: AgentSession?, dissolving: Boolean = false) {
+    val flow = session?.onboarding?.flow?.collectAsStateWithLifecycle()?.value
+    // From the chat ([OnboardingFlow.chatted]) the chat's own gradient, over everything, the picture of the chat
+    // dissolving into it: never home, even once the picture has gone and the Chief of Staff isn't there yet.
+    val chatted = flow?.chatted == true && flow.covered
     // Under a dissolve the picture of the last screen covers home instead: the step comes straight out of it.
-    val covered = session?.onboarding?.flow?.collectAsStateWithLifecycle()?.value?.covered == true && !dissolving
+    val covered = flow?.covered == true && (!dissolving || chatted)
     val dark = HappyTheme.colors.dark
+    // Nor does back take the person out from under it to home.
+    BackHandler(enabled = chatted) {}
     AnimatedVisibility(covered, enter = EnterTransition.None, exit = fadeOut(tween(COVER_FADE_MILLIS))) {
         // Nothing under it is touched meanwhile.
         Box(Modifier.fillMaxSize().testTag(CloudOnboardingTags.COVER).pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
             // With the header ([showsOnboardingHeader]) the cover is under the bar's room, so home's bar and then the
             // walk's ([OnboardingAccountBar]), on the same pixels, show over it. Still nothing is touched.
-            val keepsBar = session != null && showsOnboardingHeader(rememberAccountMenu(graph), session.connectionId)
+            val keepsBar = session != null && !chatted && showsOnboardingHeader(rememberAccountMenu(graph), session.connectionId)
             GrainGradient(
                 palette = if (dark) StartSpec.darkPalette else StartSpec.lightPalette,
                 modifier = if (!keepsBar) Modifier.fillMaxSize() else Modifier
@@ -217,15 +223,26 @@ private const val COVER_SAYS_MILLIS = 300L
 private const val COVER_LIMIT_MILLIS = 3_000L
 /** The cover's limit while no gates are read yet: a launch into a walk left under way waits for the server this long. */
 private const val COVER_UNREAD_LIMIT_MILLIS = 6_000L
+/** The chat's cover ([OnboardingFlow.chatted]) goes after this whatever happens, as on iOS: a server that says nothing owes nothing. */
+internal const val CHAT_COVER_LIMIT_MILLIS = 10_000L
 
 /**
  * [motion], except that a step pushed while home is covered comes in at once:
  * nobody sees a slide under the gradient, and the cover can go as soon as the step is drawn.
+ * So does the landing in the Chief of Staff from home (Kirill: the onboarding chat's Complete into the Chief of Staff
+ * was a dissolve to home, then a slide): it is in place under the cover, or under the picture of the page the person
+ * left ([AccountSwitcher.fromCloud]), which then dissolves straight into it.
  */
 @Composable
 fun coveredMotion(motion: NavMotion, session: AgentSession?): NavMotion {
     val driver = session?.onboarding ?: return motion
-    return remember(motion, driver) { motion.cutting { _, to -> to.destination.hasRoute<CloudOnboardingRoute>() && driver.flow.value.covered } }
+    return remember(motion, driver) {
+        motion.cutting { from, to ->
+            val flow = driver.flow.value
+            to.destination.hasRoute<CloudOnboardingRoute>() && flow.covered ||
+                flow.screen is Screen.Landing && from.destination.hasRoute<HomeRoute>() && to.destination.hasRoute<ConversationRoute>()
+        }
+    }
 }
 
 /** Reconcile against the live stack and flow together, including a restored walk. */
@@ -260,7 +277,27 @@ fun CloudOnboardingEffect(graph: AppGraph, nav: NavHostController, session: Agen
         }
         driver.send(Event.Settled)
     }
-    LaunchedEffect(driver, flow.screen, entry) {
+    // From the chat: its cover goes after its limit, a first prompt on its way given its own end first.
+    LaunchedEffect(driver, flow.chatted) {
+        if (!flow.chatted) return@LaunchedEffect
+        delay(CHAT_COVER_LIMIT_MILLIS)
+        driver.flow.first { !it.startsChief }
+        if (driver.flow.value.chatted) driver.send(Event.Unchat)
+    }
+    // From the chat, the Chief of Staff's first prompt owed: sent at once, its conversation coming under the cover
+    // ([Event.Started], then the landing below). Only a failure shows the intro, with its Start (iOS startDirectly).
+    LaunchedEffect(driver, flow.startsChief) {
+        if (!flow.startsChief) return@LaunchedEffect
+        try {
+            driver.startChief { grant -> OnboardingApi.startChief(session.onboardingClient(grant.generation), grant.binding) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Said by the intro, whose Start tries again.
+        }
+        if (driver.flow.value.startsChief) driver.send(Event.Unchat)
+    }
+    LaunchedEffect(driver, flow.screen, flow.stepping, entry) {
         val now = topOf(nav.currentBackStackEntry?.destination)
         driver.send(Event.Shown(now))
         val current = driver.flow.value
@@ -486,56 +523,9 @@ private fun CloudOnboardingPage(graph: AppGraph, nav: NavHostController, route: 
                         share = { link -> shareLink(context, link) },
                     )
                 },
-                card = current?.takeIf { it.kind == OnboardingGate.Kind.PaymentMethod }?.let { gate ->
-                    val dark = HappyTheme.colors.dark
-                    val checkout = rememberCheckout(driver, gate.id, ConfigAction.PaymentMethodAdd)
-                    CardHost(
-                        promotion = bonus.second,
-                        promotionRead = bonus.first,
-                        start = { checkout.start { CardSetup.start(client) } },
-                        open = { url -> checkout.open { tryOpenCustomTab(context, url, dark) } },
-                        sync = { checkout.refresh { CardSetup.sync(client) } },
-                    )
-                },
-                credit = current?.takeIf { it.kind is OnboardingGate.Kind.Payment }?.let { gate ->
-                    val dark = HappyTheme.colors.dark
-                    val checkout = rememberCheckout(driver, gate.id, ConfigAction.CreditPurchase)
-                    // One per visit, so a repeated Add for the same amount answers the same top-up and page.
-                    val visit = rememberSaveable { java.util.UUID.randomUUID().toString() }
-                    CreditHost(
-                        promotion = bonus.second,
-                        promotionRead = bonus.first,
-                        start = { amount -> checkout.start { TopUp.start(client, amount, "$visit-${amount.minor}") } },
-                        open = { url -> checkout.open { tryOpenCustomTab(context, url, dark) } },
-                        sync = { checkout.refresh { CardSetup.sync(client) } },
-                    )
-                },
-                notifications = (current?.kind as? OnboardingGate.Kind.MobileApp)?.let { app ->
-                    val permission = rememberNotificationPermission(com.slopus.happy.analytics.PermissionSurface.Onboarding)
-                    val services = remember(context) { PushServices.get(context) }
-                    NotificationsHost(
-                        turnOn = {
-                            when {
-                                !withContext(Dispatchers.IO) { services.fcm.supported } -> PushOutcome.Unsupported
-                                !permission.requestOrOpenSettings().granted -> PushOutcome.Denied
-                                else -> coroutineScope {
-                                    // Listening before asking, so a quick registration isn't missed.
-                                    val taken = async(start = CoroutineStart.UNDISPATCHED) { graph.cloudPush.registered.first { it == connectionId } }
-                                    graph.cloudPush.refresh()
-                                    withTimeoutOrNull(REGISTRATION_WAIT) { taken.await() } ?: run {
-                                        taken.cancel()
-                                        throw IllegalStateException("push registration not taken")
-                                    }
-                                    PushOutcome.Registered
-                                }
-                            }
-                        },
-                        openSettings = permission::openSettings,
-                        store = { openUrl(context, app.playStoreUrl ?: PLAY_STORE) },
-                        // Shown while turned off only when it holds the person: the settings from the first frame.
-                        off = permission.info().let { !it.granted && !it.canAskAgain },
-                    )
-                },
+                card = current?.takeIf { it.kind == OnboardingGate.Kind.PaymentMethod }?.let { gate -> rememberCardHost(session, driver, gate.id, bonus) },
+                credit = current?.takeIf { it.kind is OnboardingGate.Kind.Payment }?.let { gate -> rememberCreditHost(session, driver, gate.id, bonus) },
+                notifications = (current?.kind as? OnboardingGate.Kind.MobileApp)?.let { app -> rememberNotificationsHost(graph, connectionId, app) },
             ),
             switcher = if (header) { { WalkAccountBar(graph, session, accounts, barAction = it) } } else null,
             intro = if (!introducing) null else {
@@ -545,6 +535,70 @@ private fun CloudOnboardingPage(graph: AppGraph, nav: NavHostController, route: 
             },
         )
     }
+}
+
+/** Add a card's Stripe page for [gateId] ([CardStep]), the walk's and the onboarding chat's ([ChatGatePage]). */
+@Composable
+internal fun rememberCardHost(session: AgentSession, driver: OnboardingDriver, gateId: String, bonus: Pair<Boolean, Promotion?>): CardHost {
+    val context = LocalContext.current
+    val dark = HappyTheme.colors.dark
+    val client = session.client
+    val checkout = rememberCheckout(driver, gateId, ConfigAction.PaymentMethodAdd)
+    return CardHost(
+        promotion = bonus.second,
+        promotionRead = bonus.first,
+        start = { checkout.start { CardSetup.start(client) } },
+        open = { url -> checkout.open { tryOpenCustomTab(context, url, dark) } },
+        sync = { checkout.refresh { CardSetup.sync(client) } },
+    )
+}
+
+/** Add credit's Stripe page for [gateId] ([CreditStep]), the walk's and the onboarding chat's. */
+@Composable
+internal fun rememberCreditHost(session: AgentSession, driver: OnboardingDriver, gateId: String, bonus: Pair<Boolean, Promotion?>): CreditHost {
+    val context = LocalContext.current
+    val dark = HappyTheme.colors.dark
+    val client = session.client
+    val checkout = rememberCheckout(driver, gateId, ConfigAction.CreditPurchase)
+    // One per visit, so a repeated Add for the same amount answers the same top-up and page.
+    val visit = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    return CreditHost(
+        promotion = bonus.second,
+        promotionRead = bonus.first,
+        start = { amount -> checkout.start { TopUp.start(client, amount, "$visit-${amount.minor}") } },
+        open = { url -> checkout.open { tryOpenCustomTab(context, url, dark) } },
+        sync = { checkout.refresh { CardSetup.sync(client) } },
+    )
+}
+
+/** Turn on notifications for [connectionId]'s server ([NotificationsStep]), the walk's and the onboarding chat's. */
+@Composable
+internal fun rememberNotificationsHost(graph: AppGraph, connectionId: String, app: OnboardingGate.Kind.MobileApp): NotificationsHost {
+    val context = LocalContext.current
+    val permission = rememberNotificationPermission(com.slopus.happy.analytics.PermissionSurface.Onboarding)
+    val services = remember(context) { PushServices.get(context) }
+    return NotificationsHost(
+        turnOn = {
+            when {
+                !withContext(Dispatchers.IO) { services.fcm.supported } -> PushOutcome.Unsupported
+                !permission.requestOrOpenSettings().granted -> PushOutcome.Denied
+                else -> coroutineScope {
+                    // Listening before asking, so a quick registration isn't missed.
+                    val taken = async(start = CoroutineStart.UNDISPATCHED) { graph.cloudPush.registered.first { it == connectionId } }
+                    graph.cloudPush.refresh()
+                    withTimeoutOrNull(REGISTRATION_WAIT) { taken.await() } ?: run {
+                        taken.cancel()
+                        throw IllegalStateException("push registration not taken")
+                    }
+                    PushOutcome.Registered
+                }
+            }
+        },
+        openSettings = permission::openSettings,
+        store = { openUrl(context, app.playStoreUrl ?: PLAY_STORE) },
+        // Shown while turned off only when it holds the person: the settings from the first frame.
+        off = permission.info().let { !it.granted && !it.canAskAgain },
+    )
 }
 
 /** [OnboardingAccountBar] for [session]'s walk, the same over the cover and over the steps. */
@@ -950,7 +1004,7 @@ internal fun openUrl(context: android.content.Context, url: String) {
 }
 
 /** The share sheet with an invite's link. */
-private fun shareLink(context: android.content.Context, link: String) {
+internal fun shareLink(context: android.content.Context, link: String) {
     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, link)
     try {
         context.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))

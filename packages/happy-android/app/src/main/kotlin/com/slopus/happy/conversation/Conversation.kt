@@ -149,8 +149,10 @@ data class ConversationState(
     /** The rows are a window around an older message: the newest aren't held, and are read as the reader scrolls down ([Conversation.loadNewer]). */
     val newerHidden: Boolean = false,
     val loadingNewer: Boolean = false,
+    /** A bot's own conversation: the bot's name, which heads it in place of the agent's title. */
+    val botName: String? = null,
 ) {
-    val title: String? get() = agent?.title?.takeIf { it.isNotBlank() } ?: knownTitle?.takeIf { it.isNotBlank() }
+    val title: String? get() = botName?.takeIf { it.isNotBlank() } ?: agent?.title?.takeIf { it.isNotBlank() } ?: knownTitle?.takeIf { it.isNotBlank() }
     /** As the agent says ([AgentInfo.sendable]): an internal subagent, driven by its parent, or an archived chat takes no messages. */
     val canSend: Boolean get() = agent?.sendable != false
 }
@@ -2202,6 +2204,13 @@ class Conversation(
             ),
         )
     }
+
+    /**
+     * What a home card started from this new chat runs with, the composer's
+     * chips as a send would take them, and the device a send names; null
+     * where no model is set up.
+     */
+    suspend fun cardStart(): Pair<Mode, String?>? = sendingMode()?.let { it to api.sendingDevice() }
 
     private suspend fun sendingMode(): Mode? {
         // A restored draft can name an effort since withdrawn on this account.

@@ -31,8 +31,22 @@ final class OnboardingPresenter {
         let joined, profiled: Bool
         var onboarding: Onboarding?
         var revision: UUID?
+        /// Set up in Happy Cloud's onboarding chat.
+        var chatted = false
     }
     static var joins: [String: Join] = [:]
+    /// Servers, by origin, whose onboarding chat was just completed here
+    /// (`CloudOnboardingChatViewController`): the chat was their walk.
+    static var chatted: Set<String> = []
+    /// This server was set up in the onboarding chat: it opens on its
+    /// Chief of Staff's conversation straight from the chat, with no Meet
+    /// your Chief of Staff page between (Kirill, 2026-12-19), home covered
+    /// until it is there.
+    private var chatted = false
+    /// The Chief of Staff's first prompt is on its way, for `chatted`.
+    private var starting = false
+    /// The cover waits for the conversation landed under it to draw its history.
+    private var holding = false
     static var serverPictures: [String: Data] = [:]
     static var created: Set<String> = []
 
@@ -63,6 +77,17 @@ final class OnboardingPresenter {
         driver.send(.shown(.other))
         let join = Self.joins.removeValue(forKey: id).flatMap { $0.revision == driver.revision ? $0 : nil }
         if let onboarding = join?.onboarding { driver.seed(onboarding) }
+        if join?.chatted == true {
+            chatted = true
+            // Never longer than this: a server that says nothing owes nothing.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                guard let self, chatted, !starting else { return }
+                chatted = false
+                uncover()
+                render()
+            }
+        }
         // A walk left under way: the cover from home's first frame, not home.
         let resumed = session.isCloud && OnboardingCache.walking(id)
         driver.send(.opened(joined: join?.joined == true, profiled: join?.profiled == true, resumed: resumed))
@@ -75,7 +100,7 @@ final class OnboardingPresenter {
     /// gates are still to be read (a launch into a walk under way). Its
     /// header follows the steps' rule (`OnboardingCoverView`).
     func coverHome() {
-        guard cover == nil, driver.presenter === self, driver.flow.covered, let home,
+        guard cover == nil, driver.presenter === self, driver.flow.covered || chatted, let home,
               let host = home.view.window ?? home.navigationController?.view ?? home.view else { return }
         let cover = OnboardingCoverView(context: context, home: home)
         cover.frame = host.bounds
@@ -105,7 +130,8 @@ final class OnboardingPresenter {
 
     func render() {
         let flow = driver.flow
-        if !flow.covered { cover?.removeFromSuperview(); cover = nil }
+        // From the chat: home stays covered until the Chief of Staff's conversation is there.
+        if !flow.covered, !(chatted && flow.pinned == nil), !starting, !holding { uncover() }
         guard let home, flow.top != .other else { return }
         if let onboarding = flow.onboarding, session.isCloud {
             Analytics.shared.onboardingRead(onboarding, connection: id)
@@ -120,12 +146,18 @@ final class OnboardingPresenter {
                 driver.send(.settled)
                 return
             }
-            land(agent, stack: stack)
+            // From the chat: the cover fades off the conversation once its history is drawn.
+            let fromChat = chatted
+            chatted = false
+            if fromChat { land(agent, stack: stack) { [weak self] in self?.uncover() } } else { land(agent, stack: stack) }
             driver.send(.landed)
             driver.send(.settled)
             return close()
         }
+        if driver.chiefIntro != nil, chatted, flow.pinned == nil, flow.screen == .away { return startDirectly() }
         if let chief = driver.chiefIntro, flow.pinned == nil, flow.screen == .away { return introduce(chief, home: home) }
+        // From the chat with nothing owed: the cover goes once the gates are read.
+        if chatted, flow.screen == .away, flow.onboarding?.finished == true, flow.pinned == nil, !starting { chatted = false; uncover() }
         guard flow.pinned != nil else { return close() }
         navigation?.view.isUserInteractionEnabled = flow.screen == .walking
         guard let onboarding = flow.onboarding, let plan = flow.plan, let gate = plan.current, let stance = plan.stance else { return }
@@ -171,10 +203,18 @@ final class OnboardingPresenter {
     }
 
     /// The person's own Chief of Staff's conversation, pushed on home.
-    private func land(_ agent: String, stack: UINavigationController) {
+    /// `drawn`: once its transcript is up (or 3 s at most), for the cover to go then.
+    private func land(_ agent: String, stack: UINavigationController, drawn: (@MainActor () -> Void)? = nil) {
         let row = session.snapshot.allRows.first { $0.agentId == agent } ?? session.home.allRows.first { $0.agentId == agent }
         session.warm.tap(agent)
         let chat = ChatViewController(session: session, agentId: agent, title: row?.label ?? Strings.CloudOnboarding.chiefOfStaff, spaceId: row?.spaceId, intro: nil)
+        if let drawn {
+            holding = true
+            var once = false
+            let go = { [weak self] in if !once { once = true; self?.holding = false; drawn() } }
+            chat.onDrawn = go
+            Task { try? await Task.sleep(for: .seconds(3)); go() }
+        }
         stack.pushViewController(chat, animated: navigation == nil && cover == nil)
         driver.send(.shown(.other))
     }
@@ -202,6 +242,32 @@ final class OnboardingPresenter {
         let row = chief.agentId.flatMap { agent in session.snapshot.allRows.first { $0.agentId == agent } }
         if let mark = row?.mark, case .image = mark { return mark }
         return .happy
+    }
+
+    /// From the chat: the Chief of Staff's first prompt goes at once, and
+    /// its conversation is put under the cover, which then fades. A failure
+    /// shows Meet your Chief of Staff with its Start, as ever.
+    private func startDirectly() {
+        guard !starting else { return }
+        starting = true
+        Task { [weak self] in
+            guard let self else { return }
+            let agent = try? await driver.startChiefOfStaff()
+            starting = false
+            chatted = false
+            guard driver.presenter === self, let stack = home?.navigationController else { return uncover() }
+            guard let agent else { return render() }
+            // The cover goes once the conversation has drawn its history: never an empty frame.
+            land(agent, stack: stack) { [weak self] in self?.uncover() }
+            close()
+        }
+    }
+
+    /// The cover goes, fading over what is under it.
+    private func uncover() {
+        guard let cover else { return }
+        self.cover = nil
+        UIView.animate(withDuration: 0.35, delay: 0, options: [.curveEaseOut]) { cover.alpha = 0 } completion: { _ in cover.removeFromSuperview() }
     }
 
     private func start(from screen: OnboardingChiefViewController) async {

@@ -31,6 +31,16 @@ final class Session {
     /// (`OnboardingDriver`).
     private let setup: OnboardingDriver.Setup?
     private var cloudFollowing: Task<Void, Never>?
+    /// The server's home cards, in memory only (`HomeCards`): read as home
+    /// opens (`readHomeCards`) and again when the server says they changed.
+    let homeCards: HomeCards
+    private var homeCardsFollowing: Task<Void, Never>?
+    /// The GenUI Forms waiting on the person here (`FormInbox`): connected
+    /// to the server's routes only once its health says
+    /// `capabilities.genuiForms`; with nothing connected the tray and its
+    /// records stay away and the inline cards are as they were.
+    let forms: FormInbox
+    private var formsFollowing: Task<Void, Never>?
     /// What the person's teams let them do on a cloud server; nil until
     /// read, and kept nil if the read fails, so `gate` shows nothing it
     /// would refuse.
@@ -112,6 +122,8 @@ final class Session {
     /// (`Connectivity`); nil while it is up or nothing was found.
     private(set) var connectivity: ConnectivityProblem?
     private var diagnosing: Task<Void, Never>?
+    /// When the stream last went down; nil while it is up.
+    private var awaySince: Date?
     /// The link as it is (`headerState(status:snapshot:network:)`), and as
     /// headers show it: home's title and every chat's subtitle watch
     /// `link` (`watchHeader`), so they change together, debounced.
@@ -190,6 +202,11 @@ final class Session {
         }
         cloudFollowing?.cancel()
         cloudFollowing = nil
+        homeCardsFollowing?.cancel()
+        homeCardsFollowing = nil
+        formsFollowing?.cancel()
+        formsFollowing = nil
+        if forms !== FormInbox.fixtures { forms.connect(nil) }
         diagnosing?.cancel()
         diagnosing = nil
         if isCloud { onboarding.stop() }
@@ -233,6 +250,8 @@ final class Session {
         models = ModelState(client: client, offline: offline, store: store, cloud: isCloud)
         drafts = Drafts(offline: offline)
         models.load()
+        homeCards = HomeCards(client: client)
+        forms = FormInbox.fixtures ?? FormInbox()
         let updates = store.updates
         following = Task { [weak self] in
             for await snapshot in updates {
@@ -294,6 +313,8 @@ final class Session {
             }
         }
         if isCloud { followCloud() }
+        followHomeCards()
+        followForms()
         // AgentConnections owns foreground/background and account switching.
         // Opening an offscreen account's settings never starts another stream.
     }
@@ -325,6 +346,56 @@ final class Session {
     }
 
     private enum CloudPart { case onboarding, permissions, vaults }
+
+    /// Home opened (each launch, each switch to this server): its cards are
+    /// read afresh.
+    func readHomeCards() {
+        homeCards.load()
+    }
+
+    /// The cards again whenever the server says they changed, and after a
+    /// gap in which it may have.
+    private func followHomeCards() {
+        let store = store
+        homeCardsFollowing = Task { [weak self] in
+            let events = await store.events(matching: HomeCards.refreshEvents, onResume: true)
+            for await _ in events {
+                guard !Task.isCancelled, let self else { return }
+                homeCards.load()
+            }
+        }
+    }
+    /// GenUI Forms from the server, once its health says it serves them:
+    /// its `form.*` events go to the inbox as they come, and after a gap
+    /// in the stream everything is read again. A server that starts
+    /// serving them while the app runs is heard at the next gap.
+    private func followForms() {
+        guard forms !== FormInbox.fixtures else { return }
+        let store = store, client = client, forms = forms
+        formsFollowing = Task { @MainActor in
+            let events = await store.events(matching: ["form."], onResume: true)
+            var transport = await Self.formTransport(client)
+            if let transport { forms.connect(transport) }
+            for await event in events {
+                guard !Task.isCancelled else { return }
+                switch event {
+                case .event(let envelope):
+                    transport?.heard(type: envelope["type"]?.stringValue ?? "", payload: envelope["payload"] ?? .null)
+                case .resync:
+                    if transport != nil { forms.refresh(); continue }
+                    transport = await Self.formTransport(client)
+                    if let transport, !Task.isCancelled { forms.connect(transport) }
+                }
+            }
+        }
+    }
+
+    /// The server's forms routes, when its health says it serves them.
+    private static func formTransport(_ client: AgentClient) async -> ClientFormTransport? {
+        guard (try? await client.health())?.capabilities?.genuiForms == true else { return nil }
+        return ClientFormTransport(client: client)
+    }
+
     /// A protected settings page gaining focus checks current grants.
     func refreshPermissions() {
         guard isCloud else { return }
@@ -441,8 +512,10 @@ final class Session {
         .home(snapshot, network: network, problem: problem)
     }
 
-    /// The stream down after a try: the network is checked, again on
-    /// each retry once the last check has aged (`Connectivity.freshFor`).
+    /// The stream down after a try: once it has stayed down
+    /// `Connectivity.checkAfter`, the network is checked, again on each
+    /// retry once the last check has aged (`Connectivity.freshFor`). An
+    /// ordinary reconnect is back before then and says only "connecting…".
     /// A computer reached directly that doesn't answer may just be asleep,
     /// so only a Happy Cloud server's link says the network blocks it.
     private func diagnose(_ snapshot: HomeSnapshot) {
@@ -450,11 +523,18 @@ final class Session {
             diagnosing?.cancel(); diagnosing = nil
             HappyCore.Connectivity.shared.connected()
             connectivity = nil
+            awaySince = nil
             return
         }
-        guard snapshot.reconnecting, networkPath, diagnosing == nil else { return }
+        guard snapshot.reconnecting else { return }
+        let since = awaySince ?? .now
+        awaySince = since
+        guard networkPath, diagnosing == nil else { return }
         let cloud = isCloud
         diagnosing = Task { [weak self] in
+            let delay = HappyCore.Connectivity.checkDelay(awaySince: since, now: .now)
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard !Task.isCancelled, self?.home.live == false else { return }
             let found = await HappyCore.Connectivity.shared.diagnose()
             guard let self, !Task.isCancelled else { return }
             diagnosing = nil

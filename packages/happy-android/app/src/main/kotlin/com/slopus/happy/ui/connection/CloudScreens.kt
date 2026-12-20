@@ -798,24 +798,29 @@ private fun After(after: @Composable () -> Unit, modifier: Modifier) {
  */
 internal class CloudNotice(val text: String, val onClose: () -> Unit, val tone: ToastTone = ToastTone.Warning)
 
-/** Where the words go on past an edge of their scroll, they fade out there rather than being cut. */
-private fun Modifier.fadedEdges(scroll: ScrollState, reverse: Boolean = false): Modifier =
+/**
+ * Where the words go on past an edge of their scroll, they fade out there rather than being cut. [bottomInset]: what
+ * stands over the box's foot (the onboarding chat's field), in px: the words fade out over it, and nothing shows under it.
+ */
+internal fun Modifier.fadedEdges(scroll: ScrollState, reverse: Boolean = false, bottomInset: () -> Float = { 0f }): Modifier =
     graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
         drawContent()
         val fade = CloudSpec.edgeFade.toPx().coerceAtMost(size.height / 3)
         val fadeTop = if (reverse) scroll.canScrollForward else scroll.canScrollBackward
         val fadeBottom = if (reverse) scroll.canScrollBackward else scroll.canScrollForward
+        val foot = (size.height - bottomInset()).coerceIn(0f, size.height)
         if (fadeTop) {
             drawRect(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = 0f, endY = fade), size = Size(size.width, fade), blendMode = BlendMode.DstIn)
         }
         if (fadeBottom) {
             drawRect(
-                Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = size.height - fade, endY = size.height),
-                topLeft = Offset(0f, size.height - fade),
+                Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = foot - fade, endY = foot),
+                topLeft = Offset(0f, foot - fade),
                 size = Size(size.width, fade),
                 blendMode = BlendMode.DstIn,
             )
         }
+        if (foot < size.height) drawRect(Color.Transparent, topLeft = Offset(0f, foot), size = Size(size.width, size.height - foot), blendMode = BlendMode.Clear)
     }
 
 /**
@@ -2292,21 +2297,20 @@ internal object CloudEmail {
 
 /**
  * A Happy Cloud server's sign-in, in place of the plain team server screen:
- * "Connecting to @name…" while the server is found, the browser comes back
- * by itself and the code is exchanged; or why it failed, with Try again
- * and the way back to Your servers. Should the browser stay open (closed by
- * hand), it can be opened again. Never a wait without end: after
- * [ServerSignInFlow.CONNECT_MILLIS] outside the browser it says Happy
+ * "Connecting to @name…" while the account's server token is asked for and
+ * checked with the server; or why it failed, with Try again and the way
+ * back to Your servers. Never a wait without end: after
+ * [ServerSignInFlow.CONNECT_MILLIS] it says Happy
  * couldn't connect, and what the network is doing where that is known. Failing moves nothing: the title, the line's room and the
  * actions' are kept either way.
  */
 @Composable
-fun CloudConnectingScreen(handle: String, failed: ServerAuthException.Reason?, inBrowser: Boolean, onOpenBrowser: () -> Unit, onRetry: () -> Unit, onBack: () -> Unit) {
+fun CloudConnectingScreen(handle: String, failed: ServerAuthException.Reason?, onRetry: () -> Unit, onBack: () -> Unit) {
     var tries by remember { mutableIntStateOf(0) }
     var timedOut by remember { mutableStateOf(false) }
-    LaunchedEffect(failed, inBrowser, tries) {
+    LaunchedEffect(failed, tries) {
         timedOut = false
-        if (failed != null || inBrowser) return@LaunchedEffect
+        if (failed != null) return@LaunchedEffect
         delay(ServerSignInFlow.CONNECT_MILLIS)
         timedOut = true
     }
@@ -2344,7 +2348,6 @@ fun CloudConnectingScreen(handle: String, failed: ServerAuthException.Reason?, i
         title = stringResource(R.string.cloud_connecting, handle),
         body = "",
         art = R.raw.state_boba,
-        secondary = if (inBrowser) CloudAction(stringResource(R.string.team_server_reopen), onOpenBrowser, control = com.slopus.happy.analytics.Control.SignInOpenBrowser) else null,
         steadyButtons = true,
         keepsPrimaryRoom = true,
         onBack = onBack,
@@ -2379,6 +2382,8 @@ internal fun CloudProfileScreen(
     onBack: (() -> Unit)?,
     /** Continue's `control_used` name: a gate's own on onboarding's profile step. */
     saveControl: com.slopus.happy.analytics.Control = com.slopus.happy.analytics.Control.ProfileSave,
+    /** The picture over the name; false asks for the name alone (the onboarding chat's profile card). */
+    withPhoto: Boolean = true,
 ) {
     // The cursor after a suggested name, as iOS: ready to add to it or take it.
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(suggested.orEmpty().let { TextFieldValue(it, TextRange(it.length)) }) }
@@ -2403,7 +2408,7 @@ internal fun CloudProfileScreen(
         primary = CloudAction(stringResource(R.string.common_continue), { onSubmit(name) }, enabled = name.isNotBlank() && !saving, loading = saving, control = saveControl),
         onBack = onBack,
         columnMaxWidth = CloudProfileSpec.columnMaxWidth,
-        top = { ProfilePicturePicker(photo, seed, enabled = !saving, onChoosePhoto) },
+        top = if (withPhoto) ({ ProfilePicturePicker(photo, seed, enabled = !saving, onChoosePhoto) }) else null,
         // Continue held above the keyboard, as onboarding's steps are.
         pinActions = true,
     ) {

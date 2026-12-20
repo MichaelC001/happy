@@ -36,6 +36,11 @@ sealed interface AgentFeedRow {
         override val key get() = "pipelines"
     }
 
+    /** Desktop's Automations row under Artifacts, where the server has automata: every one the person sees. */
+    data object Automations : AgentFeedRow {
+        override val key get() = "automations"
+    }
+
     /** The person's inbox (§12), first among home's places: how many of its entries are unread. */
     data class Inbox(val unread: Int) : AgentFeedRow {
         override val key get() = "inbox"
@@ -153,6 +158,8 @@ sealed interface AgentFeedRow {
         val canRename: Boolean = false,
         /** Unread mentions of the person here (§3.3); a task's own row counts all its conversations'. */
         val mentions: Int = 0,
+        /** The GenUI forms waiting here (the server's summary); its top label goes under the title. */
+        val forms: com.slopus.happy.forms.PendingSummary? = null,
     ) : AgentFeedRow {
         override val key get() = "agent-$agentId"
 
@@ -170,14 +177,14 @@ sealed interface AgentFeedRow {
          * subtask counts as this conversation's; then its own turn runs,
          * outside a scheduled wait. A running conversation's title shimmers.
          */
-        val running: Boolean get() = !blocked && (delegating || (working && !waiting))
+        val running: Boolean get() = !blocked && forms == null && (delegating || (working && !waiting))
     }
 }
 
-/** One of home's fixed places, a page of the phone's own: Activity, Artifacts, Plugins or Pipelines. */
+/** One of home's fixed places, a page of the phone's own: Activity, Artifacts, Automations, Plugins or Pipelines. */
 val AgentFeedRow.homePage: Boolean
     get() = this is AgentFeedRow.Inbox || this is AgentFeedRow.Feed || this == AgentFeedRow.Artifacts || this is AgentFeedRow.OpenSpace || this == AgentFeedRow.Plugins ||
-        this == AgentFeedRow.Pipelines
+        this == AgentFeedRow.Pipelines || this == AgentFeedRow.Automations
 
 enum class ConversationKind { Bot, Task, Project, Subtask }
 
@@ -242,6 +249,12 @@ data class AgentFeed(
 ) {
     val conversations: List<AgentFeedRow.Conversation> get() = rows.filterIsInstance<AgentFeedRow.Conversation>()
 
+    /** Each conversation's row with the GenUI forms waiting there ([AgentFeedRow.Conversation.forms]); [forms] by agent ID. */
+    fun withForms(forms: Map<String, com.slopus.happy.forms.PendingSummary>): AgentFeed {
+        if (forms.isEmpty() && rows.none { (it as? AgentFeedRow.Conversation)?.forms != null }) return this
+        return copy(rows = rows.map { row -> if (row is AgentFeedRow.Conversation && row.forms != forms[row.agentId]) row.copy(forms = forms[row.agentId]) else row })
+    }
+
     /** The name home shows for [agentId]'s row; null if home has no row for it or the row has no name yet. */
     fun title(agentId: String): String? = rows.firstNotNullOfOrNull { row ->
         (row as? AgentFeedRow.Conversation)?.takeIf { it.agentId == agentId }?.title
@@ -286,6 +299,8 @@ data class AgentFeed(
             plugins: Boolean = false,
             /** The server runs pipelines: a Pipelines row under Plugins. */
             pipelines: Boolean = false,
+            /** The server has automata: an Automations row under Artifacts. */
+            automations: Boolean = false,
             /** Recent by last activity, as Happy Cloud orders it; the person's list order where false. */
             recent: Boolean = false,
             /** Happy Messaging's channels and DMs, where the server has it: their sections after everything else. */
@@ -442,20 +457,23 @@ data class AgentFeed(
                 }
             }
 
-            // The drawer's order (Steve): the inbox, Activity, Artifacts, then Plugins and Pipelines.
+            // The drawer's order (Steve): the inbox, Activity, Artifacts, Automations, then Plugins and Pipelines.
             section(AgentFeedSection.Places) {
                 inboxUnread?.let { rows += AgentFeedRow.Inbox(it) }
                 feedUnread?.let { rows += AgentFeedRow.Feed(it) }
                 rows += AgentFeedRow.Artifacts
+                if (automations) rows += AgentFeedRow.Automations
                 if (plugins) rows += AgentFeedRow.Plugins
                 if (pipelines) rows += AgentFeedRow.Pipelines
             }
             // Channels and DMs after the places, above the bots, as iOS lists them (SidebarRows).
+            // What the reader hid has no row: the server's layout never places it, so it
+            // would stand on top of the recents for good.
             if (messaging?.available == true) {
                 rows += AgentFeedRow.Section(AgentFeedSection.Channels)
-                messaging.named.forEach { rows += channelRow(it) }
+                messaging.named.forEach { if (!it.membership.hidden) rows += channelRow(it) }
                 rows += AgentFeedRow.Section(AgentFeedSection.DirectMessages)
-                messaging.dms.forEach { rows += channelRow(it) }
+                messaging.dms.forEach { if (!it.membership.hidden) rows += channelRow(it) }
             }
             // Kept though every bot is hidden: its + may make the first ([withoutEmptyBots] drops it where it can't).
             rows += AgentFeedRow.Section(AgentFeedSection.Bots)
@@ -542,6 +560,10 @@ fun AgentFeed.withoutEmptyBots(): AgentFeed {
     if (at < 0 || rows.getOrNull(at + 1).let { it != null && it !is AgentFeedRow.Section }) return this
     return copy(rows = rows.filterIndexed { i, _ -> i != at })
 }
+
+/** The name of the bot whose own conversation is [agentId] (its row's, a rename on its way too); null for anything else. */
+fun AgentFeed.botName(agentId: String): String? =
+    rows.firstNotNullOfOrNull { row -> (row as? AgentFeedRow.Conversation)?.takeIf { it.botId != null && it.agentId == agentId }?.title?.takeIf { it.isNotBlank() } }
 
 /** The Chief of Staff's name as the computer calls it: the `chief_of_staff` bot's ([AgentFeedRow.Conversation.happy]); null until listed or unnamed. */
 fun AgentFeed.chiefOfStaffName(): String? =

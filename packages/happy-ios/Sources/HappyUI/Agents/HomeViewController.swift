@@ -111,7 +111,15 @@ final class HomeViewController: UIViewController {
     /// person says by whom while it is new, in the screens' language.
     private func listed(_ rows: [Row]) -> [Row] {
         let drawn = !placesInDrawer ? rows : agentHome.arranged != nil ? SidebarArrangementRows.withoutAbove(rows) : Drawer.home(rows)
+        let forms = session?.forms.summariesByAgent ?? [:]
         return drawn.map { row in
+            // Forms waiting say so first, in the label the server wrote.
+            if let agentId = row.agentId, let summary = forms[agentId] {
+                var row = row
+                row.formAlert = summary
+                row.detail = FormAlert.label(summary)
+                return row
+            }
             guard row.share?.new == true, row.detail == nil else { return row }
             var row = row
             row.detail = Strings.Shares.sharedBy(row.sharedByName)
@@ -251,6 +259,11 @@ final class HomeViewController: UIViewController {
         headerWatch = nil; networkProblem = nil
         accessWatch?.invalidate(); accessWatch = nil
         session = id.flatMap { Session.session(for: $0, context: context) }
+        // Forms waiting say so on their rows (`listed`).
+        session?.forms.watch(self) { [weak self] in
+            guard let self else { return }
+            sidebar.apply(listed(shownRows))
+        }
         sidebar.images = session?.images
         resultsView.list.images = session?.images
         sidebar.apply([])
@@ -840,6 +853,7 @@ final class HomeViewController: UIViewController {
             return rows.first { ($0.kind == .space || $0.kind == .session) && $0.targetKind != "surface" && $0.agentId == chat.shownAgentId }?.id
         }
         if shown is ArtifactsViewController { return rows.first { $0.targetKind == "artifacts" }?.id }
+        if shown is AutomationsViewController { return rows.first { $0.targetKind == "automations" }?.id }
         if shown is PluginsViewController { return rows.first { $0.targetKind == "plugins" }?.id }
         if shown is PipelinesViewController { return rows.first { $0.targetKind == "pipelines" }?.id }
         if shown is FeedViewController { return rows.first { $0.targetKind == "feed" }?.id }
@@ -960,8 +974,9 @@ final class HomeViewController: UIViewController {
     }
 
     /// A held row's menu: in the new sidebar, where it stands first (Pin,
-    /// Pin as icon, Unpin, Remove from sidebar, as desktop's), then what
-    /// else it has; an empty widget's takes the widget away.
+    /// Pin as icon, Pin as large avatar for a bot where there is room,
+    /// Unpin, Remove from sidebar, as desktop's), then what else it has; an
+    /// empty widget's takes the widget away.
     private func menu(_ row: Row) -> [[MenuItem]]? {
         let groups = (messagingMenu(row) ?? []) + (sharedMenu(row) ?? [])
         let messaging = groups.isEmpty ? nil : groups
@@ -983,13 +998,19 @@ final class HomeViewController: UIViewController {
                 MenuItem(title: S.pinAsIcon, icon: "apps-outline") { Task { await store.itemPin(item, kind: .icons) } },
             ]
         }
+        // A bot goes large where the space has no avatars widget yet, or
+        // its one has room for it.
+        let avatars = arrangement?.space.widgets.first { $0.kind == .avatars }
+        if item.hasPrefix("bot:"), avatars.map({ !$0.items.contains(item) && $0.admits(item) }) ?? true {
+            place.append(MenuItem(title: S.pinAsAvatar, icon: "person-circle-outline") { Task { await store.itemPin(item, kind: .avatars) } })
+        }
         place.append(MenuItem(title: S.remove, icon: "close-circle-outline", destructive: true) { Task { await store.itemRemove(item) } })
         return [place] + (messaging ?? [])
     }
 
     /// The bar's spaces menu while the new sidebar shows: each space to
     /// show and a new one, then the shown one's own (rename it, add a
-    /// pinned list or icons, delete it, never the last), as desktop's
+    /// pinned list, icons or large bot avatars, delete it, never the last), as desktop's
     /// space bar and space menu offer them.
     func spacesMenu() -> UIMenu? {
         guard let state = arrangement, let store = session?.engine.arrangement else { return nil }
@@ -1003,12 +1024,13 @@ final class HomeViewController: UIViewController {
         let rename = UIAction(title: S.rename, image: image("pencil-outline")) { [weak self] _ in self?.renameSpace(shown) }
         let addList = UIAction(title: S.addList, image: image("list-outline")) { _ in Task { await store.widgetCreate(.list) } }
         let addIcons = UIAction(title: S.addIcons, image: image("apps-outline")) { _ in Task { await store.widgetCreate(.icons) } }
+        let addAvatars = UIAction(title: S.addAvatars, image: image("person-circle-outline")) { _ in Task { await store.widgetCreate(.avatars) } }
         let delete = UIAction(title: S.delete, image: image("trash-outline"), attributes: state.spaces.count > 1 ? .destructive : [.destructive, .disabled]) { [weak self] _ in
             self?.deleteSpace(shown)
         }
         return UIMenu(title: shown.name, children: [
             UIMenu(options: .displayInline, children: spaces + [create]),
-            UIMenu(options: .displayInline, children: [rename, addList, addIcons]),
+            UIMenu(options: .displayInline, children: [rename, addList, addIcons, addAvatars]),
             UIMenu(options: .displayInline, children: [delete]),
         ])
     }
@@ -1050,7 +1072,14 @@ final class HomeViewController: UIViewController {
         let notifications = MenuItem(title: Strings.Messaging.notifications, icon: "notifications-outline") { [weak self] in
             self?.messagingNotifications(id, library: library)
         }
-        var groups = [[mark, notifications]]
+        // As desktop: hidden until its next message; still in it, still unread.
+        let hide = MenuItem(title: Strings.Messaging.hideFromSidebar, icon: "eye-off-outline") { [weak self] in
+            Task { @MainActor in
+                do { try await library.setHidden(id, true) }
+                catch { self?.showMessagingError(error) }
+            }
+        }
+        var groups = [[mark, notifications], [hide]]
         if row.mark == .glyph("hash") || row.mark == .glyph("lock-closed-outline") {
             groups.append([MenuItem(title: Strings.Messaging.leave, icon: "exit-outline", destructive: true) { [weak self] in
                 Task { @MainActor in
@@ -1107,6 +1136,7 @@ final class HomeViewController: UIViewController {
         }
         switch row.targetKind {
         case "artifacts": return ArtifactsViewController(session: session)
+        case "automations": return AutomationsViewController(session: session)
         case "plugins": return PluginsViewController(session: session)
         case "pipelines": return PipelinesViewController(session: session)
         case "feed": return FeedViewController(session: session)

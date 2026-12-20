@@ -38,7 +38,7 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
         onCompose: { [weak self] in self?.compose() }
     )
     /// Prominent in the round button's fill, black in light and white in
-    /// dark, as the iPad sidebar's New thread is; at the end of the
+    /// dark, as the iPad sidebar's New Tab is; at the end of the
     /// toolbar, or last up a vertical bar.
     private lazy var composeItem: UIBarButtonItem = {
         let item = HeaderBar.composeItem { [weak self] in self?.compose() }
@@ -199,6 +199,7 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
             guard let self, shownMayWrite != mayWrite else { return }
             applyChrome()
         }
+        Session.session(for: id, context: context)?.readHomeCards()
         if let session = Session.session(for: id, context: context), session.isCloud || session.onboarding.awaitsSetup {
             onboardingFlow = OnboardingPresenter(session: session, context: context, id: id, home: self)
         }
@@ -236,7 +237,6 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
 
     private func signIn() {
         guard let server = context.account.agentConnections.server(for: id) else { return }
-        if HappyCloud.isCloud(server) { return AccountAdding.connectToCloud(context: context, from: self) }
         let instanceId = context.account.agentConnections.accounts.first { $0.id == id }?.instanceId
         AccountAdding.signInToServer(context: context, from: self, server: server, instanceId: instanceId)
     }
@@ -398,7 +398,7 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
         navigationItem.leftBarButtonItems = usesDrawer ? [menuItem] : [switcher.barItem]
         let upTheSide = hasVerticalBar && !sidebar && !showsSignedOut
         switcher.buttonsAside = upTheSide
-        shownSpaces = v2.arrangement != nil && !showsSignedOut
+        shownSpaces = Self.spacesShown && v2.arrangement != nil && !showsSignedOut
         let spaces = shownSpaces ? spacesItem : nil
         if upTheSide {
             // Down the vertical bar under ☰: the call, spaces, search, compose.
@@ -450,9 +450,14 @@ final class AgentHomeViewController: UIViewController, ComposeHosting {
         return item
     }()
 
+    /// The spaces menu, and switching between spaces, are put away for
+    /// now, as on desktop (Steve, 2026-12-19): home shows the current
+    /// space alone.
+    private static let spacesShown = false
+
     /// The spaces menu shown in the bar, and whether there is one.
     private func arrangementChanged() {
-        let menu = v2.spacesMenu()
+        let menu = Self.spacesShown ? v2.spacesMenu() : nil
         spacesItem.menu = menu
         if (menu != nil) != shownSpaces { updateBar() }
     }

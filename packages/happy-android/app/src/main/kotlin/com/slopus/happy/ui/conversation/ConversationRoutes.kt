@@ -52,6 +52,7 @@ import com.slopus.happy.agent.AgentLinkStatus
 import com.slopus.happy.agent.AgentSession
 import com.slopus.happy.agent.TaskAccess
 import com.slopus.happy.agent.string
+import com.slopus.happy.agent.botName
 import com.slopus.happy.agent.chiefOfStaffName
 import com.slopus.happy.chat.obj
 import com.slopus.happy.connection.RequestCategory
@@ -629,10 +630,63 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
     val receiptBoard = remember(session, conversation) { agentReceipts(session, conversation.agentId) }
     val receipts = rememberReceipts(receiptBoard, features.readReceipts, state.rows)
     var readsOf by remember(conversation) { mutableStateOf<String?>(null) }
+    // The server's home cards, on new work only: an action starts its card as a new task, which opens in this chat's place.
+    val homeCards by session.homeCards.cards.collectAsStateWithLifecycle()
+    var startingCard by remember(conversation) { mutableStateOf<String?>(null) }
+    var cardProblem by remember(conversation) { mutableStateOf<com.slopus.happy.conversation.Problem?>(null) }
+    // Each card's task id, so a start tapped again after a lost answer is the same task.
+    val cardTasks = remember(conversation) { HashMap<String, String>() }
+    val startCard: (com.slopus.happy.agent.HomeCard) -> Unit = { card ->
+        if (startingCard == null) {
+            startingCard = card.id
+            scope.launch {
+                try {
+                    val (mode, device) = conversation.cardStart() ?: throw IllegalStateException("No model is set up on this computer.")
+                    val taskId = cardTasks.getOrPut(card.id) { ConversationApi.clientId() }
+                    val started = session.homeCards.start(card.id, mode.json(), taskId, device)
+                    started.answer["task"].obj?.let { session.upsertTask(it, started.answer["membership"].obj) }
+                    if (nav.currentBackStackEntry === entry) nav.openConversationInPlace(route.connectionId, started.agentId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.w("HomeCards", "Couldn't start card ${card.id}: ${e.javaClass.simpleName} ${e.message.orEmpty()}")
+                    cardProblem = Conversation.describe(e)
+                } finally {
+                    startingCard = null
+                }
+            }
+        }
+    }
+    // The server's GenUI forms (health's `genuiForms`): its own wait in the tray over the composer, and a call
+    // that raised one shows its record line in place of the inline card or question. Off, nothing changes.
+    val formsOn by session.genuiForms.on.collectAsStateWithLifecycle()
+    val formsAgent = conversation.agentId.takeIf { formsOn && it.isNotEmpty() }
+    if (formsAgent != null) LaunchedEffect(session, formsAgent) { session.genuiForms.watch(formsAgent) }
+    val allForms by session.genuiForms.forms.collectAsStateWithLifecycle()
+    val formsHere = remember(allForms, formsAgent) { if (formsAgent == null) emptyList() else allForms.filter { it.agentId == formsAgent } }
+    val formsPending = remember(formsHere, formsAgent) { if (formsAgent == null) emptyList() else com.slopus.happy.forms.FormOrder.pending(formsHere, formsAgent) }
+    val formTray = remember(session, conversation) {
+        com.slopus.happy.ui.forms.FormTrayState(session.genuiForms.source { formDevice(graph) })
+    }
+    // A bot's conversation is headed by the bot's name, as its row is, renamed as the bot is.
+    val botName by remember(session, conversation) { session.feed.map { it.botName(conversation.agentId) }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(session.feed.value.botName(conversation.agentId))
+    val shownState = remember(state, formsHere, formsAgent, botName) {
+        val named = if (state.botName == botName) state else state.copy(botName = botName)
+        if (formsAgent == null) {
+            named
+        } else {
+            val byCall = com.slopus.happy.forms.FormRows.byCall(formsHere)
+            named.copy(
+                rows = com.slopus.happy.forms.FormRows.replace(named.rows, byCall),
+                question = named.question?.takeUnless { com.slopus.happy.forms.FormRows.raised(it.id, byCall) },
+            )
+        }
+    }
     // A command's artwork is read and kept as the agent's other pictures are.
     ProvideLinks(links) { androidx.compose.runtime.CompositionLocalProvider(LocalPreviews provides previews, com.slopus.happy.ui.connection.LocalAgentPictures provides session.pictures, LocalConversationFeatures provides features) { com.slopus.happy.ui.references.ProvideBusyLinks(references, session.references) {
         ConversationScreen(
-            state = state,
+            state = shownState,
             opensAttach = route.attach,
             roleCanSend = roleCanSend,
             roleCanCompose = permissions.canWrite,
@@ -650,6 +704,9 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
             draft = draft,
             task = task,
             privateTask = session.catalog.value.isPrivate(taskJson),
+            homeCards = if (route.agentId == null || state.newWork != null) HomeCardsShown(homeCards, startingCard, startCard) else null,
+            formTray = { if (formsAgent != null) com.slopus.happy.ui.forms.FormTray(formsPending, formTray) },
+            newTab = if (route.agentId == null) rememberNewTab(graph, nav, session, entry, route.connectionId, typesetter) else null,
             link = link,
             usage = usage,
             onRefreshUsage = session.usage::refresh,
@@ -745,6 +802,12 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
     readsOf?.let { messageId ->
         ReadBySheet(receiptBoard, messageId, remember(session, you, someone) { val names = reactorNames(session, you, someone); { id: String -> names(com.slopus.happy.conversation.Reactor(false, id)) } }) { readsOf = null }
     }
+    cardProblem?.let { problem ->
+        HappyAlert(
+            Alert(stringResource(R.string.home_cards_start_failed), problemText(problem), listOf(AlertButton(stringResource(R.string.common_ok)))),
+            onDismiss = { cardProblem = null },
+        )
+    }
     state.alert?.let { problemText(it) }?.let {
         val title = stringResource(R.string.common_error)
         val ok = stringResource(R.string.common_ok)
@@ -824,3 +887,11 @@ internal fun rememberKeptMedia(graph: AppGraph, session: AgentSession, agentId: 
         }
     }
 }
+
+/** This phone, as a form's answer names it for the audit: its installation ID, the app's version and its model. Read off the main thread. */
+private fun formDevice(graph: AppGraph) = com.slopus.happy.forms.FormDevice(
+    deviceId = graph.installationId.getOrCreate(),
+    platform = "android",
+    appVersion = com.slopus.happy.BuildConfig.VERSION_NAME,
+    name = android.os.Build.MODEL,
+)

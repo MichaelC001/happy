@@ -1,5 +1,7 @@
 package com.slopus.happy.ui.connection
 
+import com.slopus.happy.connection.nameFromEmail
+
 import android.os.SystemClock
 import androidx.activity.result.ActivityResultLauncher
 import androidx.browser.auth.AuthTabIntent
@@ -34,6 +36,7 @@ import com.slopus.happy.analytics.AnalyticsAccount
 import com.slopus.happy.analytics.CloudJoinVia
 import com.slopus.happy.analytics.OnboardingStep
 import com.slopus.happy.analytics.OnboardingStepShown
+import com.slopus.happy.analytics.metric
 import com.slopus.happy.AppGraph
 import com.slopus.happy.R
 import com.slopus.happy.agent.PolicyDocument
@@ -86,6 +89,7 @@ import com.slopus.happy.cloudflow.Flow
 import com.slopus.happy.cloudflow.Home
 import com.slopus.happy.cloudflow.Result
 import com.slopus.happy.onboarding.Event as OnboardingEvent
+import com.slopus.happy.onboarding.Screen as OnboardingScreen
 import com.slopus.happy.cloudflow.Ticket
 import com.slopus.happy.cloudflow.step
 import com.slopus.happy.connection.OAuthCredential
@@ -715,13 +719,65 @@ internal class AppCloudFlowNetwork(private val graph: AppGraph, private val acco
     /** The last sign-in [enter] began, and whether it is the server's join, for [open]. */
     private var entered: Pair<ServerSignInFlow, Boolean>? = null
 
+    /** Connections signed in to while their server's chat went on ([joinForChat]): Complete's sign-in is still their join. */
+    private val chatJoined = mutableSetOf<String>()
+
+    /** Servers, by origin, whose onboarding chat was just completed here: they open from the chat ([com.slopus.happy.onboarding.OnboardingFlow.chatted]). */
+    private val chatted = mutableSetOf<String>()
+
+    /**
+     * Signs this phone in to [server] while its onboarding chat goes on, so the chat's setup steps can be done
+     * there ([CloudSetupSteps]): the sign-in Complete makes, kept without opening the server. Answers its
+     * connection, or null where there is none yet: the server isn't letting the person in, or asks for a
+     * profile, which Complete's own sign-in then asks.
+     */
+    suspend fun joinForChat(server: CloudServer): String? {
+        val address = server.origin ?: server.url
+        fun here() = HappyCloud.connection(graph.agentConnections.accounts.value, address, graph.openAgentId.value)?.takeIf { !it.waitlisted && !it.signInRequired }
+        here()?.let { return it.id }
+        val admitted = ask(server).result as? Result.Admitted ?: return null
+        if (admitted.access != Access.Active) return null
+        graph.cloudOnboardingMarks.keepTitle(address, server.title)
+        val flow = ServerSignInFlow(
+            scope, graph.agentConnections, graph.serverAuth, keepOnboarding = graph.cloudOnboardingMarks::keepOnboarding,
+            surface = graph.signInSurface(), joinedVia = CloudJoinVia.SignIn.takeUnless { address in made },
+        )
+        flow.startWith(address) { admitted.pass }
+        suspend fun ended() = withTimeoutOrNull(30_000) {
+            flow.state.first { it is ServerSignInState.Done || it is ServerSignInState.Failed || it is ServerSignInState.NeedsName && !it.saving }
+        }
+        var end = ended()
+        // A new member with no name on this server (an email-only account has none): never a stop. The profile is saved
+        // with the name the account has, else one made from the email, and the person can change it in Settings.
+        (end as? ServerSignInState.NeedsName)?.takeIf { !it.failed }?.let { asking ->
+            val name = asking.suggested?.trim()?.takeIf { it.isNotEmpty() }
+                ?: nameFromEmail(asking.email ?: graph.cloudLastSignIn.label.value?.email)
+            if (name != null) {
+                flow.submitName(name)
+                end = ended()
+            }
+        }
+        val done = end as? ServerSignInState.Done
+        if (done == null) {
+            flow.close()
+            return null
+        }
+        chatJoined += done.account.id
+        return done.account.id
+    }
+
     private val expired = CloudAnswer(Result.Expired, ServerAuthException.Reason.SignInRequired, CloudException.Reason.SignInRequired)
 
     private val chatCalls = CloudOnboardingChat(account)
 
     /** The onboarding chat's calls; the server its Complete names was made here, so its sign-in is no join. */
     val chat: OnboardingChatApi = object : OnboardingChatApi by chatCalls {
-        override suspend fun complete(server: String): CloudServer = chatCalls.complete(server).also { named -> named.origin?.let { made += it } }
+        override suspend fun complete(server: String): CloudServer = chatCalls.complete(server).also { named ->
+            named.origin?.let {
+                made += it
+                chatted += it
+            }
+        }
     }
 
     override suspend fun createChat(): CloudAnswer = try {
@@ -789,7 +845,8 @@ internal class AppCloudFlowNetwork(private val graph: AppGraph, private val acco
             scope, graph.agentConnections, graph.serverAuth, waited?.id, waited?.instanceId, keepOnboarding = graph.cloudOnboardingMarks::keepOnboarding,
             surface = graph.signInSurface(), joinedVia = CloudJoinVia.SignIn.takeUnless { address in made },
         )
-        entered = flow to (existing == null || waited != null)
+        // Signed in to while it chatted: this sign-in is still the server's join.
+        entered = flow to (existing == null || waited != null || chatJoined.remove(existing.id))
         flow.startWith(address) { pass }
         return flow
     }
@@ -798,14 +855,17 @@ internal class AppCloudFlowNetwork(private val graph: AppGraph, private val acco
         val (flow, joined) = entered ?: return false
         val done = flow.state.value as? ServerSignInState.Done ?: return false
         entered = null
-        if (joined || done.profiled) graph.agentSessions.session(done.account.id)?.onboarding?.send(OnboardingEvent.Opened(joined, done.profiled))
+        // From the chat: home under the chat's gradient from its first frame until the Chief of Staff is there.
+        val fromChat = chatted.remove(server.origin ?: server.url)
+        if (joined || done.profiled || fromChat) graph.agentSessions.session(done.account.id)?.onboarding?.send(OnboardingEvent.Opened(joined, done.profiled, chatted = fromChat))
         // The server kept: a picture that didn't go up is said, and can be added later.
         if (done.photoFailed) android.widget.Toast.makeText(context, R.string.cloud_profile_photo_failed, android.widget.Toast.LENGTH_LONG).show()
         val id = done.account.id
         if (graph.openAgentId.value == id) return false
         val switcher = switcher ?: run { graph.open(id); return true }
-        // Held on this page until the first step is in place, or nothing is left to walk: never home, never the cover, between.
-        switcher.fromCloud(id) { graph.agentSessions.session(id)?.onboarding?.flow?.first { !it.covered } }
+        // Held on this page until the first step is in place, or nothing is left to walk, or the server has landed the
+        // person in their Chief of Staff: never home, never the cover, never a slide between.
+        switcher.fromCloud(id) { graph.agentSessions.session(id)?.onboarding?.flow?.first { !it.covered && it.screen !is OnboardingScreen.Landing } }
         return true
     }
 
@@ -868,9 +928,11 @@ internal fun CloudFlowPage(graph: AppGraph, account: CloudAccount, nav: NavHostC
     }
     val signIn by account.signIn.collectAsStateWithLifecycle()
     LaunchedEffect(signIn) {
-        // Begun for an invite: back to its Join screen, which accepts it.
+        // Begun for an invite: back to its Join screen, which accepts it. Begun for a server's sign-in that waits on the
+        // account: back to it, which goes on with the account's token.
         if (signIn != null && driver.flow.value.screen == Screen.SignedOut) {
-            if (!nav.popBackStack<CloudInviteRoute>(inclusive = false)) driver.send(Event.SignedIn)
+            val waiting = graph.serverSignIn.value?.state?.value is ServerSignInState.AccountRequired
+            if (!nav.popBackStack<CloudInviteRoute>(inclusive = false) && !(waiting && nav.popBackStack<ServerSignInRoute>(inclusive = false))) driver.send(Event.SignedIn)
         }
     }
     // What the page last showed, kept while it leaves.
@@ -893,18 +955,33 @@ internal fun CloudFlowPage(graph: AppGraph, account: CloudAccount, nav: NavHostC
     var formHeld by rememberSaveable { mutableStateOf(false) }
     val holdsForm = profile == null && createFormShows(screen, formHeld)
     if (formHeld != holdsForm) formHeld = holdsForm
-    CloudStepShown(graph, account, OnboardingStep.Waitlist.takeIf { screen is Screen.Reserved })
+    // The chat's page stays through its server opening after Complete, Complete spinning: nothing shows between
+    // the chat and where the server lands the person (their Chief of Staff).
+    var chatted by rememberSaveable { mutableStateOf<String?>(null) }
+    if (screen is Screen.Chatting) chatted = screen.server.id else if (server == null) chatted = null
+    val chatting = server?.takeIf { screen is Screen.Chatting || it.id == chatted && profile == null && (screen is Screen.Connecting || screen is Screen.Entering) }
+    // The chat tells its own arrival, with the face its first read has.
+    if (chatting == null) CloudStepShown(graph, account, OnboardingStep.Waitlist.takeIf { screen is Screen.Reserved })
     when {
         profile != null && screen is Screen.Entering -> CloudProfile(graph, driver.entry.value, profile, back)
         // The temporary server on its way: the chat's page already, the agent about to speak.
         screen is Screen.CreatingChat -> OnboardingChatScreen(OnboardingChatState(), onSend = {}, onPick = {}, onComplete = {}, onRetry = {}, onBack = back, canGoBack = !screen.home.onlyChats)
-        screen is Screen.Chatting -> OnboardingChatPage(
-            api = network.second?.chat ?: CloudOnboardingChat(account),
-            server = screen.server,
-            onCompleted = { named -> driver.send(Event.ChatCompleted(named)) },
-            onBack = back,
-            canGoBack = !screen.home.onlyChats,
-        )
+        chatting != null -> {
+            val steps = network.second?.let { cloud -> rememberCloudSetupSteps(graph, nav, chatting) { cloud.joinForChat(chatting) } }
+            OnboardingChatPage(
+                api = network.second?.chat ?: CloudOnboardingChat(account),
+                server = chatting,
+                onCompleted = { named -> driver.send(Event.ChatCompleted(named)) },
+                onBack = back,
+                canGoBack = home?.onlyChats == false && screen is Screen.Chatting,
+                steps = steps,
+                onRead = { avatar ->
+                    OnboardingStepShown(
+                        OnboardingStep.Interview, surface = { graph.signInSurface() }, account = { AnalyticsAccount.HappyCloud(null, null, null) }, avatar = avatar?.metric(),
+                    )
+                },
+            )
+        }
         screen.form != null || holdsForm -> CloudNameForm(graph, account, nav, driver, screen, home, note)
         server == null || fromList && (screen is Screen.Connecting || screen is Screen.Keeping || screen is Screen.Entering) ->
             CloudServers(graph, account, nav, driver, screen, home, server, note)
@@ -918,7 +995,7 @@ internal fun CloudFlowPage(graph: AppGraph, account: CloudAccount, nav: NavHostC
         // Each wait its own Connecting: what the last one said is not this one's.
         else -> key(screen.waits) {
             val failed = if (screen is Screen.Failed) note?.reason ?: ServerAuthException.Reason.Unreachable else null
-            CloudConnectingScreen("@${server.name}", failed, inBrowser = false, onOpenBrowser = {}, onRetry = { driver.send(Event.Retry) }, onBack = back)
+            CloudConnectingScreen("@${server.name}", failed, onRetry = { driver.send(Event.Retry) }, onBack = back)
         }
     }
 }

@@ -101,7 +101,7 @@ enum class SyncPhase { Offline, P0Connecting, P0Live, Verified }
  * its [client]; the catalog home draws, from `GET /v0/bootstrap/desktop` and
  * then the journal; the journal itself as [events] for the open chat; and
  * [status]. The live link runs while [active] is true (the connection is
- * open and the app in the foreground): `/v0/events/stream`, then the snapshot
+ * open, or its server's onboarding chat is on screen, and the app in the foreground): `/v0/events/stream`, then the snapshot
  * unless resuming a recent cursor, reconnecting with backoff (1 to 5 s, jitter 0.5)
  * and resuming from the last cursor within 30 seconds of stream bytes.
  * A resumed `hello` with `gap` reads the snapshot again. The catalog is kept in [cacheFile] and read off the main
@@ -123,6 +123,8 @@ class AgentSession internal constructor(
     private val openChat: () -> String? = { null },
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     initiallyActive: Boolean = false,
+    /** The connection is the open one, in front: [active] without a chat's own link ([AgentSessions.chatShown]). */
+    opened: Flow<Boolean> = active,
     /** Appearance's Group tool calls, which this connection's chats follow ([com.slopus.happy.conversation.ToolSections]). */
     val toolCallsGrouped: StateFlow<Boolean> = MutableStateFlow(false),
     /** Appearance's Show thinking, which this connection's chats follow: off, they hold no thinking rows. */
@@ -513,6 +515,10 @@ class AgentSession internal constructor(
     private val sharedEntries: Flow<List<com.slopus.happy.shares.SharedEntry>> =
         combine(sharesAvailable, shares.state) { on, state -> if (on) state.entries else emptyList() }.distinctUntilChanged()
 
+    /** The server has automata: the read of them succeeded, while it has shares. Home's Automations row. */
+    private val automataAvailable: Flow<Boolean> =
+        combine(sharesAvailable, shares.state) { on, state -> on && state.listed != null }.distinctUntilChanged()
+
     /** The inbox's unread for home's row; null where the server keeps no inbox. */
     private val inboxUnread: Flow<Int?> =
         if (inbox == null) flowOf(null) else combine(client.conversationFeatures, inbox.state) { features, state -> if (features.inbox) state.unread else null }.distinctUntilChanged()
@@ -531,6 +537,21 @@ class AgentSession internal constructor(
         kept = { withContext(Dispatchers.IO) { cachedResource(com.slopus.happy.sidebar.SidebarLayoutStore.RESOURCE) } },
         keep = { value -> withContext(Dispatchers.IO) { keepResource(com.slopus.happy.sidebar.SidebarLayoutStore.RESOURCE, value) } },
     )
+
+    /** Whether the server has home suggestion cards (happy-cluster's home cards): bootstrap health's `capabilities.homeCards`. */
+    private val homeCardsAvailability = keptCapability(HOME_CARDS_AVAILABLE)
+
+    /** Whether the server raises GenUI forms (docs/genui-forms.md): bootstrap health's `capabilities.genuiForms`. */
+    private val genuiFormsAvailability = keptCapability(GENUI_FORMS_AVAILABLE)
+
+    /**
+     * The GenUI forms waiting for the person, followed while health says `genuiForms`: the tray over a chat's
+     * composer and the chat list's labels read them. Off, every chat keeps its inline cards.
+     */
+    val genuiForms = com.slopus.happy.forms.HttpFormSource(client)
+
+    /** The server's home suggestion cards, read on every connect while health says `homeCards`; in memory only. */
+    val homeCards = HomeCardsStore({ method, path, body -> client.decode<JsonObject>(method, path, body) }, events)
 
     /** Hide subtasks as the person set it, on any device: on unless set off (§11), and off where the server doesn't keep it. */
     val subtasksHidden: StateFlow<Boolean> = combine(catalogState.map { DesktopSettings.subtasksHidden(it.settingValues) }, hideSubtasksAvailable) { hidden, kept -> hidden && kept }
@@ -708,6 +729,9 @@ class AgentSession internal constructor(
         if (heard != null) cloudSetupSaid(heard, connections.grant(connectionId)) else setupState.value = null
     }
 
+    /** Whether the person set this server up in the signup chat, as the server last said (else as it was kept). */
+    private fun interviewed(): Boolean = onboarding?.let { (it.answered.value ?: it.flow.value.onboarding)?.interviewed } == true
+
     /**
      * A Happy Cloud server's onboarding for this person, the flow over its
      * home, from what it last answered on this phone until read; null on
@@ -725,11 +749,14 @@ class AgentSession internal constructor(
                 },
                 // Never from a phone that waits for the computer's setup ([awaitComputerSetup]): the computer completes it.
                 complete = { grant ->
-                    if (awaitsSetup()) null else OnboardingApi.complete(onboardingClient(grant.generation), grant.binding).also {
+                    // After the signup chat the Chief of Staff starts at once: the chat was its introduction. Opened from the chat
+                    // just now, so does it, even where the last answer read here was from before the chat's end.
+                    val chatted = onboarding?.flow?.value?.chatted == true
+                    if (awaitsSetup()) null else OnboardingApi.complete(onboardingClient(grant.generation), grant.binding, chiefIntro = !interviewed() && !chatted).also {
                         if (grant.generation == connections.grant(connectionId)) onboardingCompleted(it.agent)
                     }
                 },
-                events = events, active = active, scope = scope,
+                events = events, active = active, scope = scope, open = opened,
                 mark = { onboardingCache?.computerStep(onboardingKey) },
                 notificationsDecided = notificationsDecided,
                 paymentsEnabled = { ClusterPayments(onboardingClient(connections.grant(connectionId))).account().enabled },
@@ -885,19 +912,21 @@ class AgentSession internal constructor(
     val feed: StateFlow<AgentFeed> = combine(
         combine(catalogWithIntents, subtasksHidden, ::Pair), combine(gitSnapshots, taskChanges, ::Pair),
         feedLibrary.state.map { if (it.available == true) it.unread else null }.distinctUntilChanged(),
-        combine(people, pluginsAvailable, pipelinesAvailable, combine(messaging?.list ?: MutableStateFlow(null), spacesAvailable, inboxUnread, ::Triple), sharedEntries) { users, plugins, pipelines, (channels, spaces, inbox), shared ->
-            FeedExtras(users, plugins, pipelines, channels, spaces, inbox, shared)
+        combine(people, combine(pluginsAvailable, pipelinesAvailable, automataAvailable, ::Triple), combine(messaging?.list ?: MutableStateFlow(null), spacesAvailable, inboxUnread, ::Triple), sharedEntries) { users, (plugins, pipelines, automations), (channels, spaces, inbox), shared ->
+            FeedExtras(users, plugins, pipelines, automations, channels, spaces, inbox, shared)
         },
     ) { (current, subtasksHidden), (git, tasks), feedUnread, extras ->
         val (catalog, pending) = current
         AgentFeed.derive(
             catalog.withSurfaceIntents(pending).withTaskIntents(pending), git = git, taskChanges = tasks, intents = IntentOverlay.of(pending), feedUnread = feedUnread, users = extras.users,
-            plugins = extras.plugins, pipelines = extras.pipelines, recent = client.cloud, messaging = extras.channels, spaces = extras.spaces,
+            plugins = extras.plugins, pipelines = extras.pipelines, automations = extras.automations, recent = client.cloud, messaging = extras.channels, spaces = extras.spaces,
             reads = catalog.reads(), hideSubtasks = subtasksHidden,
             inboxUnread = extras.inbox,
             shared = extras.shared,
         )
     }
+        // The forms waiting in each conversation, beside its title; none while the server raises none.
+        .combine(genuiForms.summaries) { feed, forms -> feed.withForms(forms) }
         .distinctUntilChanged()
         .scan(null as AgentFeed?) { previous, next -> AgentFeed.reuse(previous, next) }
         // The seed is no feed: never shown, so a cached home never blinks empty.
@@ -1488,6 +1517,8 @@ class AgentSession internal constructor(
         scope.launch { sharesAvailable.collectLatest { if (it) shares.follow() } }
         inbox?.let { store -> scope.launch { client.conversationFeatures.map { it.inbox }.distinctUntilChanged().collectLatest { if (it) store.follow() } } }
         scope.launch { sidebarLayoutAvailable.collectLatest { if (it) sidebarLayout.follow() } }
+        scope.launch { homeCardsAvailability.available.collectLatest { if (it) homeCards.follow() } }
+        scope.launch { genuiFormsAvailability.available.collectLatest { if (it) genuiForms.follow(events) } }
         scope.launch {
             intents.rejections.collectLatest { rejection ->
                 if (rejection.intent.kind == SURFACE_JOIN) {
@@ -1768,6 +1799,8 @@ class AgentSession internal constructor(
         val capabilities = bootstrap.health?.get("capabilities") as? JsonObject
         hideSubtasksAvailability.noteHealth(capabilities?.get("hideSubtasksSetting") == JsonPrimitive(true))
         sidebarLayoutAvailability.noteHealth(capabilities?.get("sidebarLayout") == JsonPrimitive(true))
+        homeCardsAvailability.noteHealth(capabilities?.get("homeCards") == JsonPrimitive(true))
+        genuiFormsAvailability.noteHealth(com.slopus.happy.forms.HttpFormSource.served(bootstrap.health))
         callsAvailability.noteHealth(info.calls)
         avatarHash = info.thumbhash?.takeIf { it != known?.thumbhash || known.avatarFile == null }
         if (known != null) {
@@ -2221,6 +2254,8 @@ class AgentSession internal constructor(
         const val HOST_SYSTEM_MONITOR_AVAILABLE = "host-system-monitor-available"
         const val TASK_DRAFTS_AVAILABLE = "task-drafts-available"
         const val PRIVATE_TASKS_AVAILABLE = "private-tasks-available"
+        const val GENUI_FORMS_AVAILABLE = "genui-forms-available"
+        const val HOME_CARDS_AVAILABLE = "home-cards-available"
         const val HIDE_SUBTASKS_AVAILABLE = "hide-subtasks-available"
         const val SIDEBAR_LAYOUT_AVAILABLE = "sidebar-layout-available"
         const val CALLS_AVAILABLE = "calls-available"
@@ -2243,6 +2278,7 @@ private data class FeedExtras(
     val users: Map<String, TeamUser>,
     val plugins: Boolean,
     val pipelines: Boolean,
+    val automations: Boolean,
     val channels: com.slopus.happy.messaging.MessagingList?,
     val spaces: Boolean,
     val inbox: Int?,

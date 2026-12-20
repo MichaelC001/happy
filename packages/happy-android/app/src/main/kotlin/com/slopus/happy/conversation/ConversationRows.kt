@@ -61,6 +61,8 @@ data class ToolUse(
     val summary: String? = null,
     val preview: DevPreview? = null,
     val space: com.slopus.happy.spaces.SpaceResult? = null,
+    /** The GenUI form the call raised ([com.slopus.happy.forms.FormRows]); null for none. */
+    val formRef: com.slopus.happy.forms.FormRef? = null,
 ) {
     val running: Boolean get() = status == "running"
     val failed: Boolean get() = status == "failed"
@@ -320,6 +322,18 @@ sealed interface ConversationRow {
         override val key: String,
         val question: Question,
         val phase: AskPhase,
+    ) : ConversationRow
+
+    /**
+     * A GenUI form that stopped waiting, in the transcript where the call
+     * that raised it is (its `formRef`): one compact line, never the card,
+     * which waits in the tray over the composer. [form] is the whole form
+     * where the phone has it, for who answered, when and on what.
+     */
+    data class FormRecord(
+        override val key: String,
+        val ref: com.slopus.happy.forms.FormRef?,
+        val form: com.slopus.happy.forms.FormRequest? = null,
     ) : ConversationRow
 
     /**
@@ -680,6 +694,7 @@ class ConversationRowBuilder(
             val tool = ToolUse(
                 call.name, call.status, call.presentation, skill, call.id, ToolHint.of(call), ToolSummary.of(call.name, call.arguments),
                 DevPreview.of(call, agentId), com.slopus.happy.spaces.SpaceResult.of(call),
+                com.slopus.happy.forms.FormWire.ref(call.formRef),
             )
             return when (val p = call.presentation) {
                 is Presentation.GenUi -> listOf(

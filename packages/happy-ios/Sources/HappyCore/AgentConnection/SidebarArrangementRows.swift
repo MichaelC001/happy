@@ -3,7 +3,7 @@ import Foundation
 /// Home's list as the new sidebar draws one space (desktop's
 /// `sidebarLayoutView`), cut from the rows `SidebarRows.make` draws so a
 /// row looks and behaves the same wherever it stands: a card per widget,
-/// in order (a list widget's rows, an icons widget's tiles), then the
+/// in order (a list widget's rows, an icons or avatars widget's tiles), then the
 /// recents. None has a heading: pins and recents are told apart by where
 /// they stand. A bot or task carries its subtasks wherever it goes.
 ///
@@ -16,13 +16,19 @@ public enum SidebarArrangementRows {
 
     /// The row ID of an empty widget's place, which a carried row can land in.
     public static func emptyId(_ widgetId: String) -> String { "arrangement:empty:\(widgetId)" }
-    /// The row ID of an icons widget's tiles.
+    /// The row ID of an icons or avatars widget's tiles.
     public static func tilesId(_ widgetId: String) -> String { "arrangement:tiles:\(widgetId)" }
 
     /// An empty widget's place: a carried row can land in it, and its menu
-    /// takes the widget away. Its `targetId` is the widget's kind.
+    /// takes the widget away. Its `targetId` is the widget's kind. An empty
+    /// avatars widget has none: it draws nothing, as desktop's.
     static func empty(_ widgetId: String, kind: SidebarArrangement.WidgetKind) -> Row {
-        var row = Row(id: emptyId(widgetId), nodeId: emptyId(widgetId), kind: .space, label: kind == .icons ? "Pinned icons" : "Pinned list", mark: .glyph("pin"), targetKind: emptyKind)
+        let label = switch kind {
+        case .list: "Pinned list"
+        case .icons: "Pinned icons"
+        case .avatars: "Large bot avatars"
+        }
+        var row = Row(id: emptyId(widgetId), nodeId: emptyId(widgetId), kind: .space, label: label, mark: .glyph("pin"), targetKind: emptyKind)
         row.targetId = kind.rawValue
         row.arranged = Row.Arranged(item: nil, widgetId: widgetId, placed: true)
         row.muted = true
@@ -31,6 +37,27 @@ public enum SidebarArrangementRows {
 
     /// An empty widget's row's `targetKind`.
     public static let emptyKind = "arrangementEmpty"
+
+    /// The one row of an icons or avatars widget's tiles.
+    static func tiles(_ widgetId: String, kind: SidebarArrangement.WidgetKind, _ tiles: [Row]) -> Row {
+        var row = Row(id: tilesId(widgetId), nodeId: tilesId(widgetId), kind: .tiles, label: "")
+        row.arranged = Row.Arranged(item: nil, widgetId: widgetId, placed: true)
+        row.avatars = kind == .avatars
+        row.tiles = tiles
+        return row
+    }
+
+    /// Whether `item` may be set down in the place `row` draws: anywhere
+    /// but an avatars widget's that holds no bot, or is full without it
+    /// (`SidebarArrangement.Widget.admits`).
+    public static func admits(_ row: Row, item: String) -> Bool {
+        guard let widgetId = row.arranged?.widgetId else { return true }
+        if row.kind == .tiles, row.avatars {
+            let items = row.tiles.compactMap(\.arranged?.item)
+            return SidebarArrangement.Widget(id: widgetId, kind: .avatars, items: items).admits(item)
+        }
+        return true
+    }
 
     /// The item a top-level row stands for in the layout, if it has one.
     public static func item(_ row: Row) -> String? {
@@ -45,6 +72,7 @@ public enum SidebarArrangementRows {
         case "automaton": return row.targetId.map { "automaton:\($0)" }
         case "feed": return "nav:activity"
         case "artifacts": return "nav:artifacts"
+        case "automations": return "nav:automations"
         case "pipelines": return "nav:pipelines"
         default: return nil
         }
@@ -115,18 +143,17 @@ public enum SidebarArrangementRows {
         for widget in space.widgets {
             let blocks = widget.items.compactMap { item in entries.blocks[item].map { (item, $0) } }
             if blocks.isEmpty {
-                // An empty widget is still a place a carried row can land, and one to take away.
-                card(widget.id, [empty(widget.id, kind: widget.kind)])
+                // An empty widget is still a place a carried row can land, and
+                // one to take away; an empty avatars widget draws nothing, no
+                // gap either, until a bot is pinned in it (desktop's).
+                if widget.kind != .avatars { card(widget.id, [empty(widget.id, kind: widget.kind)]) }
                 continue
             }
             switch widget.kind {
             case .list:
                 card(widget.id, blocks.flatMap { arranged($1, item: $0, widgetId: widget.id, placed: true) })
-            case .icons:
-                var tiles = Row(id: tilesId(widget.id), nodeId: tilesId(widget.id), kind: .tiles, label: "")
-                tiles.arranged = Row.Arranged(item: nil, widgetId: widget.id, placed: true)
-                tiles.tiles = blocks.map { arranged([$1[0]], item: $0, widgetId: widget.id, placed: true)[0] }
-                card(widget.id, [tiles])
+            case .icons, .avatars:
+                card(widget.id, [tiles(widget.id, kind: widget.kind, blocks.map { arranged([$1[0]], item: $0, widgetId: widget.id, placed: true)[0] })])
             }
         }
         let pinned = Set(space.widgets.flatMap(\.items))
@@ -210,7 +237,7 @@ public enum SidebarArrangementRows {
     }
 
     /// The drawn items of each place, top first: each widget's, then the
-    /// recents'; an icons widget's from its tiles.
+    /// recents'; an icons or avatars widget's from its tiles.
     public static func places(_ rows: [Row]) -> [(widgetId: String?, items: [String])] {
         var places: [(widgetId: String?, items: [String])] = []
         var recents = false
@@ -230,15 +257,18 @@ public enum SidebarArrangementRows {
 
     /// `rows` with `item` taken from wherever it is drawn and set down at
     /// `target`: a row's block among a list's rows or the recents, a tile
-    /// among an icons widget's, an empty widget's place filled. The rows
-    /// the list shows while a finger carries one, and after it lands.
-    /// Unchanged where `item` or the target isn't drawn.
+    /// among an icons or avatars widget's, an empty widget's place filled.
+    /// The rows the list shows while a finger carries one, and after it
+    /// lands. Unchanged where `item` or the target isn't drawn, or the
+    /// target does not take it (`admits`).
     public static func moved(_ rows: [Row], item: String, to target: Target) -> [Row] {
+        if let place = target.widgetId.flatMap({ id in rows.first { $0.depth == 0 && $0.arranged?.widgetId == id && ($0.kind == .tiles || $0.targetKind == emptyKind) } }),
+           !admits(place, item: item) { return rows }
         guard let lifted = lift(rows, item: item) else { return rows }
         var rows = lifted.rows
         var block = lifted.block
         block[0].arranged = Row.Arranged(item: item, widgetId: target.widgetId, placed: true)
-        // Into an icons widget: a tile among its tiles.
+        // Into an icons or avatars widget: a tile among its tiles.
         if let at = rows.firstIndex(where: { $0.kind == .tiles && $0.arranged?.widgetId == target.widgetId && target.widgetId != nil }) {
             var tile = block[0]
             tile.depth = 0
@@ -252,11 +282,11 @@ public enum SidebarArrangementRows {
             // An empty widget's place takes the row in its stead; the recents
             // with nothing in them take it where they would start.
             if let target = target.widgetId, let empty = rows.firstIndex(where: { $0.id == emptyId(target) }) {
-                if rows[empty].targetId == SidebarArrangement.WidgetKind.icons.rawValue {
-                    var tiles = Row(id: tilesId(target), nodeId: tilesId(target), kind: .tiles, label: "")
-                    tiles.arranged = Row.Arranged(item: nil, widgetId: target, placed: true)
-                    tiles.tiles = [block[0]]
-                    rows[empty] = tiles
+                let kind = rows[empty].targetId.flatMap(SidebarArrangement.WidgetKind.init(rawValue:)) ?? .list
+                if kind != .list {
+                    var tile = block[0]
+                    tile.depth = 0
+                    rows[empty] = tiles(target, kind: kind, [tile])
                 } else {
                     rows.replaceSubrange(empty...empty, with: block)
                 }
@@ -299,7 +329,13 @@ public enum SidebarArrangementRows {
             guard let tile = rows[index].tiles.firstIndex(where: { $0.arranged?.item == item }) else { continue }
             let block = [rows[index].tiles.remove(at: tile)]
             if rows[index].tiles.isEmpty, let widgetId = rows[index].arranged?.widgetId {
-                rows[index] = empty(widgetId, kind: .icons)
+                if rows[index].avatars {
+                    // Emptied avatars go, with the gap before them.
+                    rows.remove(at: index)
+                    if index > 0, rows[index - 1].id == gap(widgetId).id { rows.remove(at: index - 1) }
+                } else {
+                    rows[index] = empty(widgetId, kind: .icons)
+                }
             }
             return (rows, block, original)
         }

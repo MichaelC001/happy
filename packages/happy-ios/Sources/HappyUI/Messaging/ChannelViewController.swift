@@ -122,6 +122,10 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     private var referencesWatch: Watch?
     /// The messages' words already looked through for references to read, by ID.
     private var scannedTexts: [String: String] = [:]
+    /// The web link each message shows a card for, by message ID, and when
+    /// each link was last asked about from here.
+    private var links: [String: String] = [:]
+    private var linksAsked: [String: Date] = [:]
 
     init(session: Session, channelId: String, title: String? = nil, focusing messageId: String? = nil) {
         self.session = session
@@ -355,6 +359,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     private func follow(_ snapshot: Snapshot) {
         rows = snapshot.allRows
         guard snapshot.references != known else { return }
+        if snapshot.references.linkPreviews != known.linkPreviews { transcript.keepNewest() }
         known = snapshot.references
         referencesChanged()
     }
@@ -382,6 +387,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         for message in feedState.messages where message.status == .active && !message.isService && !message.text.isEmpty {
             guard scannedTexts[message.id] != message.text else { continue }
             scannedTexts[message.id] = message.text
+            if session.client.signsIn { links[message.id] = LinkPreview.url(in: message.text) }
             artifacts += references.unread(in: message.text)
             users += references.unknownUsers(in: message.text)
             agents += references.unreadAgents(in: message.text)
@@ -529,7 +535,9 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         var files: [String: MessagingWire.File] = [:]
         for message in feedState.messages { for file in message.attachments { files[file.digest] = file } }
         channelMedia.files = files
-        channelMedia.sent = Dictionary(feedState.pending.flatMap { $0.files ?? [] }.map { ($0.id, $0.poster ?? $0.url) }, uniquingKeysWith: { first, _ in first })
+        let sending = feedState.pending.flatMap { $0.files ?? [] }
+        channelMedia.sent = Dictionary(sending.map { ($0.id, $0.poster ?? $0.url) }, uniquingKeysWith: { first, _ in first })
+        channelMedia.digests = Dictionary(sending.map { ($0.id, $0.digest) }, uniquingKeysWith: { first, _ in first })
         let (feed, me, first, opened, planner) = (feedState, session.home.userId, firstUnread, opened, planner)
         planning?.cancel()
         planning = Task { [weak self] in
@@ -560,6 +568,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         firstApply = false
         focusIfReady()
         placeSticky()
+        readLinkPreviews()
         DispatchQueue.main.async { [weak self] in self?.markReadIfAtFoot() }
     }
 
@@ -765,6 +774,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     private func scrolled() {
         headerScrim.presence = HeaderScrim.presence(scrolledUnder: transcript.distanceFromOldest)
         placeSticky()
+        readLinkPreviews()
         if transcript.distanceFromOldest < 200 { loadOlder() }
         // Read on as the reader scrolls down, not as the list settles on the message opened.
         if transcript.list.isTracking || transcript.list.isDecelerating { loadNewerIfNear() }
@@ -772,6 +782,23 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     }
 
     @objc private func becameActive() { markReadIfAtFoot() }
+
+    /// The cards of the web links in the messages near the screen are read,
+    /// as an agent conversation reads them.
+    private func readLinkPreviews() {
+        guard !links.isEmpty else { return }
+        let now = Date()
+        var urls: [String] = []
+        for id in transcript.planIDsNearScreen {
+            guard let url = links[id] else { continue }
+            if let asked = linksAsked[url], now.timeIntervalSince(asked) < LinkPreviewCache.retryAfter { continue }
+            linksAsked[url] = now
+            urls.append(url)
+        }
+        guard !urls.isEmpty else { return }
+        let store = session.store
+        Task { await store.readLinkPreviews(urls) }
+    }
 
     /// At the foot, on screen, with the app in front: read up to the last message.
     private func markReadIfAtFoot() {

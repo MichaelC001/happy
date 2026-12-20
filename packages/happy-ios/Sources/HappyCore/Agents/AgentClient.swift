@@ -48,8 +48,8 @@ public final class AgentClient: Sendable {
     public let chatReads = ChatReads()
     /// Routes of a feature the person turned off for their account.
     public let featureRefusals = FeatureRefusals()
-    /// Gen UI `plugin` elements' submissions: one each, under the same IDs.
-    public let pluginSubmissions = GenUIPluginSubmissions()
+    /// Gen UI `plugin` and `handbook_apply` elements' submissions: one each, under the same IDs.
+    public let actionSubmissions = GenUIActionSubmissions()
     /// Gen UI forms' answers: one each, under the same ID on every try.
     public let formSubmissions = GenUIFormSubmissions()
     /// The agents whose delivered notifications go: the person wrote there.
@@ -750,6 +750,14 @@ public final class AgentClient: Sendable {
     public func declineSidebarProposal(_ artifactId: String, mutationId: String) async throws -> AgentWire.SidebarProposal {
         struct Answer: Decodable { let proposal: AgentWire.SidebarProposal }
         return try await decode(Answer.self, "POST", "/v0/spaces/sidebar/proposals/\(Self.escape(artifactId))/decline", json: .object(["mutationId": .string(mutationId)])).proposal
+    }
+
+    // MARK: Link previews
+
+    /// What a Happy Cloud server read about a web link
+    /// (`GET /v0/link-previews?url=`); `LinkPreview.read` takes it.
+    public func linkPreview(_ url: String) async throws -> JSONValue {
+        try await decode(JSONValue.self, "GET", "/v0/link-previews?url=\(Self.escape(url))")
     }
 
     // MARK: Artifacts

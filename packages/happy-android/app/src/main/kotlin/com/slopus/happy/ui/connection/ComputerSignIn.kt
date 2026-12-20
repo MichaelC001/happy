@@ -74,6 +74,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -84,12 +85,17 @@ import kotlinx.serialization.Serializable
  * up); null for the one open now. [onboarding]: opened from onboarding's
  * Continue on your computer, which goes on by itself once it is done.
  */
-@Serializable internal data class ComputerSignInRoute(val connectionId: String? = null, val onboarding: Boolean = false)
+@Serializable internal data class ComputerSignInRoute(
+    val connectionId: String? = null,
+    val onboarding: Boolean = false,
+    /** Opened from the onboarding chat's computer card: [connectionId] is the chat's server, not yet the one open, and the chat comes back once it is approved. */
+    val chat: Boolean = false,
+)
 
 /** A newer code takes the place of one on screen, which lets its claim go. */
-internal fun NavHostController.openComputerSignIn(code: ComputerCode?, connectionId: String? = null, onboarding: Boolean = false) {
+internal fun NavHostController.openComputerSignIn(code: ComputerCode?, connectionId: String? = null, onboarding: Boolean = false, chat: Boolean = false) {
     popBackStack<ComputerSignInRoute>(inclusive = true)
-    navigate(ComputerSignInRoute(connectionId, onboarding))
+    navigate(ComputerSignInRoute(connectionId, onboarding, chat))
     ViewModelProvider(currentBackStackEntry!!)[ComputerSignInRequest::class.java].code = code
 }
 
@@ -112,6 +118,8 @@ internal class ComputerTarget(
     val generation: Long,
     val current: () -> Boolean,
     private val sameLogin: () -> Boolean,
+    /** For the onboarding chat's computer step: its grant is the walk's pair, so Desktop opens the server and joins it. */
+    val chat: Boolean = false,
     val token: suspend (stale: String?) -> String,
 ) {
     /** Selecting another server stops delivery but doesn't sign out this claim's original login. */
@@ -127,6 +135,8 @@ internal class ComputerTarget(
     /** A grant is requested only after comparing emoji. The gate may have changed since scanning. */
     suspend fun mode(): GrantOnboarding? {
         if (!current()) throw ComputerFailure(ComputerIssue.Unauthorized)
+        // The chat's step asks for the pair; the server decides whether it is that or Desktop's AI step first.
+        if (chat) return GrantOnboarding.Pair
         val driver = session?.onboarding ?: return null
         driver.check()
         val flow = driver.flow.value
@@ -162,6 +172,9 @@ internal class ComputerSignInRequest : ViewModel() {
     private var matched = false
     private var grant: SealedGrant? = null
     private val delivery = ComputerDelivery()
+    /** The computer given its grant: what the chat's card names while it waits for it. */
+    var computer: String? = null
+        private set
     private var job: Job? = null
     val started: Boolean get() = job != null || step is ComputerStep.Failed
 
@@ -206,7 +219,7 @@ internal class ComputerSignInRequest : ViewModel() {
         val api = api ?: return
         val mine = secret ?: return
         val target = target ?: return
-        val given = grant ?: api.grant(claimed, target.token, target.mode(), delivery, target.current).also { grant = it }
+        val given = grant ?: grant(api, claimed, target).also { grant = it }
         api.result(claimed, mine, given, delivery, target.current)
         if (!target.current()) throw ComputerFailure(ComputerIssue.Unauthorized)
         target.session?.onboarding?.let { driver ->
@@ -217,8 +230,23 @@ internal class ComputerSignInRequest : ViewModel() {
                 runCatching { driver.check() }
             }
         }
+        computer = claimed.name
         step = ComputerStep.Finished
         forget()
+    }
+
+    /**
+     * The grant for [claimed]: as an onboarding handoff where the walk or the chat asks for one. A Desktop too old for
+     * a handoff is refused as invalid; from the chat it is then signed in plainly, as before.
+     */
+    private suspend fun grant(api: ComputerSignInApi, claimed: ComputerRequest, target: ComputerTarget): SealedGrant {
+        val mode = target.mode()
+        return try {
+            api.grant(claimed, target.token, mode, delivery, target.current)
+        } catch (e: ComputerFailure) {
+            if (!target.chat || mode == null || e.issue != ComputerIssue.Invalid) throw e
+            api.grant(claimed, target.token, null, delivery, target.current)
+        }
     }
 
     /** Only the onboarding walk this claim started under may be advanced. */
@@ -314,8 +342,9 @@ internal class ComputerSignInRequest : ViewModel() {
  * else the one open, if it is a Happy Cloud server signed in here; null
  * when there is none.
  */
-internal fun computerTarget(graph: AppGraph, connectionId: String?, onboarding: Boolean = false): ComputerTarget? {
-    val id = connectionId ?: graph.openAgentId.value ?: return null
+internal fun computerTarget(graph: AppGraph, connectionId: String?, onboarding: Boolean = false, chat: Boolean = false): ComputerTarget? {
+    // From the chat only its own server will do: never the one open under it.
+    val id = connectionId ?: graph.openAgentId.value.takeUnless { chat } ?: return null
     val connections = graph.agentConnections
     val account = connections.accounts.value.firstOrNull { it.id == id } ?: return null
     if (!HappyCloud.isServer(account.server) || account.revoked || account.signInRequired) return null
@@ -327,8 +356,9 @@ internal fun computerTarget(graph: AppGraph, connectionId: String?, onboarding: 
         session?.onboarding?.answered?.value?.desktopHandoff?.sessionBinding == binding &&
         connections.accounts.value.any { it.id == id && it.server == account.server && it.userId == account.userId &&
             it.signIn == account.signIn && !it.signInRequired && !it.revoked && it.access == ServerAccess.Active }
-    fun current() = graph.openAgentId.value == id && sameLogin()
-    return ComputerTarget(HappyCloud.handle(account.server) ?: account.server.orEmpty(), session, generation, ::current, ::sameLogin) { stale ->
+    // The chat's server is signed in to but not opened until the chat completes.
+    fun current() = (chat || graph.openAgentId.value == id) && sameLogin()
+    return ComputerTarget(HappyCloud.handle(account.server) ?: account.server.orEmpty(), session, generation, ::current, ::sameLogin, chat = chat) { stale ->
         val credentials = connections.credentials(id)?.takeIf { it.oauth != null && current() } ?: throw ComputerFailure(ComputerIssue.Unauthorized)
         val token = if (stale == null) connections.bearer(id, credentials) else connections.renew(id, stale)
         if (!current()) throw ComputerFailure(ComputerIssue.Unauthorized)
@@ -340,7 +370,7 @@ internal fun computerTarget(graph: AppGraph, connectionId: String?, onboarding: 
 internal fun ComputerSignInEntry(graph: AppGraph, nav: NavHostController, entry: NavBackStackEntry) {
     val route = entry.toRoute<ComputerSignInRoute>()
     val request = viewModel<ComputerSignInRequest>(entry)
-    val target = computerTarget(graph, route.connectionId, route.onboarding)
+    val target = computerTarget(graph, route.connectionId, route.onboarding, route.chat)
     val leave = { if (nav.currentBackStackEntry == entry) nav.popBackStack() }
     val close = {
         request.cancel()
@@ -351,6 +381,13 @@ internal fun ComputerSignInEntry(graph: AppGraph, nav: NavHostController, entry:
     // From onboarding there is no Finish page: the walk goes on (or home waits while AI is set up on the computer).
     if (route.onboarding && step is ComputerStep.Finished) {
         LaunchedEffect(Unit) { handedOver(graph, nav, request.onboardingTarget(), leave) }
+    }
+    // From the chat there is no Finish page either: its card says the computer is waited for.
+    if (route.chat && step is ComputerStep.Finished) {
+        LaunchedEffect(Unit) {
+            route.connectionId?.let { id -> ChatApprovals.approved.update { it + (id to request.computer) } }
+            leave()
+        }
     }
     BackHandler(onBack = close)
     ComputerSignInScreen(
