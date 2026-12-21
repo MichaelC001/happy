@@ -786,6 +786,7 @@ fun AgentSearchResults(
     onOpenPlugins: () -> Unit = {},
     onOpenPipelines: () -> Unit = {},
     onOpenAutomations: () -> Unit = {},
+    onOpenWidgets: (String?) -> Unit = {},
     /** Opens what the daemon found that the phone draws no row of; null for what opens nothing (a project, as on home). */
     onOpenHit: (SearchHit) -> (() -> Unit)? = { null },
     /** The team members read so far ([com.slopus.happy.agent.TeamDirectory]), whose pictures People wear. */
@@ -838,6 +839,7 @@ fun AgentSearchResults(
                         onOpenPlugins = onOpenPlugins,
                         onOpenPipelines = onOpenPipelines,
                         onOpenAutomations = onOpenAutomations,
+                        onOpenWidgets = onOpenWidgets,
                         onOpenSurface = onOpenSurface,
                         onOpenFeed = onOpenFeed,
                         onOpenInbox = onOpenInbox,
@@ -869,7 +871,8 @@ fun AgentSearchResults(
                         when (val local = result.local) {
                             is AgentSearchResult.Home -> when (val row = local.item.row) {
                                 is AgentFeedRow.Conversation -> AgentSearchEntryRow(
-                                    result.title.ifBlank { untitled }, Ionicon.ChatbubbleEllipsesOutline, result.place, tag, result.detail,
+                                    result.title.ifBlank { draftTitle(row.draft, null, untitled) }, Ionicon.ChatbubbleEllipsesOutline, result.place, tag, result.detail,
+                                    placeholder = result.title.isBlank() && row.draft,
                                     onClick = { onOpenConversation(row.agentId) },
                                     mark = { if (AgentHomeSpec.hasMark(row.kind)) ConversationMark(row, AgentHomeSpec.mark) else Icon(Ionicon.ChatbubbleEllipsesOutline, 22.dp, colors.text) },
                                 )
@@ -923,6 +926,7 @@ private fun artifactGlyph(type: String): Ionicon = when (type) {
     CollaborativeType.TODO -> Ionicon.CheckboxOutline
     CollaborativeType.CALENDAR -> Ionicon.CalendarOutline
     "gen_ui" -> Ionicon.CodeWorkingOutline
+    "model" -> Ionicon.CubeOutline
     else -> Ionicon.CubeOutline
 }
 

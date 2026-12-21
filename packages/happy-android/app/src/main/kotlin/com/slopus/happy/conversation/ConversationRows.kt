@@ -147,7 +147,40 @@ sealed interface ConversationRow {
         val artifact: Artifact? = null,
         /** Where the reader's own message stands with its readers (§5, [withReceipts]); null where the server keeps no receipts. */
         val receipt: ReceiptState? = null,
+        /** The message it answers, quoted in one line at the bubble's top; null for none. */
+        val reply: ReplyQuote? = null,
+        /** What an @happy agent posted beside its words; null for none. */
+        val embeds: Embeds? = null,
     ) : ConversationRow
+
+    /**
+     * The message a channel's message answers ([messageId]), as its quote
+     * reads: its author's name and its first words, both null while it isn't
+     * among the messages read (the quote then says only that it replies).
+     * [colorKey] picks the author's name colour ([com.slopus.happy.ui.chat.PersonColors]).
+     */
+    @Immutable
+    data class ReplyQuote(val messageId: String, val author: String? = null, val text: String? = null, val colorKey: String? = null)
+
+    /**
+     * What a member's @happy agent posted with its words (docs/channel-agents.md
+     * §2): [artifacts] and [spaces] as cards closing its bubble, each opening
+     * what it names, and [cards], Gen UI shown under it, display-only.
+     */
+    @Immutable
+    data class Embeds(
+        val artifacts: List<Artifact> = emptyList(),
+        val spaces: List<com.slopus.happy.spaces.SpaceResult> = emptyList(),
+        val cards: List<EmbeddedCard> = emptyList(),
+    )
+
+    /** One Gen UI card an agent posted: its document, and the messaging file each of its `media/<n>` is ([digests]). */
+    @Immutable
+    data class EmbeddedCard(val key: String, val document: com.slopus.happy.genui.RenderDocument, val digests: Map<String, String> = emptyMap())
+
+    /** A member's @happy agent ([agentId]), signing a message as Happy for [ownerName]. */
+    @Immutable
+    data class PersonAgent(val agentId: String?, val ownerName: String)
 
     /**
      * Who wrote a message between people, and where it stands in their run:
@@ -167,6 +200,8 @@ sealed interface ConversationRow {
         val deleted: Boolean = false,
         val endsGroup: Boolean = true,
         val named: Boolean = true,
+        /** Written by this person's @happy agent: it is signed Happy, with Happy's face, never the reader's own. */
+        val agent: PersonAgent? = null,
     ) {
         /** Another person's message where names and faces show: it keeps the face's room at its start. */
         val faced: Boolean get() = named && !own
@@ -252,6 +287,8 @@ sealed interface ConversationRow {
         val ownerOnly: Boolean = false,
         /** The call's form state where its card is a form the server keeps (`form`), else null. */
         val form: com.slopus.happy.genui.GenUiForm? = null,
+        /** A presented widget, drawn live where the server keeps widgets; [document] is the card as it was presented. */
+        val widget: Presentation.PresentedWidget? = null,
     ) : ConversationRow
 
     /**
@@ -703,6 +740,7 @@ class ConversationRowBuilder(
                         recorded = call.name == com.slopus.happy.genui.GenUiMessage.REQUEST_SECRET && call.id != null,
                         ownerOnly = ((call.arguments as? JsonObject)?.get("changeOwner") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { !it.isString }?.content == "true",
                         form = com.slopus.happy.genui.GenUiForm.parse(call.form),
+                        widget = p.widget,
                     ),
                 )
                 is Presentation.Media -> if (call.id == null || p.items.isEmpty()) {

@@ -24,9 +24,9 @@ public enum SidebarArrangementRows {
     /// avatars widget has none: it draws nothing, as desktop's.
     static func empty(_ widgetId: String, kind: SidebarArrangement.WidgetKind) -> Row {
         let label = switch kind {
-        case .list: "Pinned list"
-        case .icons: "Pinned icons"
-        case .avatars: "Large bot avatars"
+        case .list: L.native_sidebarArrangementRows_pinnedList
+        case .icons: L.native_sidebarArrangementRows_pinnedIcons
+        case .avatars: L.native_sidebarArrangementRows_largeAvatars
         }
         var row = Row(id: emptyId(widgetId), nodeId: emptyId(widgetId), kind: .space, label: label, mark: .glyph("pin"), targetKind: emptyKind)
         row.targetId = kind.rawValue
@@ -74,6 +74,12 @@ public enum SidebarArrangementRows {
         case "artifacts": return "nav:artifacts"
         case "automations": return "nav:automations"
         case "pipelines": return "nav:pipelines"
+        case "widgets": return Widget.navItem
+        case "handbook": return Handbook.navItem
+        case "memory": return Memory.navItem
+        case "files": return Files.navItem
+        // A widget, drawn as its live card (`widgetRows`).
+        case WidgetRows.kind: return row.targetId.map(Widget.item)
         default: return nil
         }
     }
@@ -136,6 +142,8 @@ public enum SidebarArrangementRows {
         func arranged(_ block: [Row], item: String, widgetId: String?, placed: Bool) -> [Row] {
             var block = block
             block[0].arranged = Row.Arranged(item: item, widgetId: widgetId, placed: placed)
+            // A widget is its live card wherever it stands as a row.
+            if block[0].widget != nil { block[0].kind = .card }
             return block
         }
         card("above", entries.above)
@@ -153,7 +161,12 @@ public enum SidebarArrangementRows {
             case .list:
                 card(widget.id, blocks.flatMap { arranged($1, item: $0, widgetId: widget.id, placed: true) })
             case .icons, .avatars:
-                card(widget.id, [tiles(widget.id, kind: widget.kind, blocks.map { arranged([$1[0]], item: $0, widgetId: widget.id, placed: true)[0] })])
+                // A widget among tiles is a compact named tile, not its card.
+                card(widget.id, [tiles(widget.id, kind: widget.kind, blocks.map { item, block in
+                    var tile = arranged([block[0]], item: item, widgetId: widget.id, placed: true)[0]
+                    tile.kind = .space
+                    return tile
+                })])
             }
         }
         let pinned = Set(space.widgets.flatMap(\.items))
@@ -268,10 +281,12 @@ public enum SidebarArrangementRows {
         var rows = lifted.rows
         var block = lifted.block
         block[0].arranged = Row.Arranged(item: item, widgetId: target.widgetId, placed: true)
+        if block[0].widget != nil { block[0].kind = .card }
         // Into an icons or avatars widget: a tile among its tiles.
         if let at = rows.firstIndex(where: { $0.kind == .tiles && $0.arranged?.widgetId == target.widgetId && target.widgetId != nil }) {
             var tile = block[0]
             tile.depth = 0
+            tile.kind = .space
             rows[at].tiles.insert(tile, at: min(max(target.index, 0), rows[at].tiles.count))
             return rows
         }
@@ -286,6 +301,7 @@ public enum SidebarArrangementRows {
                 if kind != .list {
                     var tile = block[0]
                     tile.depth = 0
+                    tile.kind = .space
                     rows[empty] = tiles(target, kind: kind, [tile])
                 } else {
                     rows.replaceSubrange(empty...empty, with: block)

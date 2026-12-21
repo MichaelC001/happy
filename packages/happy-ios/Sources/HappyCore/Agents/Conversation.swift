@@ -9,7 +9,7 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
     /// The divider under a window read around one message, over the newer
     /// messages still to read (desktop's words).
     public static let newerDividerId = "window:newer"
-    public static let newerMessages = "Newer messages"
+    public static var newerMessages: String { L.native_conversation_newerMessages }
 
     public enum Role: Equatable, Sendable {
         case user, agent
@@ -121,6 +121,31 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
         /// A sidebar Prioritizing proposed (a `sidebar_proposal` artifact),
         /// drawn by the sidebar's own rows and answered where it stands.
         case sidebarProposal(artifactId: String)
+        /// A widget an agent presented (`widget_present`): drawn live as the
+        /// widget is now where the server keeps widgets, else, or once it is
+        /// gone, as the `gen_ui` snapshot it carries (`snapshot`, a `.genUI`).
+        /// `name` as it was presented.
+        indirect case widget(widgetId: String, name: String, snapshot: Piece)
+        /// A Space an agent posted to a channel, as a card that opens it.
+        case space(id: String, title: String)
+    }
+
+    /// The message a channel's message answers, quoted in one line over it.
+    public struct ReplyQuote: Equatable, Sendable {
+        public var messageId: String
+        /// Who wrote it, by user ID; nil when it isn't held here.
+        public var author: String?
+        /// A member's @happy agent wrote it, for `author`.
+        public var byAgent: Bool
+        /// Its words on one line; empty when it isn't held or has none.
+        public var text: String
+
+        public init(messageId: String, author: String?, byAgent: Bool = false, text: String) {
+            self.messageId = messageId
+            self.author = author
+            self.byAgent = byAgent
+            self.text = text
+        }
     }
 
     /// A file of a message still on its way, by its piece's id
@@ -170,6 +195,9 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
     /// The people a person's message mentions, by user ID: their "@Name"
     /// is lit where the transcript knows people (a channel).
     public var mentions: [String] = [] { didSet { revision = 0 } }
+    /// Its writer's `@channel` mentions everyone: lit as a mention, the
+    /// reader's own unless they wrote it.
+    public var mentionsChannel = false { didSet { revision = 0 } }
     /// The message was changed after it was sent: its time says so.
     public var edited = false { didSet { revision = 0 } }
     /// The message was deleted: only a line saying so is left.
@@ -189,6 +217,11 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
     /// which the screen sets where the server keeps them: its ticks say
     /// so. Nil leaves them to `delivery`.
     public var receipt: ReadReceipt? { didSet { revision = 0 } }
+    /// A message a member's @happy agent posted in a channel: the member it
+    /// acts for, by user ID. Drawn as Happy's, "for" them.
+    public var agentOwner: String? { didSet { revision = 0 } }
+    /// The message it answers, quoted over it; a tap goes there.
+    public var replyTo: ReplyQuote? { didSet { revision = 0 } }
 
     /// One emoji's chip: how many, and whether the reader is among them.
     public struct Reaction: Equatable, Sendable {
@@ -239,8 +272,9 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
     public static func == (lhs: ChatItem, rhs: ChatItem) -> Bool {
         if lhs.revision != 0, lhs.revision == rhs.revision { return true }
         return lhs.id == rhs.id && lhs.role == rhs.role && lhs.pieces == rhs.pieces && lhs.delivery == rhs.delivery && lhs.turn == rhs.turn && lhs.time == rhs.time && lhs.author == rhs.author && lhs.madeAt == rhs.madeAt
-            && lhs.mentions == rhs.mentions && lhs.edited == rhs.edited && lhs.deleted == rhs.deleted && lhs.continues == rhs.continues && lhs.endsRun == rhs.endsRun
+            && lhs.mentions == rhs.mentions && lhs.mentionsChannel == rhs.mentionsChannel && lhs.edited == rhs.edited && lhs.deleted == rhs.deleted && lhs.continues == rhs.continues && lhs.endsRun == rhs.endsRun
             && lhs.reactions == rhs.reactions && lhs.reactionsOn == rhs.reactionsOn && lhs.receipt == rhs.receipt
+            && lhs.agentOwner == rhs.agentOwner && lhs.replyTo == rhs.replyTo
     }
 
     /// Stamps unique across the app, so items of two conversations are never
@@ -259,6 +293,11 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
 
     public var text: String {
         pieces.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n\n")
+    }
+
+    /// The widgets it shows, by ID.
+    public var widgetIds: [String] {
+        pieces.compactMap { if case .widget(let widgetId, _, _) = $0 { widgetId } else { nil } }
     }
 
     /// The sidebar proposals it shows, by artifact ID.
@@ -769,7 +808,7 @@ public actor Conversation {
         catch {
             checkpointClaims.removeValue(forKey: "conversation:\(agentId)")
             letHomeAsk()
-            snapshot.error = "Could not open this conversation on this device."; publish(); return
+            snapshot.error = L.native_conversation_couldNotOpenThis; publish(); return
         }
         if let creation {
             // A new task has nothing to read yet: it is shown at once, with
@@ -863,7 +902,7 @@ public actor Conversation {
         creation = nil
         agentId = id
         do { try await checkpointClaim(for: "conversation:\(id)").value }
-        catch { snapshot.error = "Could not open this conversation on this device."; publish(); return }
+        catch { snapshot.error = L.native_conversation_couldNotOpenThis; publish(); return }
         // Typed while the daemon made it: newer than the draft it was made
         // with, which would otherwise take its place on the first read.
         if !draft.synced {
@@ -1750,13 +1789,13 @@ public actor Conversation {
                 outgoingTimes[id] = nil
                 outgoingTools[id] = nil
                 attachmentCleanup.insert(id)
-                snapshot.error = "Could not save this message on this device. Retry when storage is available."
+                snapshot.error = L.native_conversation_couldNotSaveThis
                 publish()
                 return false
             }
         } else if !(await saveConversationNow()) {
             held[id] = nil
-            failed(id, "Could not save this message on this device. Retry when storage is available.")
+            failed(id, L.native_conversation_couldNotSaveThis)
             return false
         }
         // Written here: this chat's notifications are read.
@@ -1785,7 +1824,7 @@ public actor Conversation {
                 try await checkpointClaim(for: "conversation:\(agentId)").value
                 try await persistence.enqueueMessage(queuedMessage(id: id, text: text, pictures: inline))
             }
-            catch { failed(id, "Could not save this message on this device."); return false }
+            catch { failed(id, L.native_conversation_couldNotSaveThis_2); return false }
             publish()
         } else {
             publish()
@@ -1878,7 +1917,7 @@ public actor Conversation {
             let mode = outgoingModes[id]
             Task {
                 do { try await persistence.retryMessage(id, mode: mode) }
-                catch { failed(id, "Could not save this message on this device.") }
+                catch { failed(id, L.native_conversation_couldNotSaveThis_2) }
             }
             return
         }
@@ -1890,13 +1929,13 @@ public actor Conversation {
         if let persistence {
             let send = outgoing[index]
             Task {
-                guard await saveConversationNow() else { failed(id, "Could not save this message on this device."); return }
+                guard await saveConversationNow() else { failed(id, L.native_conversation_couldNotSaveThis_2); return }
                 guard await checkSkill(id) else { return }
                 let payload = queuedMessage(id: id, text: send.text, pictures: send.pictures)
                 do {
                     try await persistence.enqueueMessage(payload)
                     try await persistence.retryMessage(id, mode: payload.mode)
-                } catch { failed(id, "Could not save this message on this device.") }
+                } catch { failed(id, L.native_conversation_couldNotSaveThis_2) }
             }
             return
         }
@@ -1959,7 +1998,7 @@ public actor Conversation {
             defer { delivering.removeValue(forKey: id) }
             do {
                 if let persistence, !(await persistence.deliveryAllowed) { return }
-                guard await saveConversationNow() else { failed(id, "Could not save this message on this device."); return }
+                guard await saveConversationNow() else { failed(id, L.native_conversation_couldNotSaveThis_2); return }
                 // A new task: its conversation exists once the computer has
                 // made it, under the ID the computer gave it. Refused (after
                 // its own retries), the message shows failed, to retry.
@@ -1973,7 +2012,7 @@ public actor Conversation {
                     // starts on, on every device (`ModelPreferences`).
                     if outgoingModes[id] == nil {
                         outgoingModes[id] = try await sendingMode()
-                        guard await saveConversationNow() else { failed(id, "Could not save this message on this device."); return }
+                        guard await saveConversationNow() else { failed(id, L.native_conversation_couldNotSaveThis_2); return }
                     }
                     if !startRecorded, let started = outgoingModes[id] {
                         startRecorded = true
@@ -1993,7 +2032,7 @@ public actor Conversation {
                 if let selected = outgoingModes[id] { mode = selected }
                 else {
                     mode = try await sendingMode(); outgoingModes[id] = mode
-                    guard await saveConversationNow() else { failed(id, "Could not save this message on this device."); return }
+                    guard await saveConversationNow() else { failed(id, L.native_conversation_couldNotSaveThis_2); return }
                 }
                 // The same ID again is the same message: a retry never doubles it.
                 var attempt = 0
@@ -2157,7 +2196,7 @@ public actor Conversation {
             return true
         } catch {
             checkpointClaims.removeValue(forKey: key)
-            snapshot.error = "Could not save this conversation on this device."; return false
+            snapshot.error = L.native_conversation_couldNotSaveThis_3; return false
         }
     }
 
@@ -2207,7 +2246,7 @@ public actor Conversation {
         guard let commands, !commands.contains(where: { $0.name == name && $0.isSkill }) else { return true }
         outgoingTools[id] = nil
         guard await saveConversationNow() else {
-            failed(id, "Could not save this message on this device.")
+            failed(id, L.native_conversation_couldNotSaveThis_2)
             return false
         }
         return true
@@ -3179,8 +3218,10 @@ public actor Conversation {
         if presentation.type == "gen_ui" {
             let pictures = GenUIPicture.list(presentation.images)
             let recorded = name == GenUIMessage.requestSecret ? GenUIRecordedCard(ownerOnly: arguments?["changeOwner"]?.boolValue == true) : nil
-            return [.genUI(toolCallId: id, document: GenUIMessage.document(presentation.document, pictures: Set(pictures.keys)), pictures: pictures, recorded: recorded,
-                           form: presentation.form)]
+            let card = ChatItem.Piece.genUI(toolCallId: id, document: GenUIMessage.document(presentation.document, pictures: Set(pictures.keys)), pictures: pictures,
+                                            recorded: recorded, form: presentation.form)
+            if let widget = presentation.widget, !widget.id.isEmpty { return [.widget(widgetId: widget.id, name: widget.name, snapshot: card)] }
+            return [card]
         }
         if presentation.type == "artifact", let artifactId = presentation.artifactId, presentation.artifactType == "sidebar_proposal" {
             return [.sidebarProposal(artifactId: artifactId)]

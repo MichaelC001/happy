@@ -111,6 +111,9 @@ actor ClusterServer: AgentTransport {
         let twin = MessagingWire.Channel(id: "twin", kind: .dm, name: nil, visibility: .private, dmUserIds: ["steve", "olga", "kirill"], createdBy: "steve", lastSeq: 5, memberCount: 3, version: "preview")
         let jump = MessagingWire.Channel(id: "jump", kind: .channel, name: "media", visibility: .public, createdBy: "steve", lastSeq: 24, memberCount: 4, version: "preview")
         let deck = MessagingWire.Channel(id: "deck", kind: .channel, name: "launch-deck", visibility: .public, createdBy: "olga", lastSeq: 3, memberCount: 3, version: "preview")
+        // `-agents`: members' @happy agents at work, Olga's still thinking.
+        let ask = MessagingWire.Channel(id: "ask", kind: .channel, name: "ask-happy", topic: "Ask your Happy", visibility: .public, createdBy: "steve", lastSeq: 5, memberCount: 3,
+                                        version: "preview", agentsWorking: [.init(agentId: "a-olga", ownerUserId: "olga", since: 1_796_413_800_000, replyToId: "askfive")])
         let bakery = MessagingWire.Channel(id: "bakery", kind: .channel, name: "bakery", topic: "What should we bake next?", visibility: .public, createdBy: "sam", memberCount: 1, version: "preview")
         let items: [MessagingWire.JoinedChannel] = [
             .init(channel: general, membership: .init(role: .admin, notify: .mentions), read: .init(readSeq: 1, lastSeq: 4, unread: 3, mentions: 1)),
@@ -126,6 +129,7 @@ actor ClusterServer: AgentTransport {
             .init(channel: jump, membership: .init(notify: .all), read: .init(readSeq: 24, lastSeq: 24)),
             .init(channel: twin, membership: .init(notify: .all), read: .init(readSeq: 5, lastSeq: 5)),
         ] + (ProcessInfo.processInfo.arguments.contains("-artifacts") ? [.init(channel: deck, membership: .init(notify: .all), read: .init(readSeq: 3, lastSeq: 3))] : [])
+            + (ProcessInfo.processInfo.arguments.contains("-agents") ? [.init(channel: ask, membership: .init(notify: .all), read: .init(readSeq: 5, lastSeq: 5))] : [])
         let people = #"{"id":"steve","name":"Steve"},{"id":"olga","name":"Olga"},{"id":"sam","name":"Sam"},{"id":"kirill","name":"Kirill Dubovitskiy"},{"id":"ada","name":"Ada Lovelace"},{"id":"noor","name":"Noor Haddad"},{"id":"member1","name":"Ines Ortega"},{"id":"member6","name":"Tomas Berg"},{"id":"member2","name":"Mira Chen"},{"id":"member7","name":"Leo Park"},{"id":"member3","name":"Ana Souza"},{"id":"member0","name":"Raj Patel"},{"id":"member5","name":"Eva Novak"}"#
         func json<T: Encodable>(_ value: T) -> String { String(decoding: (try? JSONEncoder().encode(value)) ?? Data(), as: UTF8.self) }
         switch path {
@@ -142,6 +146,8 @@ actor ClusterServer: AgentTransport {
             let parts = path.split(separator: "/")
             guard parts.count >= 4, let item = items.first(where: { $0.id == parts[3] }) else { return nil }
             if parts.count == 4 { return json(item) }
+            // The reader's own agent here (`-agents`).
+            if parts[4] == "agent" { return item.id == "ask" ? #"{"agentId":"a-steve"}"# : #"{"agentId":null}"# }
             if parts[4] == "members" {
                 let members = (["general": ["steve", "olga", "sam"], "humans": ["steve", "kirill", "ada", "noor", "member1"], "trio": ["steve", "olga", "kirill"], "twin": ["steve", "olga", "kirill"]][item.id] ?? ["steve", "olga"])
                     .map { MessagingWire.Member(userId: $0, role: $0 == "steve" ? .admin : .member) }
@@ -171,6 +177,7 @@ actor ClusterServer: AgentTransport {
                 ]
                 case "humans": Self.humans(item.id)
                 case "deck": Self.deck(item.id)
+                case "ask": Self.ask(item.id)
                 case "mine": Self.mine(item.id)
                 case "spec": Self.specimens(item.id)
                 case "jump": Self.jumps(item.id) + jumpPosted
@@ -207,6 +214,31 @@ actor ClusterServer: AgentTransport {
                   createdAt: start + 60_000, version: "preview"),
             .init(id: "deckthree", channelId: channelId, seq: 3, authorUserId: "steve", text: "<happy-artifact id=\"\(ClusterServer.modelArtifact)\"/>",
                   createdAt: start + 120_000, version: "preview"),
+        ]
+    }
+
+    /// #ask-happy (`-agents`): Olga summons her Happy, which answers her in
+    /// Markdown with a quote of her question; the reader summons theirs, which
+    /// answers with a picture, a Gen UI card, the launch notes and a Space;
+    /// Olga asks again and her Happy is still thinking.
+    private static func ask(_ channelId: String) -> [MessagingWire.Message] {
+        let start: Double = 1_796_413_500_000
+        let card = #"{"genuiRender":1,"compiler":"harness","fallback":"Sign-ups this week.","root":"card","elements":{"card":{"type":"box","props":{"role":"card","gap":"blocks"},"children":["title","pic","note","more"]},"title":{"type":"text","props":{"role":"title","spans":[{"text":"Sign-ups this week"}]}},"pic":{"type":"image","props":{"file":"media/0","width":800,"height":500,"thumbhash":"1QcSHQRnh493V4dIh4eXh1h4kJUI","alt":"Sign-ups by day"}},"note":{"type":"text","props":{"spans":[{"text":"412 new teams, up 18% on last week."}]}},"more":{"type":"button","props":{"label":"Break it down by plan","variant":"secondary","action":{"type":"message","text":"Break it down by plan"}}}}}"#
+        let document = (try? JSONDecoder().decode(JSONValue.self, from: Data(card.utf8))) ?? .null
+        return [
+            .init(id: "askone", channelId: channelId, seq: 1, authorUserId: "olga", text: "@happy what did we ship last week?", createdAt: start, version: "preview", summonsHappy: true),
+            .init(id: "asktwo", channelId: channelId, seq: 2, authorUserId: "olga", kind: .agent,
+                  text: "**Last week** the team shipped:\n\n- Calls in channels, with recordings\n- Read receipts in DMs\n- The new composer, with `@` mentions",
+                  createdAt: start + 40_000, version: "preview", agent: .init(agentId: "a-olga", ownerUserId: "olga"), replyToId: "askone"),
+            .init(id: "askthree", channelId: channelId, seq: 3, authorUserId: "steve", text: "@Happy chart this week’s sign-ups and share the launch notes", createdAt: start + 120_000,
+                  version: "preview", summonsHappy: true),
+            .init(id: "askfour", channelId: channelId, seq: 4, authorUserId: "steve", kind: .agent, text: "Here’s this week, and the notes for Friday:",
+                  attachments: [previewFile("photo")], createdAt: start + 180_000, version: "preview", agent: .init(agentId: "a-steve", ownerUserId: "steve"), replyToId: "askthree",
+                  embeds: [.genui(document: document, media: [.init(index: 0, digest: "sha256:chart", width: 800, height: 500)]),
+                           .artifact(id: ClusterServer.notesArtifact, version: nil, title: "Launch notes", artifactKind: "markdown"),
+                           .space(id: "space-board", title: "Launch board")]),
+            .init(id: "askfive", channelId: channelId, seq: 5, authorUserId: "olga", text: "Thanks! @happy and what’s planned for next week?", createdAt: start + 240_000,
+                  version: "preview", summonsHappy: true),
         ]
     }
 
@@ -784,6 +816,7 @@ actor ClusterServer: AgentTransport {
             return ok(answer.body, status: answer.status)
         }
         if let answer = ClusterChat.answer(method, path) { return ok(answer) }
+        if ClusterTeamPlaces.served, method == "GET", let answer = ClusterTeamPlaces.answer(path) { return ok(answer) }
         if servesHomeCards, method == "GET", path == "/v0/home-cards" { return ok(Self.homeCards) }
         if servesHomeCards, method == "GET", path == "/v0/home-cards/images/d1" {
             if ProcessInfo.processInfo.arguments.contains("-slowcardimage") { try? await Task.sleep(for: .seconds(3)) }
@@ -802,7 +835,23 @@ actor ClusterServer: AgentTransport {
             var bootstrap = botKinds ? botsBootstrap : servesCalls ? Self.callsBootstrap : Self.bootstrap
             // `-spaces`: a server with Spaces and Plugins, for the New Tab page's Go to.
             if ProcessInfo.processInfo.arguments.contains("-spaces"), !bootstrap.contains(#""capabilities":{"#) {
-                bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"spaces":true,"plugins":true}}}"#
+                bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"spaces":true,"plugins":true,"privateTasks":true}}}"#
+            }
+            // `-drafttask`: a draft task nobody named yet, as a New Tab not yet sent leaves one.
+            if ProcessInfo.processInfo.arguments.contains("-drafttask") {
+                bootstrap = bootstrap.replacingOccurrences(of: #""tasks":["#, with: #""tasks":[{"id":"d1","draft":true,"ownerUserId":"steve","status":"active","agent":{"id":"d1-agent","workspaceId":"wd","status":"idle"}},"#)
+                    .replacingOccurrences(of: #""taskMemberships":["#, with: #""taskMemberships":[{"taskId":"d1"},"#)
+            }
+            // `-widgets`: the server keeps widgets, for the New Tab page's Go to.
+            if ProcessInfo.processInfo.arguments.contains("-widgets") {
+                bootstrap = bootstrap.replacingOccurrences(of: #""capabilities":{"#, with: #""capabilities":{"widgets":true,"#)
+            }
+            // `-places`: the server keeps a handbook, for the Handbook page.
+            if ClusterTeamPlaces.served {
+                if !bootstrap.contains(#""capabilities":{"#) {
+                    bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true}}}"#
+                }
+                bootstrap = bootstrap.replacingOccurrences(of: #""capabilities":{"#, with: #""capabilities":{"handbook":true,"#)
             }
             guard servesHomeCards else { return ok(bootstrap) }
             // Health says the server offers home cards, as one with them does.
@@ -821,6 +870,7 @@ actor ClusterServer: AgentTransport {
         case ("GET", "/v0/health"):
             let served = ["\"vaults\":true"] + (servesCalls ? ["\"calls\":true"] : []) + (botKinds ? ["\"feed\":true"] : []) + (servesPlugins ? ["\"plugins\":true"] : []) + (servesPipelines ? ["\"pipelines\":true"] : []) + (servesHomeCards ? ["\"homeCards\":true"] : [])
                 + (ProcessInfo.processInfo.arguments.contains("-spaces") ? ["\"spaces\":true"] : [])
+                + (ClusterTeamPlaces.served ? ["\"handbook\":true"] : [])
             return ok(#"{"ready":true,"capabilities":{\#(served.joined(separator: ","))}}"#)
         case ("GET", "/v0/onboarding") where nameless:
             return ok(#"{"completed":false,"steps":{"profile":{"done":true},"chiefOfStaff":{"done":false}},"member":{"completed":false,"steps":{"profile":{"done":\#(profileName != nil)}}}}"#)
@@ -901,6 +951,7 @@ actor ClusterServer: AgentTransport {
             // A Files vault; beside it the flagged Policy vault while it is
             // kept (`-policyvault`) and as deployed before (`-production`).
             let policy = policyVault || production ? #",{"id":"policy","type":"vault","name":"Policy","access":"read","policyVault":true}"# : ""
+            if ClusterTeamPlaces.served { return ok(#"{"surfaces":[{"id":"files","type":"vault","name":"Files","access":"write","defaultVault":true}\#(ClusterTeamPlaces.surfaces)]}"#) }
             return ok(#"{"surfaces":[{"id":"files","type":"vault","name":"Files","access":"write","defaultVault":true}\#(policy)]}"#)
         case ("GET", "/v0/config/instructions") where !production: return ok(Self.document("instructions", instructions))
         case ("GET", "/v0/config/security") where !production: return ok(Self.document("policy", security))
@@ -1074,7 +1125,7 @@ final class ClusterHarness {
     /// composer; `-send` sends; `-go spaces|plugins|automations` taps Go
     /// to. Each writes the stack's screens after to `newtab-stack.txt`.
     private func newTabSteps(chat: ChatViewController, session: Session, navigation: UINavigationController, arguments: [String]) async {
-        let steps = ["-cycle", "-pick", "-query", "-type", "-send", "-go"]
+        let steps = ["-cycle", "-pick", "-query", "-type", "-send", "-go", "-findfocus", "-measure", "-writing"]
         guard steps.contains(where: arguments.contains) else { return }
         try? await Task.sleep(for: .seconds(1.5))
         guard let tab = Self.find(NewTabView.self, in: chat.view) else { return }
@@ -1093,6 +1144,16 @@ final class ClusterHarness {
             }
             lines.append("kinds: " + Set(session.home.allRows.compactMap(\.targetKind)).sorted().joined(separator: ",") + " spaces=\(session.snapshot.references.servesSpaces)")
             try? lines.joined(separator: "\n").write(to: documents.appendingPathComponent("newtab-frames.txt"), atomically: true, encoding: .utf8)
+        }
+        // `-writing`: the composer takes the keyboard and gives it up, twice,
+        // so a recording shows Go to giving way and coming back.
+        if arguments.contains("-writing") {
+            for _ in 0..<2 {
+                chat.card.focus()
+                try? await Task.sleep(for: .seconds(2))
+                chat.view.endEditing(true)
+                try? await Task.sleep(for: .seconds(2))
+            }
         }
         if let words = value("-query", in: arguments) {
             tab.field.text = words
@@ -1117,6 +1178,36 @@ final class ClusterHarness {
             chat.agentInputCardDidChangeText(chat.card)
             try? await Task.sleep(for: .seconds(0.5))
         }
+        if arguments.contains("-findfocus") {
+            tab.field.becomeFirstResponder()
+            try? await Task.sleep(for: .seconds(1))
+        }
+        // `-measure`: every card and the slot on screen, and the header's
+        // parts (the bar, its buttons), to `newtab-measure.txt`, with
+        // whether any of them meet.
+        if arguments.contains("-measure") {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let window = chat.view.window else { return }
+            func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: window) }
+            func shown(_ view: UIView) -> Bool {
+                var node: UIView? = view
+                while let current = node { if current.isHidden || current.alpha == 0 { return false }; node = current.superview }
+                return view.window != nil
+            }
+            var header: [(String, CGRect)] = [("bar", frame(navigation.navigationBar))]
+            for (index, item) in ((chat.navigationItem.rightBarButtonItems ?? []) + (chat.navigationItem.leftBarButtonItems ?? [])).enumerated() {
+                if let custom = item.customView, custom.window != nil { header.append(("item\(index)", frame(custom))) }
+            }
+            var parts: [(String, CGRect)] = []
+            for id in ["new-tab-thread", "new-tab-channel", "new-tab-dm", "new-tab-go-spaces", "new-tab-go-plugins", "new-tab-go-automations", "new-tab-find", "new-tab-list", "new-tab-target"] {
+                if let view = Self.find(id, in: tab), shown(view) { parts.append((id, frame(view))) }
+            }
+            let overlaps = parts.flatMap { part in header.filter { $0.1.intersects(part.1) }.map { "\(part.0)×\($0.0)" } }
+            let lines = header.map { "header \($0.0)=\(NSCoder.string(for: $0.1))" } + parts.map { "\($0.0)=\(NSCoder.string(for: $0.1))" }
+                + ["keyboard=\(chat.card.textView.isFirstResponder ? "composer" : tab.field.isFirstResponder ? "finder" : "down")", "overlaps=\(overlaps.isEmpty ? "none" : overlaps.joined(separator: ","))"]
+            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            try? lines.joined(separator: "\n").write(to: documents.appendingPathComponent("newtab-measure.txt"), atomically: true, encoding: .utf8)
+        }
         if arguments.contains("-send") { tab.onSend?() }
         if let place = value("-go", in: arguments), let go = NewTabView.Place.allCases.first(where: { "\($0)" == place }) { tab.onPlace?(go) }
         if arguments.contains("-send") || arguments.contains("-go") {
@@ -1129,6 +1220,41 @@ final class ClusterHarness {
     private static func find(_ identifier: String, in view: UIView) -> UIView? {
         if view.accessibilityIdentifier == identifier { return view }
         return view.subviews.lazy.compactMap { find(identifier, in: $0) }.first
+    }
+
+    /// From the push of new work to the first frame in which every card's
+    /// art (and new work's own) shows a picture, and the longest main-thread
+    /// frame gap meanwhile; written to the log as `ARTTIMING`.
+    private func artTiming(session: Session, navigation: UINavigationController) async {
+        try? await Task.sleep(for: .seconds(3))
+        for round in 0..<5 {
+            let chat = NewWork.chat(session, task: NewTask(client: session.client))
+            chat.focusesOnOpen = false
+            let start = CACurrentMediaTime()
+            var last = start, longest = 0.0
+            navigation.pushViewController(chat, animated: true)
+            var drawn: Double?
+            while CACurrentMediaTime() - start < 5 {
+                // The main thread checked every few milliseconds: a long gap is a stall.
+                try? await Task.sleep(for: .milliseconds(2))
+                let now = CACurrentMediaTime()
+                longest = max(longest, now - last)
+                last = now
+                let arts = Self.all(in: chat.view).filter { $0.window != nil && ($0 is AnimatedSceneView || $0 is StateSceneView) }
+                let shown = arts.filter { ($0 as? StateSceneView)?.isLoaded ?? ($0.layer.contents != nil) }
+                if !arts.isEmpty, shown.count == arts.count, navigation.transitionCoordinator == nil || drawn == nil {
+                    if drawn == nil { drawn = now - start }
+                    if navigation.transitionCoordinator == nil { break }
+                }
+            }
+            NSLog("ARTTIMING round=%d firstArtMs=%.1f longestGapMs=%.1f", round, (drawn ?? -1) * 1000, longest * 1000)
+            navigation.popViewController(animated: false)
+            try? await Task.sleep(for: .seconds(1.5))
+        }
+    }
+
+    private static func all(in view: UIView) -> [UIView] {
+        view.subviews + view.subviews.flatMap { all(in: $0) }
     }
 
     private static func find<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
@@ -1238,7 +1364,48 @@ final class ClusterHarness {
             let open = arguments.firstIndex(of: "-open").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
             try? await Task.sleep(for: .seconds(1))
             if let steps = value("-steps", in: arguments) { await walk(steps, home: home, window: window, arguments: arguments) }
+            // `-online`: the link as a live one, so titles say what they say then, not "Connecting…".
+            if arguments.contains("-online") { session.link.want(.online) }
             switch open {
+            // `-places -open handbook|handbook:<page>|memory|memory:<entity>|files|files:<vault>`: the team's places,
+            // `-table` Memory's table, `-select <entity>` one picked on its graph (`-zoom <factor>` in on it).
+            case let open? where ["handbook", "memory", "files"].contains(open.split(separator: ":").first.map(String.init) ?? ""):
+                let parts = open.split(separator: ":", maxSplits: 1).map(String.init)
+                switch parts[0] {
+                case "handbook":
+                    let handbook = HandbookViewController(session: session)
+                    navigation.pushViewController(handbook, animated: false)
+                    guard parts.count == 2 else { break }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    handbook.open("page:\(parts[1])")
+                case "memory":
+                    if parts.count == 2 {
+                        navigation.pushViewController(MemoryEntityViewController(session: session, entityId: parts[1]), animated: false)
+                        break
+                    }
+                    let memory = MemoryViewController(session: session)
+                    navigation.pushViewController(memory, animated: false)
+                    if arguments.contains("-table") { memory.show(.table) }
+                    // `-class <id>`: the table of that class.
+                    if let kind = value("-class", in: arguments) {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        memory.pick(kind)
+                    }
+                    if let id = value("-select", in: arguments) {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        memory.graphView.select(id)
+                        if let zoom = value("-zoom", in: arguments).flatMap(Double.init) { memory.graphView.zoomOnSelection(CGFloat(zoom)) }
+                    }
+                default:
+                    let files = FilesViewController(session: session)
+                    navigation.pushViewController(files, animated: false)
+                    guard parts.count == 2 else { break }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    files.open("vault:\(parts[1])")
+                }
+            case "drawer":
+                // The phone's drawer open over home, its places listed.
+                PhoneDrawer.of(navigation)?.open(animated: false)
             case "plugins":
                 let store = PluginsViewController(session: session)
                 navigation.pushViewController(store, animated: false)
@@ -1350,6 +1517,10 @@ final class ClusterHarness {
                 }
             case let open? where open.hasPrefix("channel:") || open == "createchannel":
                 await openMessaging(open, session: session, arguments: arguments) { navigation.setViewControllers([home] + $0, animated: false) }
+            case "newwork" where arguments.contains("-arttiming"):
+                // `-arttiming`: new work pushed from home, five times, each
+                // timed from the push to the frame every card's art is drawn.
+                await artTiming(session: session, navigation: navigation)
             case "newwork":
                 // `-newtab thread|channel|dm`: the New Tab page's Start, as this device remembers it.
                 if let start = value("-newtab", in: arguments).flatMap(NewTab.Start.init(rawValue:)) { NewTab.saveStart(start) }

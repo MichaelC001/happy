@@ -2,9 +2,12 @@ package com.slopus.happy.ui.conversation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,8 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,13 +40,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -64,9 +75,12 @@ import com.slopus.happy.ui.layout.contentMaxWidth
 import com.slopus.happy.ui.messaging.MarkTile
 import com.slopus.happy.ui.theme.HappyTheme
 import com.slopus.happy.ui.theme.happyTextStyle
+import kotlin.math.roundToInt
 
 object NewTabTags {
     const val PANEL = "newTab"
+    /** Start's row of three. */
+    const val START = "newTab.start"
     fun start(start: NewTabStart) = "newTab.start.${start.name}"
     /** Group 2's slot: Go to's cards, or a finder. */
     const val SLOT = "newTab.slot"
@@ -88,7 +102,7 @@ object NewTabTags {
  * which keeps one height whichever is picked, so switching moves nothing.
  */
 object NewTabSpec {
-    /** A card, fixed: its mark, its name, and two lines of what it is (Steve: on phones too). */
+    /** A card, at least: its mark, its name, and two lines of what it is (Steve: on phones too); a larger font makes it taller, never cuts them. */
     val card = 112.dp
     val cardGap = 8.dp
     val cardRadius = 16.dp
@@ -96,8 +110,11 @@ object NewTabSpec {
     val markToName = 6.dp
     /** Between Start's cards and the slot. */
     val groupGap = 12.dp
-    /** The slot's fixed height; a finder's list scrolls inside it. */
-    val slot = 200.dp
+    /**
+     * Go to's two rows of cards, at least: where a finder's room ends too, whichever is picked. A larger
+     * font makes them taller ([NewTabRoom] measures them); a longer finder scrolls on past.
+     */
+    val slot = card * 2 + cardGap
     /** Between new work's block and Start's cards. */
     val blockToCards = 20.dp
     val field = 40.dp
@@ -105,7 +122,32 @@ object NewTabSpec {
     val rowMark = 26.dp
     /** The In: / To: row over the composer, kept whichever is picked so the composer never moves. */
     val target = 44.dp
+    /** The composer at rest with its margins: the least the row leaves it under the bar before giving way. */
+    val composerRoom = 64.dp
+    /** How much of the keyboard's travel a part fades over as the room it needs comes or goes. */
+    val fade = 60.dp
+    /** What a part fading out shrinks to, when animations are on. */
+    const val FADED_SCALE = 0.96f
+    /** Under this a fading part is neither touched nor read out. */
+    const val GONE_ALPHA = 0.1f
+
+    /**
+     * A part's opacity with [clear] room to spare this frame, of the [most] it has as the keyboard
+     * rests at its lower end (the layout's): it fades over [fade] of the keyboard's travel, or over
+     * all of the travel the part has when that is less, so it is never left half there at rest.
+     */
+    fun shown(clear: Int, most: Int, fade: Float): Float =
+        if (most <= 0) 0f else (clear / minOf(fade, most.toFloat())).coerceIn(0f, 1f)
     const val DISABLED_ALPHA = 0.4f
+    /**
+     * Go to's cards stepping back while the composer is open: a critically damped spring (settled in
+     * about 0.25 s, and turned from where it is by a change midway), shrinking to [GO_TO_SCALE] from
+     * their top and sinking [goToDrift] as they fade. With animations off, a plain fade of [GO_TO_FADE_MILLIS].
+     */
+    const val GO_TO_STIFFNESS = 400f
+    const val GO_TO_SCALE = 0.96f
+    val goToDrift = 8.dp
+    const val GO_TO_FADE_MILLIS = 150
     val name = happyTextStyle(fontSize = 13, lineHeight = 16, weight = FontWeight.SemiBold)
     val description = happyTextStyle(fontSize = 12, lineHeight = 15)
     val nameToDescription = 2.dp
@@ -129,9 +171,6 @@ sealed interface NewTabTarget {
     /** A person, their DM opened (or made) as the message is sent. */
     data class Person(val userId: String, override val title: String) : NewTabTarget
 
-    /** A bot: the message goes to its conversation. */
-    data class Bot(val agentId: String, override val title: String) : NewTabTarget
-
     companion object {
         val saver: Saver<NewTabTarget?, List<String>> = Saver(
             save = { target ->
@@ -140,7 +179,6 @@ sealed interface NewTabTarget {
                     is Existing -> listOf("existing", target.channelId, target.title, target.dm.toString())
                     is NewChannel -> listOf("new", target.name)
                     is Person -> listOf("person", target.userId, target.title)
-                    is Bot -> listOf("bot", target.agentId, target.title)
                 }
             },
             restore = { saved ->
@@ -148,7 +186,6 @@ sealed interface NewTabTarget {
                     "existing" -> Existing(saved[1], saved[2], saved[3].toBoolean())
                     "new" -> NewChannel(saved[1])
                     "person" -> Person(saved[1], saved[2])
-                    "bot" -> Bot(saved[1], saved[2])
                     else -> null
                 }
             },
@@ -220,61 +257,269 @@ class NewTabShown(
 }
 
 /** Laid out and kept in place, but neither seen, read out nor touched: another pick's room. */
-fun Modifier.inert(): Modifier = reserved().pointerInput(Unit) {
+fun Modifier.inert(): Modifier = reserved().untouched()
+
+/** Neither read out nor touched, however it is drawn: a part faded all but out. */
+fun Modifier.untouched(): Modifier = clearAndSetSemantics { hideFromAccessibility() }.pointerInput(Unit) {
     awaitPointerEventScope {
-        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach(::press)
+    }
+}
+
+/** Takes a press from what is under it, but not a drag: a swipe over it still takes the keyboard down. */
+private fun press(change: androidx.compose.ui.input.pointer.PointerInputChange) {
+    if (change.pressed != change.previousPressed) change.consume()
+}
+
+/**
+ * The New Tab's room, between the header's measured foot (Back and the
+ * Shared | Private pill included) and the In: / To: row over the composer:
+ * what stands over the cards ([above]: new work's block under its picture,
+ * or the home cards' greeting and stack), then Start's cards (Thread ·
+ * Channel · DM, one picked) and group 2's slot, at least as tall as Go to's
+ * two rows whichever is picked (Go to's six under Thread, a channel's finder
+ * under Channel, a person's under DM). Without Happy Messaging Channel and DM
+ * are dimmed and can't be picked. Picking changes nothing's size or place, and
+ * nothing animates; it puts the cards back at the top of their scroll.
+ *
+ * Start and the slot are one plain scroll, never hidden: while they fit they
+ * stand over the In: row (centred with the block when there is room) and
+ * don't scroll; short of room Start rests under the header's foot and they
+ * scroll together, on up under the clear header to the top of the screen. The keyboard is read each frame as the room is measured,
+ * so the room follows it frame by frame, a swipe's finger too; the block over
+ * the cards fades over the last [NewTabSpec.fade] of the keyboard's travel
+ * before it would reach the header. A drag scrolls the cards first; what is
+ * left of one down past the top takes the keyboard down.
+ * [visible] false fades it out over 0.2 s, as new work's block does.
+ * While [composing], Go to's cards fade back and come again as the composer
+ * closes, keeping their room ([NewTabSlot]).
+ */
+@Composable
+fun NewTabRoom(
+    shown: NewTabShown,
+    keyboard: KeyboardLift,
+    modifier: Modifier = Modifier,
+    visible: Boolean = true,
+    aboveFillsBlock: Boolean = true,
+    headerBottom: () -> Int = { 0 },
+    /** The composer is open (focused, or holding words or pictures): Go to's cards step back ([NewTabSlot]). */
+    composing: Boolean = false,
+    above: @Composable () -> Unit,
+) {
+    val reduceMotion = com.slopus.happy.ui.components.rememberReduceMotion()
+    // Where this room starts in the window, so the header's measured foot can be told in its own terms.
+    var rootTop by remember { mutableIntStateOf(0) }
+    // The header's foot in this room, measured, not assumed: the cards rest under it, and only scroll above it.
+    val ceiling = { height: Int -> (headerBottom() - rootTop).coerceIn(0, height) }
+    val alpha by androidx.compose.animation.core.animateFloatAsState(
+        if (visible) 1f else 0f,
+        if (reduceMotion) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(
+            com.slopus.happy.ui.chat.NewWorkSpec.FADE_MILLIS, easing = androidx.compose.animation.core.FastOutSlowInEasing,
+        ),
+        label = "new tab",
+    )
+    if (!visible && alpha == 0f) return
+    // The block's opacity this frame, written as it is placed: what a touch on it asks.
+    val blockFaded = remember { FloatArray(1) { 1f } }
+    // Whether the block is gone, told back so TalkBack and tests don't find it either (a frame later, and only as it changes).
+    var blockGone by remember { mutableStateOf(false) }
+    // A new pick starts at the top, at once.
+    val scroll = remember(shown.start) { ScrollState(0) }
+    // With Channel or DM picked the block over the cards keeps its room unseen, so switching moves nothing.
+    val blockShown = !shown.sendsElsewhere
+    Layout(
+        contents = listOf(
+            {
+                Box(
+                    (if (blockGone) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (blockFaded[0] < NewTabSpec.GONE_ALPHA) press(it) }
+                            }
+                        }
+                        .then(if (blockShown) Modifier else Modifier.inert()),
+                ) { above() }
+            },
+            {
+                // It starts at the room's top, under the clear header: Start rests under the header's foot, and
+                // what scrolls passes under the header to the top of the screen. A drag scrolls the cards first;
+                // only what is left of one down past the top takes the keyboard down (not imeNestedScroll, which
+                // takes a downward drag before the scroll, and swallows it where it can't move the keyboard).
+                val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+                val hides = remember(ime) { NewTabHidesKeyboard { ime?.hide() } }
+                Column(Modifier.nestedScroll(hides).verticalScroll(scroll)) {
+                    Spacer(Modifier.height(with(androidx.compose.ui.platform.LocalDensity.current) { (headerBottom() - rootTop).coerceAtLeast(0).toDp() }))
+                    NewTabStartRow(shown)
+                    Spacer(Modifier.height(NewTabSpec.groupGap))
+                    NewTabSlot(shown, composing = composing)
+                }
+            },
+            // Start and Go to's cards, only measured: where the cards stand whichever is picked.
+            {
+                Column(Modifier.clearAndSetSemantics {}) {
+                    NewTabStartRow(shown, still = true)
+                    Spacer(Modifier.height(NewTabSpec.groupGap))
+                    NewTabGoToGrid(shown.goTo, still = true)
+                }
+            },
+        ),
+        modifier = modifier.fillMaxSize()
+            .onGloballyPositioned { rootTop = it.positionInRoot().y.roundToInt() }
+            .testTag(NewTabTags.PANEL),
+    ) { (aboveM, cardsM, stillM), constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val cardsWidth = com.slopus.happy.ui.chat.NewWorkSpec.blockWidth(width.toDp()).roundToPx()
+        val margin = com.slopus.happy.ui.chat.NewWorkSpec.margin.roundToPx()
+        val toCards = NewTabSpec.blockToCards.roundToPx()
+        val fade = NewTabSpec.fade.roundToPx().toFloat()
+        val top = ceiling(height)
+        // The In: / To: row's room at the foot, under Thread empty, which only the scroll runs on over.
+        val row = NewTabSpec.target.roundToPx()
+        // The row's top this frame: the keyboard on its way draws it higher than it was laid out.
+        val room = height - keyboard.lift - row
+        val foot = room - margin
+        val block = aboveM.single().measure(if (aboveFillsBlock) Constraints.fixedWidth(cardsWidth) else Constraints(maxWidth = width))
+        // Start and Go to's cards stand the same whichever is picked: a finder fills from Start down, scrolling past.
+        val still = stillM.single().measure(Constraints.fixedWidth(cardsWidth)).height
+        val whole = block.height + toCards + still
+        // Centred while there is room, else 12 over the In: row.
+        val bottom = minOf((top + room + whole) / 2, foot)
+        val cardsTop = maxOf(bottom - still, top)
+        // The scroll's own top room is the header's: it is placed that much higher, from the room's top when short of room.
+        val head = (headerBottom() - rootTop).coerceAtLeast(0)
+        // Short of room under Thread, the scroll runs on over the In: row's empty room too: what it shows
+        // first (Start at the top) stays where it is whichever is picked.
+        val spare = if (shown.sendsElsewhere || still <= foot - cardsTop) 0 else row
+        val cards = cardsM.single().measure(Constraints(cardsWidth, cardsWidth, 0, (foot - cardsTop + head + spare).coerceAtLeast(0)))
+        layout(width, height) {
+            val blockAlpha = NewTabSpec.shown(foot - top - margin - whole, height - row - margin - top - margin - whole, fade)
+            blockFaded[0] = blockAlpha
+            block.placeWithLayer((width - block.width) / 2, cardsTop - toCards - block.height) {
+                this.alpha = alpha * blockAlpha
+                if (!reduceMotion) {
+                    val scale = NewTabSpec.FADED_SCALE + (1f - NewTabSpec.FADED_SCALE) * blockAlpha
+                    scaleX = scale
+                    scaleY = scale
+                }
+            }
+            cards.placeWithLayer((width - cardsWidth) / 2, cardsTop - head) { this.alpha = alpha }
+            val gone = blockAlpha < NewTabSpec.GONE_ALPHA
+            if (gone != blockGone) blockGone = gone
+        }
+    }
+}
+
+/** What is left of a drag or fling down past the top of the cards [hide]s the keyboard. */
+private class NewTabHidesKeyboard(private val hide: () -> Unit) : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+    override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+        if (available.y > 0f && source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) hide()
+        return androidx.compose.ui.geometry.Offset.Zero
+    }
+}
+
+/** Start's three cards in one row: Thread, Channel, DM, the one picked lit. */
+@Composable
+fun NewTabStartRow(shown: NewTabShown, modifier: Modifier = Modifier, still: Boolean = false) {
+    // As tall as the tallest card: a larger font gives a description a third line on all three alike.
+    Row(modifier.fillMaxWidth().height(IntrinsicSize.Min).then(if (still) Modifier else Modifier.testTag(NewTabTags.START)), horizontalArrangement = Arrangement.spacedBy(NewTabSpec.cardGap)) {
+        for (start in NewTabStart.entries) {
+            val enabled = start == NewTabStart.Thread || shown.messaging
+            NewTabCard(
+                label = stringResource(start.label),
+                description = stringResource(start.description),
+                animation = start.animation,
+                selected = shown.start == start,
+                enabled = enabled,
+                onClick = { shown.onStart(start) },
+                tag = if (still) "" else NewTabTags.start(start),
+                modifier = Modifier.weight(1f),
+                still = still,
+            )
+        }
     }
 }
 
 /**
- * Start's cards (Thread · Channel · DM, one picked) over group 2's slot
- * ([NewTabSpec.slot] high whichever is picked): Go to's Spaces, Plugins and
- * Automations under Thread, a channel's finder under Channel, a person's
- * under DM. Without Happy Messaging Channel and DM are dimmed and can't be
- * picked. Picking changes nothing's size or place, and nothing animates.
+ * Group 2's slot: Go to's cards, or a finder. The cards stand where Go to's
+ * would whichever is picked ([NewTabRoom]), so switching moves nothing; a
+ * finder longer than Go to's cards scrolls on with the page. While
+ * [composing] Go to's cards step back ([NewTabGoToFade]).
  */
 @Composable
-fun NewTabCards(shown: NewTabShown, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().testTag(NewTabTags.PANEL)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NewTabSpec.cardGap)) {
-            for (start in NewTabStart.entries) {
-                val enabled = start == NewTabStart.Thread || shown.messaging
-                NewTabCard(
-                    label = stringResource(start.label),
-                    description = stringResource(start.description),
-                    animation = start.animation,
-                    selected = shown.start == start,
-                    enabled = enabled,
-                    onClick = { shown.onStart(start) },
-                    tag = NewTabTags.start(start),
-                    modifier = Modifier.weight(1f),
-                )
-            }
+fun NewTabSlot(shown: NewTabShown, modifier: Modifier = Modifier, composing: Boolean = false) {
+    Box(modifier.fillMaxWidth().testTag(NewTabTags.SLOT)) {
+        when (shown.start) {
+            NewTabStart.Thread -> NewTabGoToFade(hidden = composing) { NewTabGoToGrid(shown.goTo) }
+            NewTabStart.Channel -> NewTabFinderView(shown.channels, shown.target, shown.onTarget, key = "channel")
+            NewTabStart.Dm -> NewTabFinderView(shown.dms, shown.target, shown.onTarget, key = "dm")
         }
-        Spacer(Modifier.height(NewTabSpec.groupGap))
-        Box(Modifier.fillMaxWidth().height(NewTabSpec.slot).testTag(NewTabTags.SLOT)) {
-            when (shown.start) {
-                NewTabStart.Thread -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NewTabSpec.cardGap)) {
-                    for (place in shown.goTo) {
-                        NewTabCard(
-                            label = place.label,
-                            description = place.description,
-                            animation = place.animation,
-                            selected = false,
-                            enabled = place.enabled,
-                            onClick = place.onOpen,
-                            tag = NewTabTags.goTo(place.key),
-                            modifier = Modifier.weight(1f),
-                            role = Role.Button,
-                        )
-                    }
+    }
+}
+
+/**
+ * Go to's cards while the composer is open (Steve): they fade out, shrinking
+ * a little from their top and sinking a little, and come back the same way
+ * as it closes and empties. It is drawn, never laid out: their room stays, so
+ * Start, the block and the composer don't move. One spring
+ * ([NewTabSpec.GO_TO_STIFFNESS]) carries it both ways, so a tap away midway
+ * turns it back from where it is. [hidden] they are neither touched nor read
+ * out at once. With animations off, only a short fade.
+ */
+@Composable
+private fun NewTabGoToFade(hidden: Boolean, content: @Composable () -> Unit) {
+    val reduceMotion = com.slopus.happy.ui.components.rememberReduceMotion()
+    val shown = androidx.compose.animation.core.animateFloatAsState(
+        if (hidden) 0f else 1f,
+        if (reduceMotion) androidx.compose.animation.core.tween(NewTabSpec.GO_TO_FADE_MILLIS)
+        else androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = NewTabSpec.GO_TO_STIFFNESS),
+        label = "go to",
+    )
+    val drift = with(androidx.compose.ui.platform.LocalDensity.current) { NewTabSpec.goToDrift.toPx() }
+    Box(
+        Modifier
+            .graphicsLayer {
+                val t = shown.value
+                alpha = t
+                if (!reduceMotion) {
+                    val scale = NewTabSpec.GO_TO_SCALE + (1f - NewTabSpec.GO_TO_SCALE) * t
+                    scaleX = scale
+                    scaleY = scale
+                    translationY = drift * (1f - t)
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
                 }
-                NewTabStart.Channel -> NewTabFinderView(shown.channels, shown.target, shown.onTarget, key = "channel")
-                NewTabStart.Dm -> NewTabFinderView(shown.dms, shown.target, shown.onTarget, key = "dm")
+            }
+            .then(if (hidden) Modifier.untouched() else Modifier),
+    ) { content() }
+}
+
+/** Go to's cards in rows of three, each row as tall as its tallest card. [still] only measures them. */
+@Composable
+private fun NewTabGoToGrid(goTo: List<NewTabGoTo>, still: Boolean = false) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(NewTabSpec.cardGap)) {
+        for (row in goTo.chunked(GO_TO_ROW)) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(NewTabSpec.cardGap)) {
+                for (place in row) {
+                    NewTabCard(
+                        label = place.label,
+                        description = place.description,
+                        animation = place.animation,
+                        selected = false,
+                        enabled = place.enabled,
+                        onClick = place.onOpen,
+                        tag = if (still) "" else NewTabTags.goTo(place.key),
+                        modifier = Modifier.weight(1f),
+                        role = Role.Button,
+                        still = still,
+                    )
+                }
+                repeat(GO_TO_ROW - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
 }
+
+private const val GO_TO_ROW = 3
 
 private val NewTabStart.label: Int
     get() = when (this) {
@@ -325,6 +570,8 @@ private fun NewTabCard(
     tag: String,
     modifier: Modifier = Modifier,
     role: Role = Role.Tab,
+    /** Only measured, never shown: no picture to play. */
+    still: Boolean = false,
 ) {
     val colors = HappyTheme.colors
     val shape = RoundedCornerShape(NewTabSpec.cardRadius)
@@ -333,7 +580,8 @@ private fun NewTabCard(
     Column(
         modifier
             .testTag(tag)
-            .height(NewTabSpec.card)
+            .heightIn(min = NewTabSpec.card)
+            .fillMaxHeight()
             .clip(shape)
             .background(if (selected) colors.surfaceSelected else colors.surfaceHigh)
             .border(if (selected) 1.5.dp else 1.dp, if (selected) colors.text else colors.divider, shape)
@@ -346,29 +594,29 @@ private fun NewTabCard(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        NewTabAnimated(animation, plays, NewTabSpec.cardMark)
+        if (still) Spacer(Modifier.size(NewTabSpec.cardMark)) else NewTabAnimated(animation, plays, NewTabSpec.cardMark)
         Spacer(Modifier.height(NewTabSpec.markToName))
         Text(label, style = NewTabSpec.name, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         Spacer(Modifier.height(NewTabSpec.nameToDescription))
         Text(
             description, style = NewTabSpec.description, color = colors.textSecondary,
-            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            minLines = 2, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
         )
     }
 }
 
 /**
- * A finder filling the slot: its field ([NewTabSpec.field]), then a list
- * that scrolls inside the slot. Empty, it is the new row and "Recent";
- * typed, the rows whose name holds the words, led by "Create #name" where
- * [NewTabFinder.create] makes one of a name no row has exactly. A row
- * picked is what the In: or To: row holds, marked with a check.
+ * A finder in the slot: its field ([NewTabSpec.field]), then its rows, part
+ * of the page's one scroll. Empty, it is the new row and "Recent"; typed, the
+ * rows whose name holds the words, led by "Create #name" where
+ * [NewTabFinder.create] makes one of a name no row has exactly. A row picked
+ * is what the In: or To: row holds, marked with a check.
  */
 @Composable
 private fun NewTabFinderView(finder: NewTabFinder, target: NewTabTarget?, onPick: (NewTabTarget) -> Unit, key: String) {
     val colors = HappyTheme.colors
     var query by rememberSaveable(key) { mutableStateOf("") }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().height(NewTabSpec.field).clip(CircleShape).background(colors.input.background).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -399,33 +647,31 @@ private fun NewTabFinderView(finder: NewTabFinder, target: NewTabTarget?, onPick
             if (words.isEmpty()) null
             else finder.create?.invoke(words)?.takeIf { new -> matches.none { it.title.equals(new.title, ignoreCase = true) } }
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            if (words.isEmpty()) {
-                if (finder.newLabel != null && finder.onNew != null) item(key = "new") {
-                    FinderRow(finder.newLabel, picked = false, tag = NewTabTags.NEW, onClick = finder.onNew) {
-                        TileMark(Ionicon.Add, RowTile.Gray, NewTabSpec.rowMark)
-                    }
+        if (words.isEmpty()) {
+            if (finder.newLabel != null && finder.onNew != null) {
+                FinderRow(finder.newLabel, picked = false, tag = NewTabTags.NEW, onClick = finder.onNew) {
+                    TileMark(Ionicon.Add, RowTile.Gray, NewTabSpec.rowMark)
                 }
-                if (finder.recent.isNotEmpty()) item(key = "recent") {
-                    Text(
-                        stringResource(R.string.pins_recent),
-                        style = NewTabSpec.heading,
-                        color = colors.textSecondary,
-                        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, bottom = 4.dp).semantics { heading() }.testTag(NewTabTags.RECENT),
-                    )
+            }
+            if (finder.recent.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.pins_recent),
+                    style = NewTabSpec.heading,
+                    color = colors.textSecondary,
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, bottom = 4.dp).semantics { heading() }.testTag(NewTabTags.RECENT),
+                )
+            }
+            for (item in finder.recent) key(item.key) {
+                FinderRow(item.title, picked = item.target == target, tag = NewTabTags.item(item.key), onClick = { onPick(item.target) }, mark = item.mark)
+            }
+        } else {
+            if (made != null) {
+                FinderRow(stringResource(R.string.new_tab_create_channel, (made as? NewTabTarget.NewChannel)?.name ?: made.title), picked = made == target, tag = NewTabTags.CREATE, onClick = { onPick(made) }) {
+                    TileMark(Ionicon.Add, RowTile.Gray, NewTabSpec.rowMark)
                 }
-                items(finder.recent, key = { it.key }) { item ->
-                    FinderRow(item.title, picked = item.target == target, tag = NewTabTags.item(item.key), onClick = { onPick(item.target) }, mark = item.mark)
-                }
-            } else {
-                if (made != null) item(key = "create") {
-                    FinderRow(stringResource(R.string.new_tab_create_channel, (made as? NewTabTarget.NewChannel)?.name ?: made.title), picked = made == target, tag = NewTabTags.CREATE, onClick = { onPick(made) }) {
-                        TileMark(Ionicon.Add, RowTile.Gray, NewTabSpec.rowMark)
-                    }
-                }
-                items(matches, key = { it.key }) { item ->
-                    FinderRow(item.title, picked = item.target == target, tag = NewTabTags.item(item.key), onClick = { onPick(item.target) }, mark = item.mark)
-                }
+            }
+            for (item in matches) key(item.key) {
+                FinderRow(item.title, picked = item.target == target, tag = NewTabTags.item(item.key), onClick = { onPick(item.target) }, mark = item.mark)
             }
         }
     }

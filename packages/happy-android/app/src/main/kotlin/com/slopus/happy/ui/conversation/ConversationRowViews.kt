@@ -4,6 +4,7 @@ import com.slopus.happy.analytics.Analytics
 import com.slopus.happy.analytics.AnalyticsEvent
 import com.slopus.happy.analytics.FailureAction
 import com.slopus.happy.analytics.FailureKind
+import com.slopus.happy.model.settings.ModeOptions
 import com.slopus.happy.ui.genui.GenUiInline
 import com.slopus.happy.ui.artifacts.artifactCardDetail
 import com.slopus.happy.ui.artifacts.ArtifactSlot
@@ -228,6 +229,10 @@ class ConversationRowActions(
     val messageExtras: @Composable (messageId: String, own: Boolean) -> com.slopus.happy.ui.chat.LiftExtras? = { _, _ -> null },
     /** What a message's reaction chips do; null where they are only shown. */
     val reactions: ReactionActions? = null,
+    /** Brings the message a reply quotes on screen, by its ID; null where nothing does. */
+    val onOpenReply: ((String) -> Unit)? = null,
+    /** A messaging file by its digest, whole: the pictures of a Gen UI card an agent posted in a channel. */
+    val loadDigest: (suspend (String) -> ByteArray)? = null,
 )
 
 /** A held tile's menu ([MediaExportMenu]): what does the actions, and how the file behind a viewer key is staged. */
@@ -360,10 +365,12 @@ private fun RowBody(row: ConversationRow, bubble: BubblePalette, actions: Conver
             }
             is ConversationRow.Media -> ToolResult(row.tool, actions, content) { MediaRow(row, actions, it) }
             // Reply content, not a tool's result: no call line above it, and nothing opens it elsewhere.
-            is ConversationRow.GenUi -> com.slopus.happy.ui.genui.GenUiMessageBlock(
-                row.key, row.document, actions.genUi, content.padding(vertical = ConversationRowSpec.marginVertical),
-                callId = row.tool.id, pictures = row.pictures, recorded = row.recorded, ownerOnly = row.ownerOnly, loadMedia = actions.loadMedia, form = row.form,
-            )
+            is ConversationRow.GenUi -> com.slopus.happy.ui.widgets.PresentedOrSnapshot(row.widget, content.padding(vertical = ConversationRowSpec.marginVertical)) { modifier ->
+                com.slopus.happy.ui.genui.GenUiMessageBlock(
+                    row.key, row.document, actions.genUi, modifier,
+                    callId = row.tool.id, pictures = row.pictures, recorded = row.recorded, ownerOnly = row.ownerOnly, loadMedia = actions.loadMedia, form = row.form,
+                )
+            }
             // Only ever its card, whatever display it asks for, and alone: its call is a step of the turn's work.
             is ConversationRow.Artifact -> ArtifactCard(row, actions, content)
             is ConversationRow.Collaborator -> CollaboratorProse(row, actions.legacy, content)
@@ -482,7 +489,7 @@ private fun changeText(change: ConfigurationChange): String {
         ConfigurationChange.Field.Model -> stringResource(R.string.conversation_change_model, before.orEmpty(), after.orEmpty())
         ConfigurationChange.Field.Account -> if (before != null && after != null) stringResource(R.string.conversation_change_account, before, after) else stringResource(R.string.conversation_change_account_changed)
         ConfigurationChange.Field.Provider -> stringResource(R.string.conversation_change_provider, before.orEmpty(), after.orEmpty())
-        ConfigurationChange.Field.Effort -> stringResource(R.string.conversation_change_effort, before.orEmpty(), after.orEmpty())
+        ConfigurationChange.Field.Effort -> stringResource(R.string.conversation_change_effort, effortName(before), effortName(after))
         ConfigurationChange.Field.Permissions -> stringResource(R.string.conversation_change_permissions, permissionName(before), permissionName(after))
         ConfigurationChange.Field.Speed -> stringResource(R.string.conversation_change_speed, speedName(before), speedName(after))
     }
@@ -491,6 +498,13 @@ private fun changeText(change: ConfigurationChange): String {
 @Composable
 private fun permissionName(mode: String?): String =
     stringResource(if (mode == HappyAgentPermission.FULL_ACCESS) R.string.conversation_permission_full_access else R.string.conversation_permission_auto)
+
+/** An effort level in the person's language; a level the app doesn't know, as written. */
+@Composable
+private fun effortName(key: String?): String {
+    val id = ModeOptions.EFFORT_NAMES[key] ?: return key.orEmpty()
+    return stringResource(id)
+}
 
 /** A tier's label, else none is Default and `fast` is Fast, else the tier as written. */
 @Composable
@@ -571,15 +585,19 @@ private fun UserRow(row: ConversationRow.User, own: BubblePalette, actions: Conv
     val docs = if (person == null) emptyList() else row.files.filter { !it.item.isVisual }
     val visual = if (person == null) emptyList() else row.files.filter { it.item.isVisual }
     // A refused one keeps a bubble to say so and be sent again.
-    val mediaOnly = person != null && !person.deleted && !failed && row.text.isEmpty() && docs.isEmpty() && (visual.isNotEmpty() || row.pictures.isNotEmpty())
+    val mediaOnly = person != null && !person.deleted && !failed && row.text.isEmpty() && docs.isEmpty() && row.reply == null && row.embeds == null &&
+        (visual.isNotEmpty() || row.pictures.isNotEmpty())
     val named = person != null && person.faced && person.startsGroup
     val colors = HappyTheme.colors
+    val agent = person?.agent
+    val embeds = row.embeds?.takeUnless { person?.deleted == true }
     // A bubble between people is a share of the column wide: this row tells the typesetter the column ([ProseKind.reportsColumn]).
     val typesetter = Typesetter.of(LocalContext.current)
     val geometry = rememberProseGeometry(typesetter)
     val density = LocalDensity.current
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    val nameColor = if (person != null) PersonColors.of(person.id, colors.dark) else colors.text
+    // Every member's Happy wears one colour: it is told apart by whom it is for.
+    val nameColor = if (person != null) PersonColors.of(if (agent != null) com.slopus.happy.messaging.HappyAgent.COLOR_KEY else person.id, colors.dark) else colors.text
     val peer = person?.let {
         PeerBubble(
             name = it.name.takeIf { named },
@@ -594,14 +612,15 @@ private fun UserRow(row: ConversationRow.User, own: BubblePalette, actions: Conv
             edited = it.edited,
             deleted = it.deleted,
             mediaOnly = mediaOnly,
-            onOpen = if (it.own) null else actions.onOpenPerson?.let { open -> { open(it.id) } },
+            onOpen = if (it.own || agent != null) null else actions.onOpenPerson?.let { open -> { open(it.id) } },
+            note = agent?.let { a -> stringResource(R.string.messaging_agent_for, a.ownerName) },
         )
     }
     // Past its first lines it is cut, and a tap on the bubble opens it or cuts it back ([UserFold]).
     val prose = if (row.text.isNotEmpty()) rememberProse(ProseSource(row.key, row.proseKind, row.text, row.blocks)) else null
     val cut = remember(prose) { prose?.cut(UserFold.FOLD_LINES) }
     val toggle = stringResource(if (row.opened) R.string.machine_launcher_show_less else R.string.conversation_show_full)
-    if (row.text.isNotEmpty() || failed || person?.deleted == true || person != null && media) {
+    if (row.text.isNotEmpty() || failed || person?.deleted == true || person != null && (media || embeds != null || row.reply != null)) {
         val rowTag = Modifier.testTag("channel.message.${row.messageId}").layout { measurable, constraints ->
             if (constraints.hasBoundedWidth) typesetter.reportColumn(constraints.maxWidth, density, rtl)
             val placeable = measurable.measure(constraints)
@@ -617,13 +636,14 @@ private fun UserRow(row: ConversationRow.User, own: BubblePalette, actions: Conv
                 onRetry = if (failed) ({ actions.legacy.onRetry(row.messageId) }) else null,
                 onDiscard = if (failed) ({ actions.legacy.onDiscard(row.messageId) }) else null,
                 attachments = when {
-                    !media -> null
+                    !media && embeds?.cards.isNullOrEmpty() -> null
                     mediaOnly -> { {
                         val time = peerTime(rememberMessageTime(row.createdAt), peer)
                         PeerMediaBubble(
                             name = peer?.name,
                             nameColor = nameColor,
                             onOpenName = peer?.onOpen,
+                            nameNote = peer?.note,
                             bubble = bubble,
                             shape = peer?.shape ?: androidx.compose.foundation.shape.RoundedCornerShape(PeerSpec.radius),
                             modifier = Modifier.peerWidth(peer?.maxWidth ?: Int.MAX_VALUE),
@@ -632,18 +652,35 @@ private fun UserRow(row: ConversationRow.User, own: BubblePalette, actions: Conv
                             },
                         ) { CompositionLocalProvider(LocalMediaBare provides true) { photos(row, actions, true) } }
                     } }
-                    visual.isEmpty() && row.pictures.isEmpty() -> null
-                    else -> { { Box(Modifier.padding(top = PeerSpec.attachmentsGap).peerWidth(peer?.maxWidth ?: Int.MAX_VALUE)) { photos(row, actions, false) } } }
+                    visual.isEmpty() && row.pictures.isEmpty() && embeds?.cards.isNullOrEmpty() -> null
+                    else -> { {
+                        if (visual.isNotEmpty() || row.pictures.isNotEmpty()) {
+                            Box(Modifier.padding(top = PeerSpec.attachmentsGap).peerWidth(peer?.maxWidth ?: Int.MAX_VALUE)) { photos(row, actions, false) }
+                        }
+                        // An agent's Gen UI cards, display-only, under its words and pictures.
+                        embeds?.cards?.forEach { card ->
+                            EmbeddedGenUiCard(card, peerBubblePalette(colors).background, actions.loadDigest, Modifier.padding(top = MessageEmbedSpec.cardGap))
+                        }
+                    } }
                 },
-                cards = if (docs.isEmpty() || person?.deleted == true) null else {
-                    { Column { docs.forEach { ref -> PresentedFile(ref, actions, bare = true) } } }
+                cards = if ((docs.isEmpty() && row.reply == null) || person?.deleted == true) null else {
+                    {
+                        Column {
+                            // The quoted author's own colour; white on the reader's own filled bubble.
+                            row.reply?.let { quote ->
+                                val accent = if (person?.own != false) Color.White else quote.colorKey?.let { PersonColors.of(it, colors.dark) } ?: nameColor
+                                ReplyQuoteLine(quote, accent, actions.onOpenReply)
+                            }
+                            docs.forEach { ref -> PresentedFile(ref, actions, bare = true) }
+                        }
+                    }
                 },
                 onTap = if (cut != null) ({ actions.onToggleMessage(row.key) }) else null,
                 tapLabel = toggle,
                 body = if (prose != null) { _ -> CompositionLocalProvider(LocalLinkGround provides bubble.background) { UserProse(row, prose, cut, actions.legacy) } } else null,
                 menuExtras = if (person != null) actions.personMenu(row) else emptyList(),
                 peer = peer,
-                closing = row.artifact?.let { artifact -> { ArtifactLinkCard(artifact, actions) } },
+                closing = closingCards(row.artifact, embeds, actions),
             )
         }
     } else if (media) {
@@ -652,6 +689,23 @@ private fun UserRow(row: ConversationRow.User, own: BubblePalette, actions: Conv
                 .fillMaxWidth()
                 .padding(horizontal = ConversationRowSpec.marginHorizontal, vertical = ConversationRowSpec.marginVertical),
         ) { photos(row, actions, false) }
+    }
+}
+
+/**
+ * What closes a bubble under its words: the artifact its words name, then
+ * each artifact and Space an agent posted, [MessageEmbedSpec.cardGap] apart;
+ * null for none.
+ */
+private fun closingCards(named: ConversationRow.Artifact?, embeds: ConversationRow.Embeds?, actions: ConversationRowActions): (@Composable () -> Unit)? {
+    val artifacts = listOfNotNull(named) + embeds?.artifacts.orEmpty()
+    val spaces = embeds?.spaces.orEmpty()
+    if (artifacts.isEmpty() && spaces.isEmpty()) return null
+    return {
+        Column(verticalArrangement = Arrangement.spacedBy(MessageEmbedSpec.cardGap)) {
+            artifacts.forEach { ArtifactLinkCard(it, actions) }
+            spaces.forEach { SpaceLinkCard(it, actions.onOpenSpace) }
+        }
     }
 }
 

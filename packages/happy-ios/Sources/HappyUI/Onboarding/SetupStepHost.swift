@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import HappyCore
+import HappyWire
 import UIKit
 
 /// Does the onboarding chat's setup steps for its cards, on the server the
@@ -237,22 +238,29 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
         }
     }
 
-    /// The scanner over the chat. The colorful H a new Happy Desktop shows
-    /// is its sign-in request: the person approves it for this server, and
-    /// the card then waits until the server sees the computer (the gate
-    /// turns done when Desktop has signed in and paired). Any other code
-    /// goes where every scan sends it.
+    /// The scanner over the chat. The colorful H a new Happy Desktop shows,
+    /// or its QR code (`#1/sign-in?`), is its sign-in request: the person
+    /// approves it for this server, and the card then waits until the
+    /// server sees the computer (the gate turns done when Desktop has
+    /// signed in and paired). Any other code goes where every scan sends it.
     private func scan(from screen: UIViewController, key: String) async {
         begin(key)
         guard let reading = await HappyScan.read(from: screen) else { return end(key) }
-        guard case .request(let link) = reading else {
+        // Either form is this server's: every scan's own route would approve
+        // it for the server open behind the chat, an older one of the account's.
+        let request: SignInRequestLink? = switch reading {
+        case .request(let link): link
+        case .text(let text): if case .signInRequest(let link) = HappyCode(text) { link } else { nil }
+        }
+        guard let link = request else {
             _ = await HappyScan.open(reading, intent: .addAccount, context: context, on: screen)
             await read()
             return end(key)
         }
         // The grant is the chat's computer step: its handoff makes Happy Desktop open the
-        // server and join it as a computer, which is what turns the gate done.
-        let flow = ComputerSignInViewController.flow(link, connection: connection, context: context, intent: .pair)
+        // server and join it as a computer, which is what turns the gate done. The chat's
+        // server is signed in but not opened, so the approval holds while another is open.
+        let flow = ComputerSignInViewController.flow(link, connection: connection, context: context, intent: .pair, whileActive: false)
         guard let approval = flow.viewControllers.first as? ComputerSignInViewController else { return end(key) }
         var presenter = screen
         while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }

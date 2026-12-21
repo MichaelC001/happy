@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -39,6 +40,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +50,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -129,8 +135,6 @@ object ConversationScreenTags {
     const val MENU_PIN = "conversation.menu.pin"
     const val OLDER_FAILED = "conversation.older.failed"
     const val OLDER_RETRY = "conversation.older.retry"
-    const val COMPOSE = "conversation.header.compose"
-    const val COMPOSE_ICON = "conversation.header.compose.icon"
     /** The fade behind the dock. */
     const val FADE = "conversation.fade"
 
@@ -147,8 +151,6 @@ object ConversationScreenTags {
 
 class ConversationScreenActions(
     val onBack: () -> Unit = {},
-    /** A new empty chat in place of this one. */
-    val onCompose: () -> Unit = {},
     /** The chat's details; only once the chat exists. */
     val onDetails: () -> Unit = {},
     val onDraftChange: (String) -> Unit = {},
@@ -255,8 +257,6 @@ fun ConversationScreen(
     opensAttach: Boolean = false,
     /** The person's role on the team lets them write here; false puts a line saying so in the composer's place. */
     roleCanSend: Boolean = true,
-    /** The person's role starts new work: the header's compose shows. */
-    roleCanCompose: Boolean = true,
     /** Where the reader left this conversation, to open there again; null keeps nothing. */
     place: TranscriptPlace? = null,
     /** Who else is on the chat, at the head of the bar's actions ([com.slopus.happy.ui.viewers.ViewersSlot]). */
@@ -412,6 +412,10 @@ fun ConversationScreen(
     // The New Tab's cards and row, while the page is still new work; they go as its block does.
     val tab = newTab?.takeIf { state.newWork != null }
     val tabScope = rememberCoroutineScope()
+    // The room under the bar, for whether the In: / To: row fits over the composer with the keyboard up.
+    var screenHeight by remember { mutableIntStateOf(0) }
+    var headerBottom by remember { mutableIntStateOf(0) }
+    val headerFoot = remember { { headerBottom } }
     val sendTab: () -> Unit = {
         val shown = tab
         if (shown != null && !shown.sending) tabScope.launch {
@@ -430,6 +434,8 @@ fun ConversationScreen(
     val dockHeight = with(LocalDensity.current) { dock.toDp() }
     // Return in new work's name: on to the composer.
     var nameReturns by remember { mutableIntStateOf(0) }
+    // The composer open (focused, or holding words or pictures): the New Tab's Go to cards step back.
+    var composerOpen by remember { mutableStateOf(false) }
     val phase = when {
         !state.loaded -> TranscriptPhase.Loading
         state.error != null && state.rows.isEmpty() -> TranscriptPhase.Failed
@@ -458,6 +464,8 @@ fun ConversationScreen(
                 source = glass,
                 // Only the transcript runs under the bar; the other states are held below the bar's foot.
                 feathered = phase == TranscriptPhase.Rows,
+                // The New Tab's cards scroll on under a clear header, to the top of the screen ([NewTabRoom]).
+                clear = tab != null && phase != TranscriptPhase.Rows,
                 bar = {
                     // One status line, under the title and nowhere else: the
                     // link while it isn't live, otherwise what the agent
@@ -478,14 +486,19 @@ fun ConversationScreen(
                     // While work runs (not on a question) the title and the status shimmer, as desktop's busy
                     // tab and working line do; both keep their colours, with the sheen wiping through.
                     val running = activityShimmers(state.activity)
-                    Column {
+                    // The header's foot in the window, Back, the Shared | Private pill and what is pinned under them
+                    // included, measured as it is laid out: the New Tab never draws above it.
+                    Column(Modifier.onGloballyPositioned { headerBottom = it.boundsInRoot().bottom.roundToInt() }) {
                     ConversationBar(
                         // An existing chat is never "New chat", not even before it's read: blank until then.
-                        title = state.title ?: when {
+                        title = state.title?.takeIf { it.isNotBlank() } ?: when {
+                            // A draft's placeholder, never its title: italic and secondary ([placeholder]).
+                            draft -> stringResource(R.string.agent_search_new_task)
                             !state.created -> stringResource(R.string.session_new_chat)
                             state.loaded -> stringResource(R.string.conversation_untitled)
                             else -> ""
                         },
+                        placeholder = draft && state.title.isNullOrBlank(),
                         status = BarStatus(
                             linkWords ?: working ?: stringResource(if (draft) R.string.pins_draft else R.string.status_online),
                             dot.takeUnless { draft && linkWords == null && working == null },
@@ -500,6 +513,8 @@ fun ConversationScreen(
                         shown = state.created && state.newWork == null,
                         running = running,
                         locked = privateTask || state.newWork?.choice?.privacy?.private == true,
+                        // The New Tab's header is clear, its cards scrolling under Back.
+                        floating = tab != null && phase != TranscriptPhase.Rows,
                         modifier = Modifier.liftBackdrop(lift, blur),
                     ) {
                         if (state.created) viewers()
@@ -507,13 +522,12 @@ fun ConversationScreen(
                         state.newWork?.takeIf { it.privateTasks && it.choice.kind == com.slopus.happy.conversation.WorkKind.Task && tab?.sendsElsewhere != true }?.let { work ->
                             TaskModeSwitch(work.choice.private, enabled = !work.locked) { private -> actions.onChoiceChange(work.choice.copy(private = private)) }
                         }
-                        ConversationHeaderActions(state, actions, composes = roleCanCompose)
                     }
                     Box(Modifier.liftBackdrop(lift, blur)) { pinned() }
                     }
                 },
             ) { top ->
-                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().onSizeChanged { screenHeight = it.height }) {
                     val barFoot = top - GlassSpec.feather
                     // The loader fades into the transcript, and every state into the next.
                     // The chat blurs behind a held message; the composer stays sharp ([liftClear]).
@@ -560,25 +574,31 @@ fun ConversationScreen(
                     val cardsWork = state.newWork?.takeIf { !it.bots && !it.choice.privacy.private }
                     val cardsShowing = remember { booleanArrayOf(false) }
                     if (state.newWork != null) cardsShowing[0] = cards != null && cardsWork != null
-                    // The New Tab's cards stand under either; with Channel or DM picked, the block above them keeps its room unseen.
-                    val tabCards: (@Composable () -> Unit)? = newTab?.let { shown -> { NewTabCards(shown) } }
-                    val blockShown = newTab?.sendsElsewhere != true
+                    // The New Tab's room holds either, from the top of the screen to the composer: its cards rest
+                    // under the header's measured foot and scroll on under it ([NewTabRoom]).
+                    // The In: / To: row's room is the room's own foot ([NewTabRoom]): under Thread its scroll runs on over it.
+                    val tabRoom = Modifier.keyboardPadding(keyboard, (dockHeight - NewTabSpec.target).coerceAtLeast(0.dp))
                     if (cards != null && cardsWork != null) {
                         HomeCardsRoom(
                             cards,
                             bottomPadding = dockHeight,
-                            modifier = Modifier.riding(keyboard, 0.5f).padding(top = barFoot).keyboardPadding(keyboard),
+                            modifier = (if (newTab != null) Modifier else Modifier.riding(keyboard, 0.5f)).padding(top = barFoot).keyboardPadding(keyboard),
                             collapsedModifier = Modifier.padding(bottom = dockHeight),
-                            footer = tabCards,
-                            footerGap = NewTabSpec.blockToCards,
-                            blockShown = blockShown,
+                            newTab = newTab?.let { tab -> { above -> NewTabRoom(tab, keyboard, Modifier.padding(bottom = (dockHeight - NewTabSpec.target).coerceAtLeast(0.dp)), aboveFillsBlock = false, headerBottom = headerFoot, composing = composerOpen, above = above) } },
                         )
                     } else if (!cardsShowing[0]) (state.newWork?.also { last[0] = it } ?: last[0])?.let { shown ->
-                        NewWorkRoom(
-                            state.newWork != null, Modifier.riding(keyboard, 0.5f).padding(top = barFoot).keyboardPadding(keyboard, dockHeight), art = shown.choice.art,
-                            footer = tabCards, footerGap = NewTabSpec.blockToCards, blockShown = blockShown,
-                        ) {
-                            NewWorkChoicePanel(shown, onChange = actions.onChoiceChange, onReturn = { nameReturns++ })
+                        if (newTab != null) {
+                            NewTabRoom(newTab, keyboard, tabRoom, visible = state.newWork != null, headerBottom = headerFoot, composing = composerOpen) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    com.slopus.happy.ui.chat.NewWorkArt(shown.choice.art)
+                                    Spacer(Modifier.height(com.slopus.happy.ui.chat.NewWorkSpec.artToKind))
+                                    NewWorkChoicePanel(shown, onChange = actions.onChoiceChange, onReturn = { nameReturns++ })
+                                }
+                            }
+                        } else {
+                            NewWorkRoom(state.newWork != null, Modifier.riding(keyboard, 0.5f).padding(top = barFoot).keyboardPadding(keyboard, dockHeight), art = shown.choice.art) {
+                                NewWorkChoicePanel(shown, onChange = actions.onChoiceChange, onReturn = { nameReturns++ })
+                            }
                         }
                     }
                     // What scrolls under the dock goes soft and pale over the dock's top 48, full width. The fade
@@ -650,7 +670,31 @@ fun ConversationScreen(
                                 modifier = Modifier.contentMaxWidth(LocalWindowLayout.current).padding(16.dp).testTag(ConversationScreenTags.READ_ONLY),
                             )
                         } else {
-                            if (tab != null) NewTabTargetRow(tab, onSend = sendTab)
+                            // The In: / To: row keeps its room and fades, frame by frame, over the last of the room the
+                            // keyboard leaves it and the composer under the bar: it never reaches the bar.
+                            if (tab != null) {
+                                // The row's top in the window as laid out; the keyboard on its way draws it higher.
+                                var rowTop by remember { mutableIntStateOf(Int.MAX_VALUE) }
+                                val density = LocalDensity.current
+                                val rowAlpha = remember(density) {
+                                    {
+                                        with(density) {
+                                            val most = rowTop - headerBottom - com.slopus.happy.ui.chat.NewWorkSpec.margin.roundToPx()
+                                            NewTabSpec.shown(most - keyboard.lift, most, NewTabSpec.fade.toPx())
+                                        }
+                                    }
+                                }
+                                val rowGone by remember(rowAlpha) { derivedStateOf { rowAlpha() < NewTabSpec.GONE_ALPHA } }
+                                NewTabTargetRow(
+                                    tab,
+                                    onSend = sendTab,
+                                    modifier = Modifier
+                                        .onGloballyPositioned { rowTop = it.positionInRoot().y.roundToInt() }
+                                        .graphicsLayer { alpha = rowAlpha() }
+                                        // Under Thread it is empty room the cards scroll over: nothing to take a touch.
+                                        .then(if (rowGone && tab.sendsElsewhere) Modifier.untouched() else Modifier),
+                                )
+                            }
                             ConversationComposer(
                                 state = state,
                                 text = text,
@@ -708,6 +752,7 @@ fun ConversationScreen(
                                 barFoot = barFoot,
                                 workspace = workspace,
                                 pictures = composerPictures,
+                                onOpenChange = { composerOpen = it },
                             )
                         }
                     }

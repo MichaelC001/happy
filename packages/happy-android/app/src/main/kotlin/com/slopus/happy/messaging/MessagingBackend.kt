@@ -71,7 +71,8 @@ interface MessagingBackend {
     suspend fun messages(channelId: String, beforeSeq: Long? = null, afterSeq: Long? = null, limit: Int = PAGE): MessagePage
     /** The page around [messageId] (`?aroundId=`, happy-cluster's §3.5); NotFound where it is no message here. */
     suspend fun messagesAround(channelId: String, messageId: String, limit: Int = PAGE): MessagePage = throw MessagingException(MessagingRefusal.NotFound)
-    suspend fun send(channelId: String, id: String, text: String, mentions: List<String>, mutationId: String, attachments: List<MessagingFile> = emptyList()): ChannelMessage
+    /** [mentionsChannel]: the author picked `@channel` ([ChannelMention]), so every member is mentioned. */
+    suspend fun send(channelId: String, id: String, text: String, mentions: List<String>, mutationId: String, attachments: List<MessagingFile> = emptyList(), mentionsChannel: Boolean = false): ChannelMessage
     suspend fun edit(channelId: String, messageId: String, text: String, mentions: List<String>, version: String?, mutationId: String): ChannelMessage
     suspend fun delete(channelId: String, messageId: String, version: String?): ChannelMessage
     /** Adds ([on]) or takes back the caller's [emoji] on [messageId]: its reactions after, `{reactions, myReactions}`. */
@@ -79,6 +80,13 @@ interface MessagingBackend {
     suspend fun read(channelId: String, seq: Long): ReadState
     /** From [seq] on (null: the whole channel, marked with no seq). */
     suspend fun unread(channelId: String, seq: Long?): ReadState
+    /** The reader's own @happy agent in [channelId] (`GET …/agent`); null until they first summon it, or where the server has none. */
+    suspend fun ownAgent(channelId: String): String? = null
+    /**
+     * Puts [jpeg] on a channel as its own icon, or takes it away with null (`PUT`/`DELETE …/avatar`,
+     * `capabilities.entityAvatars`; a DM has none): the channel as it now stands.
+     */
+    suspend fun setAvatar(channelId: String, jpeg: ByteArray?): Channel = throw MessagingException(MessagingRefusal.Failed)
 
     companion object {
         const val PAGE = 50
@@ -146,6 +154,12 @@ class ClusterMessaging(private val client: AgentClient) : MessagingBackend {
         Channel.parse(client.decode<JsonObject>("PATCH", channelPath(channelId), body, ifMatch(version))["channel"]) ?: throw MessagingException(MessagingRefusal.Failed)
     }
 
+    override suspend fun setAvatar(channelId: String, jpeg: ByteArray?): Channel = refusals {
+        val path = "${channelPath(channelId)}/avatar"
+        val answer = if (jpeg == null) client.send("DELETE", path) else client.sendBytes("PUT", path, jpeg, mapOf("Content-Type" to "image/jpeg"))
+        Channel.parse((AgentClient.json.parseToJsonElement(answer.text) as? JsonObject)?.get("channel")) ?: throw MessagingException(MessagingRefusal.Failed)
+    }
+
     override suspend fun members(channelId: String): List<ChannelMember> = refusals {
         ChannelMember.list(client.decode<JsonObject>("GET", "${channelPath(channelId)}/members")["members"])
     }
@@ -206,11 +220,12 @@ class ClusterMessaging(private val client: AgentClient) : MessagingBackend {
         )
     }
 
-    override suspend fun send(channelId: String, id: String, text: String, mentions: List<String>, mutationId: String, attachments: List<MessagingFile>): ChannelMessage = refusals {
+    override suspend fun send(channelId: String, id: String, text: String, mentions: List<String>, mutationId: String, attachments: List<MessagingFile>, mentionsChannel: Boolean): ChannelMessage = refusals {
         val body = buildJsonObject {
             put("id", id)
             put("text", text)
             put("mentions", JsonArray(mentions.map(::JsonPrimitive)))
+            if (mentionsChannel) put("mentionsChannel", true)
             put("mutationId", mutationId)
             if (attachments.isNotEmpty()) put("attachments", JsonArray(attachments.map { file -> buildJsonObject {
                 put("digest", file.digest)
@@ -246,6 +261,15 @@ class ClusterMessaging(private val client: AgentClient) : MessagingBackend {
     override suspend fun unread(channelId: String, seq: Long?): ReadState = refusals {
         ReadState.parse(client.decode<JsonObject>("POST", "${channelPath(channelId)}/unread", buildJsonObject { seq?.let { put("seq", it) } })["read"])
             ?: throw MessagingException(MessagingRefusal.Failed)
+    }
+
+    override suspend fun ownAgent(channelId: String): String? = refusals {
+        try {
+            client.decode<JsonObject>("GET", "${channelPath(channelId)}/agent")["agentId"].str
+        } catch (e: AgentApiException) {
+            // A server without channel agents has no such route.
+            if (e.status == 404 || e.status == 501) null else throw e
+        }
     }
 
     private fun joined(answer: JsonObject): JoinedChannel = JoinedChannel.parse(answer) ?: throw MessagingException(MessagingRefusal.Failed)

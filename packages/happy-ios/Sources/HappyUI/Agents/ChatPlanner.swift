@@ -57,6 +57,9 @@ actor ChatPlanner {
         /// A channel's people, or a team conversation's members other than
         /// the reader: nil where every person's message is the reader's own bubble.
         var people: ChatPeople?
+        /// Settings › Appearance › Always use bubbles: the agent's words in
+        /// another person's bubble at the left (`agentBubble`).
+        var bubbles = false
         /// The screens' language as the key was made on the main thread:
         /// the planner's own words (a form's answer row) speak it.
         var language = AppLocalization.language
@@ -72,6 +75,7 @@ actor ChatPlanner {
         var copied: String?
         var opened: Bool
         var proposals: [ProposalShown?]
+        var widgets: [WidgetShown?] = []
         var plan: ChatRowPlan
     }
 
@@ -143,7 +147,8 @@ actor ChatPlanner {
 
     /// `proposals` are the sidebar proposals the items show, as they stand;
     /// `opened` the other agents' messages opened to read.
-    func plans(_ items: [ChatItem], key: Key, copied: String?, opened: Set<String> = [], proposals: [String: ProposalShown] = [:]) -> [ChatRowPlan] {
+    /// `widgets`, the widgets they present, as they are now.
+    func plans(_ items: [ChatItem], key: Key, copied: String?, opened: Set<String> = [], proposals: [String: ProposalShown] = [:], widgets: [String: WidgetShown] = [:]) -> [ChatRowPlan] {
         var next: [String: Planned] = [:]
         var plans: [ChatRowPlan] = []
         // Only a failure card reads the composer's model: another pick
@@ -160,12 +165,13 @@ actor ChatPlanner {
             if let first = times[items[index].id], items[index].time != first { items[index].time = first }
             shownTimes[items[index].id] = items[index].time
         }
-        if key.people?.messaging != true { items = Self.runs(items, me: key.people?.me) }
+        if key.people?.messaging != true { items = Self.runs(items, me: key.people?.me, agents: key.bubbles) }
         for item in items {
             // The message's copy button, or one of its blocks'.
             let isCopied = copied.flatMap { ChatBlockCopies.belongs($0, to: item.id) ? $0 : nil }
             let isOpened = opened.contains(item.id)
             let shown = item.proposalIds.map { proposals[$0] }
+            let shownWidgets = item.widgetIds.map { widgets[$0] }
             var reads = others
             var readsNumber = othersNumber
             if item.readsComposerModels {
@@ -174,12 +180,12 @@ actor ChatPlanner {
                 readsNumber = failureNumber ?? 0
             }
             let plan: ChatRowPlan
-            if let cached = cache[item.id], (cached.keyNumber == 0 ? cached.key == reads : cached.keyNumber == readsNumber), cached.item == item, cached.copied == isCopied, cached.opened == isOpened, cached.proposals == shown {
+            if let cached = cache[item.id], (cached.keyNumber == 0 ? cached.key == reads : cached.keyNumber == readsNumber), cached.item == item, cached.copied == isCopied, cached.opened == isOpened, cached.proposals == shown, cached.widgets == shownWidgets {
                 plan = cached.plan
             } else {
-                plan = Self.plan(item, key: reads, copied: isCopied, opened: isOpened, syntax: syntax, proposals: proposals)
+                plan = Self.plan(item, key: reads, copied: isCopied, opened: isOpened, syntax: syntax, proposals: proposals, widgets: widgets)
             }
-            next[item.id] = Planned(item: item, key: reads, keyNumber: readsNumber, copied: isCopied, opened: isOpened, proposals: shown, plan: plan)
+            next[item.id] = Planned(item: item, key: reads, keyNumber: readsNumber, copied: isCopied, opened: isOpened, proposals: shown, widgets: shownWidgets, plan: plan)
             if plan.size.height > 0 { plans.append(plan) }
         }
         cache.replace(with: next)
@@ -211,11 +217,13 @@ actor ChatPlanner {
                 key.width = width
                 var proposals: [String: ProposalShown] = [:]
                 for (proposal, shown) in zip(row.item.proposalIds, row.proposals) { proposals[proposal] = shown }
+                var widgets: [String: WidgetShown] = [:]
+                for (widget, shown) in zip(row.item.widgetIds, row.widgets) { widgets[widget] = shown }
                 var next = row
                 next.key = key
                 // Planned at a key `plans` hasn't numbered: told by the key itself.
                 next.keyNumber = 0
-                next.plan = Self.plan(row.item, key: key, copied: row.copied, opened: row.opened, syntax: syntax, proposals: proposals)
+                next.plan = Self.plan(row.item, key: key, copied: row.copied, opened: row.opened, syntax: syntax, proposals: proposals, widgets: widgets)
                 cache.adopt(next, replacing: row, id: id)
                 planned[id] = next
             }
@@ -226,8 +234,9 @@ actor ChatPlanner {
 
     /// `copied`: the id of the row's copy button copied a moment ago, the
     /// message's own or one of its blocks' (`ChatBlockCopies`).
-    static func plan(_ item: ChatItem, key: Key, copied: String?, opened: Bool = false, syntax: CodeSyntaxService, proposals: [String: ProposalShown] = [:]) -> ChatRowPlan {
-        var made = body(item, key: key, copied: copied, opened: opened, syntax: syntax, proposals: proposals)
+    static func plan(_ item: ChatItem, key: Key, copied: String?, opened: Bool = false, syntax: CodeSyntaxService, proposals: [String: ProposalShown] = [:],
+                     widgets: [String: WidgetShown] = [:]) -> ChatRowPlan {
+        var made = body(item, key: key, copied: copied, opened: opened, syntax: syntax, proposals: proposals, widgets: widgets)
         if !item.reactions.isEmpty, let messageId = item.reactionsOn { made = reacted(made, chips: item.reactions, messageId: messageId, key: key) }
         return made
     }
@@ -265,7 +274,8 @@ actor ChatPlanner {
                            revealable: plan.revealable, selection: plan.selection)
     }
 
-    private static func body(_ item: ChatItem, key: Key, copied: String?, opened: Bool, syntax: CodeSyntaxService, proposals: [String: ProposalShown]) -> ChatRowPlan {
+    private static func body(_ item: ChatItem, key: Key, copied: String?, opened: Bool, syntax: CodeSyntaxService, proposals: [String: ProposalShown],
+                             widgets: [String: WidgetShown]) -> ChatRowPlan {
         let (width, environment) = (key.width, key.environment)
         if case .collaborator(let agentId, let explanation) = item.role {
             return collaborator(item, agentId: agentId, explanation: explanation, key: key, opened: opened, syntax: syntax)
@@ -285,9 +295,9 @@ actor ChatPlanner {
             // A direct Gen UI, or an artifact's card, is the reply itself: no
             // call's line over it. The call stays a step of the turn's trace.
             if tool.presentation?.type == "gen_ui" || item.pieces.allSatisfy({ if case .artifact = $0 { true } else { false } }) {
-                return Self.body(item, key: key, syntax: syntax, proposals: proposals, copied: copied) { MessageLayout.agent(width: width, maxContentWidth: key.maxContentWidth, parts: $0) }
+                return Self.body(item, key: key, syntax: syntax, proposals: proposals, widgets: widgets, copied: copied) { MessageLayout.agent(width: width, maxContentWidth: key.maxContentWidth, parts: $0) }
             }
-            return Self.toolResult(tool, item: item, key: key, syntax: syntax, proposals: proposals, copied: copied)
+            return Self.toolResult(tool, item: item, key: key, syntax: syntax, proposals: proposals, widgets: widgets, copied: copied)
         case .turnEnd(let ended): return Self.turnEnd(ended, id: item.id, key: key, copied: copied == item.id)
         case .trace(let trace): return Self.trace(trace, id: item.id, key: key)
         case .question(let ask): return Self.question(ask, id: item.id, key: key)
@@ -304,7 +314,14 @@ actor ChatPlanner {
         let text = HappyReferences.plain(item.text, instanceId: key.references.instanceId, server: key.references.server, view: key.references.view)
         switch item.role {
         case .agent:
-            return Self.body(item, key: key, syntax: syntax, proposals: proposals, revealable: true, copied: copied) {
+            // A member's @happy agent's message in a channel: Happy's bubble.
+            if let owner = item.agentOwner, key.people?.messaging == true {
+                return Self.channelAgent(item, owner: owner, key: key, syntax: syntax, copied: copied)
+            }
+            if key.bubbles {
+                return Self.agentBubble(item, key: key, syntax: syntax, proposals: proposals, widgets: widgets, copied: copied)
+            }
+            return Self.body(item, key: key, syntax: syntax, proposals: proposals, widgets: widgets, revealable: true, copied: copied) {
                 MessageLayout.agent(width: width, maxContentWidth: key.maxContentWidth, parts: $0)
             }
         case .user:
@@ -691,11 +708,23 @@ actor ChatPlanner {
     }
 
     static func mentioning(_ string: NSAttributedString, item: ChatItem, people: ChatPeople?, ink: ColorToken? = nil, in environment: TextEnvironment?) -> NSAttributedString {
-        guard let people, !item.deleted, !item.mentions.isEmpty else { return string }
-        let ranges = MessagingRules.mentionRanges(in: string.string, mentions: item.mentions, names: people.names)
-        guard !ranges.isEmpty else { return string }
+        guard let people, !item.deleted else { return string }
+        let ranges = item.mentions.isEmpty ? [] : MessagingRules.mentionRanges(in: string.string, mentions: item.mentions, names: people.names)
+        // In a channel `@happy` is a chip whether or not it summoned: the writer's own agent.
+        let happy = people.messaging ? MessagingRules.happyRanges(in: string.string) : []
+        // `@channel` is lit only where its writer meant everyone.
+        let everyone = item.mentionsChannel ? MessagingRules.channelRanges(in: string.string) : []
+        guard !ranges.isEmpty || !happy.isEmpty || !everyone.isEmpty else { return string }
         let lit = NSMutableAttributedString(attributedString: string)
         let strong = ChatTextStyles.text.with(ChatTextStyles.text.strongFace).font(in: environment)
+        for range in happy where NSMaxRange(range) <= lit.length {
+            lit.addAttributes([.foregroundColor: UIColor(ink ?? Palette.agentName), .font: strong], range: range)
+            if ink == nil { lit.addAttribute(.backgroundColor, value: UIColor(Palette.replyQuoteFill), range: range) }
+        }
+        for range in everyone where NSMaxRange(range) <= lit.length {
+            lit.addAttributes([.foregroundColor: UIColor(ink ?? Palette.mention), .font: strong], range: range)
+            if item.author != people.me, ink == nil { lit.addAttribute(.backgroundColor, value: UIColor(Palette.mentionMe), range: range) }
+        }
         for (range, userId) in ranges where NSMaxRange(range) <= lit.length {
             lit.addAttributes([.foregroundColor: UIColor(ink ?? Palette.mention), .font: strong], range: range)
             if userId == people.me, ink == nil { lit.addAttribute(.backgroundColor, value: UIColor(Palette.mentionMe), range: range) }
@@ -709,7 +738,10 @@ actor ChatPlanner {
     /// each code block and quote has one, `copied` the one copied a moment
     /// ago) and the pictures, recordings, files and artifacts where they
     /// were presented.
-    static func body(_ item: ChatItem, key: Key, syntax: CodeSyntaxService, proposals: [String: ProposalShown], revealable: Bool = false, copied: String? = nil, layout: ([MessageLayout.Part]) -> MessageLayout) -> ChatRowPlan {
+    /// `inner`: how wide its runs are, the agent chat's column's unless
+    /// said; `displayOnly`: its Gen UI cards are drawn, nothing in them runs.
+    static func body(_ item: ChatItem, key: Key, syntax: CodeSyntaxService, proposals: [String: ProposalShown], widgets: [String: WidgetShown] = [:], revealable: Bool = false, copied: String? = nil,
+                     inner: CGFloat? = nil, displayOnly: Bool = false, layout: ([MessageLayout.Part]) -> MessageLayout) -> ChatRowPlan {
         let environment = key.environment
         let text = HappyReferences.plain(item.text, instanceId: key.references.instanceId, server: key.references.server, view: key.references.view)
         var parts: [MessageLayout.Part] = []
@@ -720,12 +752,28 @@ actor ChatPlanner {
             case card(ChatMediaPlan.Card)
             case artifactCard(ChatMediaPlan.ArtifactCard)
             case genUIMessage(GenUIMessageEmbed)
+            case widget(WidgetEmbed)
             case proposal(String)
             /// Words the planner writes, read but not selectable.
             case line(MarkdownPiece)
         }
         var drafts: [Draft] = []
         var spoken: [String] = text.isEmpty ? [] : [text]
+        func genUI(_ toolCallId: String, _ document: GenUIRenderDocument, _ pictures: [String: GenUIPicture], _ recorded: GenUIRecordedCard?, _ form: GenUIFormState?) {
+            let width = inner ?? MessageLayout.agentInner(width: key.width, maxContentWidth: key.maxContentWidth)
+            var embed = GenUIMessageEmbed(agentId: displayOnly ? nil : key.agentId, toolCallId: toolCallId, document: document, width: width, environment: environment,
+                                          served: key.references.genUIServed, pictures: pictures, recorded: recorded, form: form)
+            embed.displayOnly = displayOnly
+            drafts.append(.genUIMessage(embed))
+            parts.append(.page(height: embed.height))
+            spoken.append(document.fallback)
+        }
+        func line(_ words: String) {
+            let markdown = MarkdownPiece(words, color: Palette.cardDetail, diagrams: ChatMermaidHeights(row: item.id), syntax: syntax, in: environment, body: ChatTextStyles.text, header: ChatTextStyles.header)
+            drafts.append(.line(markdown))
+            parts.append(.markdown(markdown.blocks))
+            spoken.append(words)
+        }
         for (index, piece) in item.pieces.enumerated() {
             switch piece {
             case .text(let text):
@@ -755,12 +803,7 @@ actor ChatPlanner {
                 drafts.append(.artifactCard(ChatMediaPlan.ArtifactCard(artifact: artifact, app: app, preview: key.references.previews[artifact.id])))
                 parts.append(.artifactCard)
             case .genUI(let toolCallId, let document, let pictures, let recorded, let form):
-                let inner = MessageLayout.agentInner(width: key.width, maxContentWidth: key.maxContentWidth)
-                let embed = GenUIMessageEmbed(agentId: key.agentId, toolCallId: toolCallId, document: document, width: inner, environment: environment,
-                                              served: key.references.genUIServed, pictures: pictures, recorded: recorded, form: form)
-                drafts.append(.genUIMessage(embed))
-                parts.append(.page(height: embed.height))
-                spoken.append(document.fallback)
+                genUI(toolCallId, document, pictures, recorded, form)
             case .sidebarProposal(let artifactId):
                 // Drawn by the sidebar's own rows once it is read.
                 if let shown = proposals[artifactId], shown.status != .loading, shown.status != .missing {
@@ -772,6 +815,29 @@ actor ChatPlanner {
                     drafts.append(.line(markdown))
                     parts.append(.markdown(markdown.blocks))
                     spoken.append(line)
+                }
+            case .space(let id, let title):
+                let named = title.isEmpty ? Strings.Messaging.space : title
+                drafts.append(.card(ChatMediaPlan.Card(glyph: .ionicons("layers-outline"), title: named, detail: Strings.Messaging.space, action: .openSpace(id: id, title: title))))
+                parts.append(.card)
+                spoken.append(named)
+            case .widget(let widgetId, let name, let snapshot):
+                // Live, under its name, where the server keeps widgets; else,
+                // and once it is gone, the card as it was presented.
+                let shown = widgets[widgetId] ?? .unserved
+                if case .live(let widget) = shown {
+                    line(widget.name)
+                    let width = inner ?? MessageLayout.agentInner(width: key.width, maxContentWidth: key.maxContentWidth)
+                    let traits = GenUITraits(text: environment, displayScale: environment?.displayScale ?? 2)
+                    let embed = WidgetEmbed(widget: widget, width: width, traits: traits, plugins: key.references.genUIServed.plugins)
+                    drafts.append(.widget(embed))
+                    parts.append(.page(height: embed.height))
+                    spoken.append(widget.document.fallback)
+                } else {
+                    if shown == .gone { line(Strings.Widgets.removed(name)) } else if shown == .loading, !name.isEmpty { line(name) }
+                    if case .genUI(let toolCallId, let document, let pictures, let recorded, let form) = snapshot {
+                        genUI(toolCallId, document, pictures, recorded, form)
+                    }
                 }
             case .picture, .sentFile:
                 break
@@ -827,6 +893,8 @@ actor ChatPlanner {
                 hits.insert(drawn.hit, at: 0)
             case (.page(let frame), .genUIMessage(let embed)):
                 items.append(.embed(.genUIMessage(embed), frame: frame))
+            case (.page(let frame), .widget(let embed)):
+                items.append(.embed(.widget(embed), frame: frame))
             case (.markdown(let placed, let origin), .line(let markdown)):
                 items += markdown.draw(placed, origin: origin).items
             case (.proposal(let layout, let frame), .proposal(let artifactId)):
@@ -1185,8 +1253,18 @@ actor ChatPlanner {
     /// a person's message goes on from the one just before it when that is
     /// the same person's, written within `groupWindow`, on the same day;
     /// anything between (the agent's reply, a tool) starts a new run.
-    static func runs(_ items: [ChatItem], me: String?, calendar: Calendar = .current) -> [ChatItem] {
+    /// With `agents` (Always use bubbles), the agent's messages one after
+    /// another make a run of their own too.
+    static func runs(_ items: [ChatItem], me: String?, agents: Bool = false, calendar: Calendar = .current) -> [ChatItem] {
         var items = items
+        if agents {
+            for index in items.indices where items[index].role == .agent {
+                let continues = index > 0 && items[index - 1].role == .agent
+                let ends = index + 1 == items.count || items[index + 1].role != .agent
+                if items[index].continues != continues { items[index].continues = continues }
+                if items[index].endsRun != ends { items[index].endsRun = ends }
+            }
+        }
         for index in items.indices {
             guard items[index].role == .user else { continue }
             let previous = index > 0 ? items[index - 1] : nil

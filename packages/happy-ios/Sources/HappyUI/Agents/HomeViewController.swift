@@ -73,6 +73,10 @@ final class HomeViewController: UIViewController {
     /// The Spaces the person joined, read as search opens, searched as it types.
     private var spaceApps: [SpaceApp] = []
     private var spacesReading: Task<Void, Never>?
+    /// Change Icon… and Remove Icon on tasks' and channels' holds, where
+    /// the server keeps icons (`entityIconsOffered`, read as home attaches).
+    private var entityIcons: EntityIconActions?
+    private var entityIconsOffered = false
 
     /// One of desktop's palette actions (`actionRows`), as a phone has them.
     private struct QuickAction {
@@ -186,7 +190,10 @@ final class HomeViewController: UIViewController {
             self?.session?.warm.intent(agentId)
         }
         sidebar.preview = { [weak self] row in self?.preview(for: row) }
-        sidebar.onOpenPreview = { [weak self] row in self?.open(row, animated: false) }
+        sidebar.onOpenPreview = { [weak self] row in
+            self?.open(row, animated: false)
+            return self?.navigationController?.topViewController
+        }
         sidebar.onReorder = { [weak self] move in self?.reorder(move) }
         sidebar.onSwipe = { [weak self] row in self?.swiped(row) }
         sidebar.menu = { [weak self] row in self?.menu(row) }
@@ -259,6 +266,15 @@ final class HomeViewController: UIViewController {
         headerWatch = nil; networkProblem = nil
         accessWatch?.invalidate(); accessWatch = nil
         session = id.flatMap { Session.session(for: $0, context: context) }
+        entityIcons = session.map { EntityIconActions(session: $0, controller: self) }
+        entityIconsOffered = false
+        if let session {
+            Task { [weak self] in
+                let offered = await EntityIconActions.offered(session)
+                guard let self, self.session === session else { return }
+                entityIconsOffered = offered
+            }
+        }
         // Forms waiting say so on their rows (`listed`).
         session?.forms.watch(self) { [weak self] in
             guard let self else { return }
@@ -574,6 +590,7 @@ final class HomeViewController: UIViewController {
                 switch found {
                 case .row(let held):
                     row = Row(id: id, nodeId: id, kind: .result, label: held.label, mark: .glyph(Self.glyph(held)))
+                    row.isPlaceholder = held.isPlaceholder
                     runs[id] = { [weak self] in self?.open(held) }
                 case .surface(let surface):
                     row = Row(id: id, nodeId: id, kind: .result, label: surface.name, mark: .glyph(Rows.surfaceGlyph(surface.type, access: surface.access, policyVault: surface.policyVault)))
@@ -858,6 +875,10 @@ final class HomeViewController: UIViewController {
         if shown is PipelinesViewController { return rows.first { $0.targetKind == "pipelines" }?.id }
         if shown is FeedViewController { return rows.first { $0.targetKind == "feed" }?.id }
         if shown is InboxViewController { return rows.first { $0.targetKind == "inbox" }?.id }
+        if shown is WidgetsViewController { return rows.first { $0.targetKind == WidgetRows.placeKind }?.id }
+        if shown is HandbookViewController { return rows.first { $0.targetKind == "handbook" }?.id }
+        if shown is MemoryViewController { return rows.first { $0.targetKind == "memory" }?.id }
+        if shown is FilesViewController { return rows.first { $0.targetKind == "files" }?.id }
         if let channel = shown as? ChannelViewController { return MessagingRows.rowId(channel.channelId) }
         return nil
     }
@@ -912,10 +933,16 @@ final class HomeViewController: UIViewController {
             guard let controller = place(row) else { return }
             sidebar.selectedRowId = row.id
             show(controller, for: row, animated: animated)
+        case _ where row.targetKind == WidgetRows.kind:
+            // A widget's card or tile: it opens on the Widgets page, brought into view.
+            show(WidgetsViewController(session: session, focus: row.targetId), for: row, animated: animated)
         case .search:
             beginSearch()
         case .create:
             makeNewWork()
+        case .space where row.isDraft && row.targetKind == "task" && row.targetId != nil:
+            sidebar.selectedRowId = row.id
+            openDraft(row, animated: animated)
         case .space, .session:
             guard var agentId = row.agentId else { return }
             sidebar.selectedRowId = row.id
@@ -930,6 +957,24 @@ final class HomeViewController: UIViewController {
             show(chat, for: row, animated: animated)
         default:
             break
+        }
+    }
+
+    /// A draft task's row: the new work it still is, on the New Tab page as
+    /// compose opens it (`Store.newTask(openingDraft:)`); one the store no
+    /// longer knows as a draft opens as any conversation.
+    private func openDraft(_ row: Row, animated: Bool) {
+        guard let session, let taskId = row.targetId, let agentId = row.agentId, !opening else { return }
+        opening = true
+        Task { @MainActor in
+            defer { opening = false }
+            let chat: ChatViewController
+            if let task = await session.store.newTask(openingDraft: taskId) {
+                chat = NewWork.chat(session, task: task)
+            } else {
+                chat = ChatViewController(session: session, agentId: agentId, title: row.label, spaceId: row.spaceId, intro: nil)
+            }
+            show(chat, for: row, animated: animated)
         }
     }
 
@@ -978,7 +1023,7 @@ final class HomeViewController: UIViewController {
     /// Unpin, Remove from sidebar, as desktop's), then what else it has; an
     /// empty widget's takes the widget away.
     private func menu(_ row: Row) -> [[MenuItem]]? {
-        let groups = (messagingMenu(row) ?? []) + (sharedMenu(row) ?? [])
+        let groups = (messagingMenu(row) ?? []) + (sharedMenu(row) ?? []) + botMenu(row) + iconMenu(row)
         let messaging = groups.isEmpty ? nil : groups
         guard arrangement != nil, let store = session?.engine.arrangement else { return messaging }
         typealias S = Strings.SidebarArrangement
@@ -1005,7 +1050,35 @@ final class HomeViewController: UIViewController {
             place.append(MenuItem(title: S.pinAsAvatar, icon: "person-circle-outline") { Task { await store.itemPin(item, kind: .avatars) } })
         }
         place.append(MenuItem(title: S.remove, icon: "close-circle-outline", destructive: true) { Task { await store.itemRemove(item) } })
+        // A widget's creator or a server owner deletes it from here too, as from its page.
+        if let widget = deletableWidget(item) {
+            place.append(MenuItem(title: Strings.Widgets.deleteWidget, icon: "trash-outline", destructive: true) { [weak self] in self?.deleteWidget(widget) })
+        }
         return [place] + (messaging ?? [])
+    }
+
+    /// The widget sidebar `item` names, where the person may delete it.
+    private func deletableWidget(_ item: String) -> Widget? {
+        guard let session, let state = connectionHome.widgets else { return nil }
+        switch session.gate {
+        case .open: return state.deletable(item: item, userId: nil, owner: false, gated: false)
+        case .cloud(let permissions): return state.deletable(item: item, userId: session.home.userId, owner: permissions?.owner == true, gated: true)
+        }
+    }
+
+    /// Asks, then deletes `widget` for everyone: gone at once, back with the error if the server refuses.
+    private func deleteWidget(_ widget: Widget) {
+        guard let session, let host = parent ?? navigationController?.topViewController else { return }
+        let library = session.engine.widgets
+        Task { @MainActor in
+            guard await Alerts.confirm(Strings.Widgets.deleteConfirm(widget.name), Strings.Widgets.deleteBody,
+                                       confirmTitle: Strings.Widgets.delete, destructive: true, on: host) else { return }
+            do {
+                try await library.delete(widget.id)
+            } catch {
+                Alerts.show(Strings.Widgets.deleteFailed, Store.describe(error), on: host)
+            }
+        }
     }
 
     /// The bar's spaces menu while the new sidebar shows: each space to
@@ -1080,7 +1153,7 @@ final class HomeViewController: UIViewController {
             }
         }
         var groups = [[mark, notifications], [hide]]
-        if row.mark == .glyph("hash") || row.mark == .glyph("lock-closed-outline") {
+        if row.isChannel {
             groups.append([MenuItem(title: Strings.Messaging.leave, icon: "exit-outline", destructive: true) { [weak self] in
                 Task { @MainActor in
                     guard let self, let host = self.parent ?? self.navigationController?.topViewController,
@@ -1141,6 +1214,10 @@ final class HomeViewController: UIViewController {
         case "pipelines": return PipelinesViewController(session: session)
         case "feed": return FeedViewController(session: session)
         case "inbox": return InboxViewController(session: session)
+        case WidgetRows.placeKind: return WidgetsViewController(session: session)
+        case "handbook": return HandbookViewController(session: session)
+        case "memory": return MemoryViewController(session: session)
+        case "files": return FilesViewController(session: session)
         default: return nil
         }
     }
@@ -1151,6 +1228,39 @@ final class HomeViewController: UIViewController {
         guard let share = row.share, let session, let host = parent ?? navigationController?.topViewController else { return nil }
         let items = ShareActions.menuItems(share.item, title: row.label, canShare: share.canShare, agentId: share.agentId, session: session, from: host)
         return items.isEmpty ? nil : [items]
+    }
+
+    /// A task's or channel's Change Icon… and, with one, Remove Icon, as
+    /// desktop's menus offer them: a task's to anyone in it (not a draft's
+    /// or a subtask's), a channel's to its admins and the server's owners.
+    /// The server refuses whoever may not, and says why.
+    private func iconMenu(_ row: Row) -> [[MenuItem]] {
+        guard entityIconsOffered, let entityIcons, let session, let id = row.targetId else { return [] }
+        if row.targetKind == "task", row.kind == .space, row.depth == 0, !row.isDraft {
+            return [entityIcons.menuItems(.task(id), name: row.label, set: row.ownIcon)]
+        }
+        if row.isChannel {
+            let owner: Bool = switch session.gate {
+            case .open: true
+            case .cloud(let permissions): permissions?.owner == true
+            }
+            guard owner || row.channelAdmin else { return [] }
+            return [entityIcons.menuItems(.channel(id), name: "#" + row.label, set: row.ownIcon)]
+        }
+        return []
+    }
+
+    /// A bot's asks of the Chief of Staff, typed into its conversation
+    /// for the person to finish (`ChiefOfStaffAsk.botAsks`).
+    private func botMenu(_ row: Row) -> [[MenuItem]] {
+        guard let session else { return [] }
+        let items = ChiefOfStaffAsk.botAsks(row, session: session).map { each in
+            MenuItem(title: each.title, icon: each.glyph) { [weak self] in
+                guard let self, let session = self.session, let host = parent ?? navigationController?.topViewController else { return }
+                ChiefOfStaffAsk.open(each.ask, session: session, from: host)
+            }
+        }
+        return items.isEmpty ? [] : [items]
     }
 
     /// Whether the computer serves Spaces, so a Space found can open.
@@ -1214,7 +1324,7 @@ final class HomeViewController: UIViewController {
     }
 
     /// A new task: its empty conversation is pushed with the keyboard
-    /// coming up, or, for a picture, the "+" sheet over it. Nothing is made
+    /// down, or, for a picture, the "+" sheet over it. Nothing is made
     /// on the computer and no row shows until its first message is sent,
     /// so leaving it leaves nothing behind; compose again before then opens
     /// the same one, with what was typed in it.
@@ -1235,16 +1345,16 @@ final class HomeViewController: UIViewController {
             Haptics.play(.newWork)
             let chat = NewWork.chat(session, task: task, library: library, prefill: draft.map { ChatPrefill(prefix: $0) }, saying: saying)
             guard let navigation = navigationController else { return }
-            if saying != nil {
-                // Nothing to type: no keyboard, the words go as it comes in.
-                navigation.pushViewController(chat, animated: true)
-            } else if library {
+            if draft != nil {
+                // The words to finish: the keyboard first, then the push in
+                // its frame (`KeyboardPush`).
+                KeyboardPush.push(chat, on: navigation, traits: chat.card.textView)
+            } else {
+                // No keyboard: the New Tab page's cards in full view, and
+                // said words go as it comes in.
                 navigation.pushViewController(chat, animated: true)
                 // Over the screen it goes to, as that screen comes in.
-                chat.presentAttach(from: navigation)
-            } else {
-                // The keyboard first, then the push in its frame (`KeyboardPush`).
-                KeyboardPush.push(chat, on: navigation, traits: chat.card.textView)
+                if library { chat.presentAttach(from: navigation) }
             }
         }
     }
@@ -1364,5 +1474,10 @@ final class EmptyView: UIView {
         label.frame = layout.label
         button.frame = layout.button ?? .zero
     }
+}
+
+extension HomeViewController: WidgetActing {
+    /// The sidebar's widget cards read their pictures and run their links here.
+    var widgetSession: Session? { session }
 }
 #endif

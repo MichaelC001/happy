@@ -35,6 +35,16 @@ enum Fonts {
         return .systemFont(ofSize: size, weight: system)
     }
 
+    /// `font` in italic: its own italic where it has one, else slanted, as
+    /// a browser draws `em` in a face without one.
+    static func italic(_ font: UIFont) -> UIFont {
+        if let italic = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)),
+           italic.symbolicTraits.contains(.traitItalic) {
+            return UIFont(descriptor: italic, size: font.pointSize)
+        }
+        return UIFont(descriptor: font.fontDescriptor.withMatrix(CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0)), size: font.pointSize)
+    }
+
     /// The face with even-width figures (`tabular-nums`), for a clock.
     static func tabular(_ font: UIFont) -> UIFont {
         UIFont(descriptor: font.fontDescriptor.addingAttributes([.featureSettings: [[
@@ -76,7 +86,8 @@ enum Glyphs {
     static func icon(_ name: String) -> Icon {
         switch name {
         case "search": .ionicons("search-outline")
-        case "compose": .ionicons("create-outline")
+        // New work, as home's plus draws it (`newWorkIcon`).
+        case "compose": .ionicons("add")
         case "tasks": .ionicons("checkbox-outline")
         case "agents": .ionicons("person-circle-outline")
         case "doc": .ionicons("document-text-outline")
@@ -105,6 +116,12 @@ enum Glyphs {
         case "plugin": .ionicons("extension-puzzle-outline")
         // Desktop's `pipeline`: a fixed graph of steps, branching.
         case "pipeline": .ionicons("git-network-outline")
+        // Widgets: live cards, laid out as a grid.
+        case "widgets": .ionicons("grid-outline")
+        // The team's handbook, its memory (a graph of things linked) and its files.
+        case "handbook": .ionicons("book-outline")
+        case "memory": .ionicons("share-social-outline")
+        case "files": .ionicons("folder-outline")
         default: .ionicons(name)
         }
     }

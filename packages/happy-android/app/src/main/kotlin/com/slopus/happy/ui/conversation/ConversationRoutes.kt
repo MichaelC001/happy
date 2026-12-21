@@ -183,6 +183,25 @@ fun NavHostController.openConversationInPlace(connectionId: String, agentId: Str
     }
 }
 
+/** The [com.slopus.happy.ui.widgets.WidgetHost] of [session]'s screens: a widget's links open as the screen's own. */
+@Composable
+internal fun rememberWidgetHost(
+    session: com.slopus.happy.agent.AgentSession,
+    nav: NavHostController,
+    connectionId: String,
+    onOpenLink: (String) -> Boolean,
+    opensLink: (String) -> Boolean,
+    agentId: String? = null,
+): com.slopus.happy.ui.widgets.WidgetHost = remember(session, nav, connectionId, onOpenLink, opensLink, agentId) {
+    com.slopus.happy.ui.widgets.widgetHost(
+        session,
+        onOpenWeb = { url -> nav.openBrowser(connectionId, url, agentId) },
+        onOpenLink = onOpenLink,
+        opensLink = opensLink,
+        onOpenPlugin = { id -> nav.openPlugin(connectionId, id) },
+    )
+}
+
 /**
  * Opens the connection's Chief of Staff chat with [prefix] in its
  * composer. The chief is looked up when the screen opens; once found the
@@ -683,13 +702,14 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
             )
         }
     }
+    // A widget an agent presented draws live from the server's widgets, where it keeps them.
+    val widgetHost = rememberWidgetHost(session, nav, route.connectionId, references::open, references::opens, conversation.agentId)
     // A command's artwork is read and kept as the agent's other pictures are.
-    ProvideLinks(links) { androidx.compose.runtime.CompositionLocalProvider(LocalPreviews provides previews, com.slopus.happy.ui.connection.LocalAgentPictures provides session.pictures, LocalConversationFeatures provides features) { com.slopus.happy.ui.references.ProvideBusyLinks(references, session.references) {
+    ProvideLinks(links) { androidx.compose.runtime.CompositionLocalProvider(LocalPreviews provides previews, com.slopus.happy.ui.connection.LocalAgentPictures provides session.pictures, LocalConversationFeatures provides features, com.slopus.happy.ui.widgets.LocalWidgetHost provides widgetHost) { com.slopus.happy.ui.references.ProvideBusyLinks(references, session.references) {
         ConversationScreen(
             state = shownState,
             opensAttach = route.attach,
             roleCanSend = roleCanSend,
-            roleCanCompose = permissions.canWrite,
             // Opened at a message, it opens there and not where the reader left it.
             place = remember(conversation) { if (route.messageId == null) TranscriptPlace(session.scrollPlaces, conversation.agentId) else null },
             viewers = {
@@ -706,7 +726,9 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
             privateTask = session.catalog.value.isPrivate(taskJson),
             homeCards = if (route.agentId == null || state.newWork != null) HomeCardsShown(homeCards, startingCard, startCard) else null,
             formTray = { if (formsAgent != null) com.slopus.happy.ui.forms.FormTray(formsPending, formTray) },
-            newTab = if (route.agentId == null) rememberNewTab(graph, nav, session, entry, route.connectionId, typesetter) else null,
+            // The New Tab's cards on new work however it is opened: compose, or an empty draft task's own row in
+            // Recent (left unsent, it stays there as "New Tab"), which is the same new work and asks the same.
+            newTab = if (route.agentId == null || draft) rememberNewTab(graph, nav, session, entry, route.connectionId) else null,
             link = link,
             usage = usage,
             onRefreshUsage = session.usage::refresh,
@@ -715,7 +737,6 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
                 val typed: (String) -> Unit = if (features.typing) typing::typed else { _ -> }
                 ConversationScreenActions(
                     onBack = { nav.popBackStack() },
-                    onCompose = { nav.composeConversation(route.connectionId) },
                     onDetails = { nav.navigate(ConversationDetailsRoute(route.connectionId, conversation.agentId)) },
                     onDraftChange = { words ->
                         conversation.setDraft(words)

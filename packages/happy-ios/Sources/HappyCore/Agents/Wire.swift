@@ -151,6 +151,9 @@ extension AgentWire {
             public var collaborativeArtifacts: Bool?
             /// An artifact's picture (`/v0/artifacts/:id/image`); missing is none.
             public var artifactImages: Bool?
+            /// Icons of their own on tasks, Spaces and channels
+            /// (`PUT`/`DELETE …/avatar`), which people may change; missing is none.
+            public var entityAvatars: Bool?
             /// The computer's own System Monitor (`GET /v0/system-monitor`);
             /// missing is read from a `system_monitor` Surface, if any.
             public var hostSystemMonitor: Bool?
@@ -298,6 +301,21 @@ extension AgentWire {
 
     public struct Avatar: Equatable, Sendable, Codable {
         public var thumbhash: String?
+        /// A task's, Space's or channel's: `image` for a picture of its own
+        /// (`capabilities.entityAvatars`); a bot's says none.
+        public var kind: String?
+
+        public init(thumbhash: String? = nil, kind: String? = nil) {
+            self.thumbhash = thumbhash
+            self.kind = kind
+        }
+
+        /// A task's, Space's or channel's icon as the row draws it, read
+        /// from `path` over its ThumbHash; nil for anything but a picture.
+        public static func icon(_ avatar: Avatar?, path: String) -> Row.Mark? {
+            guard let avatar, avatar.kind == "image" else { return nil }
+            return .image(path: path, thumbhash: avatar.thumbhash)
+        }
     }
 
     public struct Bot: Equatable, Sendable, Codable {
@@ -516,9 +534,33 @@ extension AgentWire {
         /// the call, beside its presentation (`Block`'s decoder moves it
         /// here); kept here so a stored copy holds it too.
         public var formRef: FormRef?
+        /// A `gen_ui` card that is a presented widget (`widget_present`):
+        /// which, and its name when presented. Where the server keeps
+        /// widgets, it is drawn live; `document` is its snapshot.
+        public var widget: PresentedWidget?
         private enum CodingKeys: String, CodingKey {
             case type, items, layout, document, images, artifactId, artifactType, title, version, shows, command, input, query, operations, files, model, output
-            case target, sources, omittedFiles, agentId, tokensBefore, tokensAfter, form, formRef
+            case target, sources, omittedFiles, agentId, tokensBefore, tokensAfter, form, formRef, widget
+        }
+
+        /// A presentation's `widget`; one that can't be read is none, never
+        /// a failure of the card.
+        public struct PresentedWidget: Equatable, Sendable, Codable {
+            public var id: String
+            public var name: String
+
+            public init(id: String, name: String = "") {
+                self.id = id
+                self.name = name
+            }
+
+            /// Never throws, so nothing in it can cost the card its presentation:
+            /// one without an ID is read as "" and is no widget (`Conversation`).
+            public init(from decoder: any Decoder) throws {
+                let value = try? JSONValue(from: decoder)
+                id = value?["id"]?.stringValue ?? ""
+                name = value?["name"]?.stringValue ?? ""
+            }
         }
 
         /// One `exploration` step: `list` a `target`, `read` a `name`, or

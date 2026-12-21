@@ -259,10 +259,14 @@ internal fun PlaceMark(row: AgentFeedRow) {
         is AgentFeedRow.Feed -> TileMark(Octicon.Pulse, RowTile.Red)
         is AgentFeedRow.Inbox -> TileMark(Ionicon.FileTrayOutline, RowTile.Blue)
         AgentFeedRow.Artifacts -> TileMark(Ionicon.DocumentTextOutline, RowTile.Purple)
-        is AgentFeedRow.OpenSpace -> TileMark(Ionicon.LayersOutline, RowTile.Blue)
+        is AgentFeedRow.OpenSpace -> row.icon?.let { AgentPicture(it.path, it.thumbhash, AgentHomeSpec.mark) } ?: TileMark(Ionicon.LayersOutline, RowTile.Blue)
         AgentFeedRow.Plugins -> TileMark(Ionicon.ExtensionPuzzleOutline, RowTile.Orange)
         AgentFeedRow.Pipelines -> TileMark(Ionicon.GitNetworkOutline, RowTile.Teal)
         AgentFeedRow.Automations -> TileMark(Ionicon.FlashOutline, RowTile.Orange)
+        AgentFeedRow.Widgets, is AgentFeedRow.Widget -> TileMark(Ionicon.GridOutline, RowTile.Purple)
+        AgentFeedRow.Handbook -> TileMark(Ionicon.BookOutline, RowTile.Green)
+        AgentFeedRow.Memory -> TileMark(Ionicon.ShareSocialOutline, RowTile.Indigo)
+        AgentFeedRow.Files -> TileMark(Ionicon.FolderOpenOutline, RowTile.Blue)
         is AgentFeedRow.Surface -> RowTile.surface(row.type).let { (glyph, tile) -> TileMark(if (row.locked) Ionicon.LockClosedOutline else glyph, tile) }
         else -> Unit
     }
@@ -291,6 +295,26 @@ private fun TileBox(tile: RowTile, size: Dp, glyph: @Composable (Dp, Color) -> U
 
 /** Reads bots' and repos' pictures for the rows; null where nothing serves them (tests, fixtures). */
 val LocalAgentPictures = staticCompositionLocalOf<AgentPictures?> { null }
+
+/** Opens Handbook, Memory or Files by its place row, wherever home draws one; null opens nothing (tests, fixtures). */
+val LocalTeamPageOpener = staticCompositionLocalOf<((AgentFeedRow) -> Unit)?> { null }
+
+/** The sidebar item of one of the team's pages ([AgentFeedRow.teamPage]); null for any other row. */
+fun AgentFeedRow.teamItem(): String? = when (this) {
+    AgentFeedRow.Handbook -> com.slopus.happy.sidebar.SidebarItem.HANDBOOK
+    AgentFeedRow.Memory -> com.slopus.happy.sidebar.SidebarItem.MEMORY
+    AgentFeedRow.Files -> com.slopus.happy.sidebar.SidebarItem.FILES
+    else -> null
+}
+
+/** One of the team's pages' names, as its row, the drawer and search say it; empty for any other row. */
+@Composable
+internal fun teamPageTitle(row: AgentFeedRow): String = when (row) {
+    AgentFeedRow.Handbook -> stringResource(R.string.handbook_title)
+    AgentFeedRow.Memory -> stringResource(R.string.memory_title)
+    AgentFeedRow.Files -> stringResource(R.string.vaults_files_title)
+    else -> ""
+}
 
 /** Appearance's Highlight unread subtasks: whether a subtask's row wears the unread dot ([ConversationRow]); off unless turned on. */
 val LocalSubtasksHighlighted = compositionLocalOf { false }
@@ -408,6 +432,11 @@ sealed interface AgentHomeItem {
         override val key get() = "layout-empty-$widgetId"
     }
 
+    /** A widget pinned in a list widget (`widget:<id>`): its live card, full width, a card of its own. */
+    data class Card(val row: AgentFeedRow.Widget) : AgentHomeItem {
+        override val key get() = row.key
+    }
+
     /**
      * An icons widget: its entries' marks as a grid of tiles, as Arc pins its
      * favourites; an avatars widget ([kind]) the same grid drawn large, each
@@ -463,8 +492,10 @@ fun LazyListScope.agentHomeRows(
     /** The new sidebar's layout home is drawn from ([HomeLayout]); null for home's own order. */
     layout: HomeLayout? = null,
     onOpenAutomations: () -> Unit = {},
+    onOpenWidgets: (String?) -> Unit = {},
+    onOpenTeamPage: (AgentFeedRow) -> Unit = {},
 ) {
-    val openers = HomeRowOpeners(onOpen, onOpenArtifacts, onOpenSurface, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging, onOpenInbox, onOpenAutomations)
+    val openers = HomeRowOpeners(onOpen, onOpenArtifacts, onOpenSurface, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging, onOpenInbox, onOpenAutomations, onOpenWidgets, onOpenTeamPage)
     items(items, key = { it.key }, contentType = { (it as? AgentHomeItem.Row)?.row?.let { row -> row::class } ?: it::class }) { item ->
         val motion = (if (reduceMotion) Modifier else Modifier.animateItem(
             fadeInSpec = tween(180),
@@ -493,7 +524,9 @@ fun LazyListScope.agentHomeRows(
                 selected != null && selected == item.row.panelKey(), AgentHomeTags.row(item.key),
                 onOpen, onOpenArtifacts, onOpenSurface, onHold, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging, onOpenInbox = onOpenInbox,
                 onOpenAutomations = onOpenAutomations,
+                onOpenWidgets = onOpenWidgets,
             )
+            is AgentHomeItem.Card -> LayoutWidgetCard(item, layout, motion) { onOpenWidgets(item.row.widget.id) }
             is AgentHomeItem.LayoutGap -> Spacer(
                 motion
                     .contentMaxWidth(LocalWindowLayout.current)
@@ -535,6 +568,7 @@ internal fun AgentHomeCardRow(
     messaging: MessagingRowActions? = null,
     onOpenInbox: () -> Unit = {},
     onOpenAutomations: () -> Unit = {},
+    onOpenWidgets: (String?) -> Unit = {},
 ) {
     HomeCardRow(
         place = HomeCardPlace(item.first, item.last),
@@ -567,6 +601,12 @@ internal fun AgentHomeCardRow(
             AgentFeedRow.Plugins -> PlaceRow(stringResource(R.string.plugins_title), { PlaceMark(row) }, onOpenPlugins)
             AgentFeedRow.Pipelines -> PlaceRow(stringResource(R.string.pipelines_title), { PlaceMark(row) }, onOpenPipelines, onLongClick = hold)
             AgentFeedRow.Automations -> PlaceRow(stringResource(R.string.automations_title), { PlaceMark(row) }, onOpenAutomations, onLongClick = hold)
+            AgentFeedRow.Widgets -> PlaceRow(stringResource(R.string.widgets_title), { PlaceMark(row) }, { onOpenWidgets(null) }, onLongClick = hold)
+            AgentFeedRow.Handbook, AgentFeedRow.Memory, AgentFeedRow.Files -> {
+                val open = LocalTeamPageOpener.current
+                PlaceRow(teamPageTitle(row), { PlaceMark(row) }, { open?.invoke(row) }, onLongClick = hold)
+            }
+            is AgentFeedRow.Widget -> PlaceRow(row.widget.name, { PlaceMark(row) }, { onOpenWidgets(row.widget.id) }, onLongClick = hold)
             is AgentFeedRow.Feed -> FeedPlaceRow(row.unread, onOpenFeed, hold)
             is AgentFeedRow.Inbox -> InboxPlaceRow(row.unread, onOpenInbox, hold)
             is AgentFeedRow.Surface -> SurfaceRow(row) { onOpenSurface(row) }
@@ -682,6 +722,8 @@ internal fun AgentSearchEntryRow(
     detail: String? = null,
     /** What stands in the mark's lane in place of [glyph]: a found home row's own mark. */
     mark: (@Composable () -> Unit)? = null,
+    /** [title] is a draft's placeholder ([draftTitle]): italic, secondary. */
+    placeholder: Boolean = false,
     onClick: (() -> Unit)?,
 ) {
     val colors = HappyTheme.colors
@@ -702,8 +744,8 @@ internal fun AgentSearchEntryRow(
             if (detail == null) {
                 Text(
                     title,
-                    style = AgentHomeSpec.title,
-                    color = colors.text,
+                    style = AgentHomeSpec.title.placeholder(placeholder),
+                    color = placeholderColor(placeholder, colors.text),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -715,7 +757,7 @@ internal fun AgentSearchEntryRow(
             } else {
                 // What the daemon found it by, a line under its name.
                 Column(Modifier.padding(start = AgentHomeSpec.markGap).weight(1f)) {
-                    Text(title, style = AgentHomeSpec.title, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, style = AgentHomeSpec.title.placeholder(placeholder), color = placeholderColor(placeholder, colors.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(detail, style = AgentHomeSpec.detail, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -732,6 +774,10 @@ internal fun AgentFeedRow.panelKey(): String? = when (val row = this) {
     AgentFeedRow.Plugins -> MainPanelKey.PLUGINS
     AgentFeedRow.Pipelines -> MainPanelKey.PIPELINES
     AgentFeedRow.Automations -> MainPanelKey.AUTOMATIONS
+    AgentFeedRow.Widgets -> MainPanelKey.WIDGETS
+    AgentFeedRow.Handbook -> MainPanelKey.HANDBOOK
+    AgentFeedRow.Memory -> MainPanelKey.MEMORY
+    AgentFeedRow.Files -> MainPanelKey.FILES
     is AgentFeedRow.Feed -> MainPanelKey.FEED
     is AgentFeedRow.Inbox -> MainPanelKey.INBOX
     is AgentFeedRow.Channel -> MainPanelKey.channel(row.channelId)
@@ -748,7 +794,7 @@ private fun titleStart(row: AgentFeedRow): Dp {
     val (depth, marked) = when (row) {
         is AgentFeedRow.Conversation -> row.depth to AgentHomeSpec.hasMark(row.kind)
         is AgentFeedRow.Folder -> row.depth to (row.mark != null)
-        AgentFeedRow.Artifacts, is AgentFeedRow.OpenSpace, AgentFeedRow.Plugins, AgentFeedRow.Pipelines, AgentFeedRow.Automations, is AgentFeedRow.Feed, is AgentFeedRow.Inbox, is AgentFeedRow.Surface,
+        AgentFeedRow.Artifacts, is AgentFeedRow.OpenSpace, AgentFeedRow.Plugins, AgentFeedRow.Pipelines, AgentFeedRow.Automations, AgentFeedRow.Widgets, AgentFeedRow.Handbook, AgentFeedRow.Memory, AgentFeedRow.Files, is AgentFeedRow.Widget, is AgentFeedRow.Feed, is AgentFeedRow.Inbox, is AgentFeedRow.Surface,
         is AgentFeedRow.Channel, is AgentFeedRow.DirectMessage, is AgentFeedRow.Shared -> 0 to true
         is AgentFeedRow.Section -> return 0.dp
     }
@@ -770,7 +816,8 @@ private fun ConversationRow(row: AgentFeedRow.Conversation, onOpen: (String) -> 
     // Where the row is, for the preview to grow out of; read only when held.
     val placed = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val marked = AgentHomeSpec.hasMark(row.kind)
-    val title = row.title ?: stringResource(R.string.session_new_chat)
+    val title = row.shownTitle()
+    val placeholder = row.untitledDraft
     val working = stringResource(R.string.agent_home_working)
     // The call's press of this row ([VoiceTouch]): its light in the card's shape, which clips it, and the ripple.
     val voice = rememberVoiceTouchSource()
@@ -808,8 +855,8 @@ private fun ConversationRow(row: AgentFeedRow.Conversation, onOpen: (String) -> 
             if (forms == null) {
                 ShimmerText(
                     text = title,
-                    style = AgentHomeSpec.title,
-                    baseColor = colors.text,
+                    style = AgentHomeSpec.title.placeholder(placeholder),
+                    baseColor = placeholderColor(placeholder, colors.text),
                     highlightColor = ShimmerSpec.sheen(colors.text, colors.surfaceHigh),
                     shimmering = row.running,
                     fade = true,
@@ -818,7 +865,7 @@ private fun ConversationRow(row: AgentFeedRow.Conversation, onOpen: (String) -> 
             } else {
                 // A form waits: the title over the server's top label ("Security · Approval needed").
                 Column {
-                    Text(title, style = AgentHomeSpec.title, color = colors.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(title, style = AgentHomeSpec.title.placeholder(placeholder), color = placeholderColor(placeholder, colors.text), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     com.slopus.happy.ui.forms.FormListLabel(forms)
                 }
             }
@@ -1027,8 +1074,10 @@ fun AgentHomeList(
     /** The new sidebar's layout, which home is drawn from and arranged with; null for home's own order. */
     layout: HomeLayout? = null,
     onOpenAutomations: () -> Unit = {},
+    onOpenWidgets: (String?) -> Unit = {},
 ) {
     val opened = com.slopus.happy.ui.spaces.LocalOpenedSpaces.current
+    val teamPages: (AgentFeedRow) -> Unit = LocalTeamPageOpener.current ?: {}
     androidx.compose.runtime.LaunchedEffect(state.isScrollInProgress) {
         if (state.isScrollInProgress) opened?.revealed = null
     }
@@ -1051,7 +1100,7 @@ fun AgentHomeList(
             contentPadding = contentPadding,
         ) {
             header?.invoke(this)
-            agentHomeRows(items, reduceMotion, onOpen, onOpenArtifacts, onOpenSurface, onHold, selected, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging = messaging, adds = adds, onOpenInbox = onOpenInbox, layout = layout, onOpenAutomations = onOpenAutomations)
+            agentHomeRows(items, reduceMotion, onOpen, onOpenArtifacts, onOpenSurface, onHold, selected, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging = messaging, adds = adds, onOpenInbox = onOpenInbox, layout = layout, onOpenAutomations = onOpenAutomations, onOpenWidgets = onOpenWidgets, onOpenTeamPage = teamPages)
             item(key = "bottom", contentType = "bottom") { bottom() }
         }
     }
@@ -1070,7 +1119,7 @@ fun AgentHomeList(
     ) {
         CompositionLocalProvider(LocalHomeLayout provides layout) { list(Modifier) }
         CarriedEntry(layout) { row ->
-            AgentHomeCardRow(row, Modifier, false, AgentHomeTags.row("carried"), onOpen, onOpenArtifacts, onOpenSurface, null, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging, onOpenInbox = onOpenInbox, onOpenAutomations = onOpenAutomations)
+            AgentHomeCardRow(row, Modifier, false, AgentHomeTags.row("carried"), onOpen, onOpenArtifacts, onOpenSurface, null, onOpenFeed, onOpenPlugins, onOpenPipelines, onOpenSpace, messaging, onOpenInbox = onOpenInbox, onOpenAutomations = onOpenAutomations, onOpenWidgets = onOpenWidgets)
         }
     }
 }

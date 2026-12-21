@@ -177,12 +177,21 @@ final class AgentChatUltraList: UIView {
         if viewportSize == .zero { list.frame = bounds }
     }
 
+    /// A preview's rows are only read: a touch on them drags the list and
+    /// reaches nothing in a row, so a tap falls through to what holds it.
+    var onlyScrolls = false
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        list.takingMargins(super.hitTest(point, with: event), of: self)
+        let hit = super.hitTest(point, with: event)
+        if onlyScrolls, hit != nil { return list.scrollGestureHostView }
+        return list.takingMargins(hit, of: self)
     }
 
     /// The room the rows have between the bar and the composer.
     var viewportHeight: CGFloat { max(0, bounds.height - insets.top - insets.bottom) }
+
+    /// Where the rows show, between the insets.
+    var rowsBand: CGRect { CGRect(x: 0, y: insets.top, width: bounds.width, height: viewportHeight) }
 
     var distanceFromOldest: CGFloat { max(0, contentHeight - viewportHeight - distanceFromNewest) }
 

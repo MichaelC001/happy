@@ -17,14 +17,16 @@ public enum SidebarRows {
     /// `feed`: the Feed's row, nil for none. `plugins`: a Happy Cloud
     /// server's Plugins row under Artifacts (Steve: desktop has it in Settings
     /// alone, the phones and the iPad here too). `pipelines`: its Pipelines
-    /// row, directly under that. `messaging`: Happy Messaging's Channels
+    /// row, directly under that. `widgets`: the Widgets page's row, under
+    /// those; then `handbook`, `memory` and `files`, the team's Handbook,
+    /// Memory and Files pages (`PlaceRows`). `messaging`: Happy Messaging's Channels
     /// and Direct messages sections (`MessagingRows`), after the places.
     /// `brought`: tasks opened here and being joined or restored
     /// (`TaskAccess`), with when: listed, live and first in Tasks, until
     /// the server says. `shares`: what was shared with the person, newest
     /// first (`Shares`), merged into Tasks' Recent by when it was shared.
     public static func make(_ desktop: DesktopSnapshot, settings: [String: JSONValue], users: [String: TeamUser] = [:], feed: FeedRow? = nil, openedSpaces: [SpaceApp.Opened] = [], plugins: Bool = false, pipelines: Bool = false,
-                            automations: Bool = false, messaging: [Row] = [], brought: [String: Double] = [:], shares: [Shares.Entry] = []) -> [Row] {
+                            automations: Bool = false, widgets: Bool = false, handbook: Bool = false, memory: Bool = false, files: Bool = false, messaging: [Row] = [], brought: [String: Double] = [:], shares: [Shares.Entry] = []) -> [Row] {
         var rows: [Row] = []
         var descendants = Set<String>()
         // Subtasks stay out, as the person asked (§11): reached from their parent instead.
@@ -68,7 +70,7 @@ public enum SidebarRows {
             let children = (agent.subtasks ?? []).filter { !$0.isArchived }
             // A subtask or a project's session has no mark, as on desktop.
             var row = Row(id: id, nodeId: id, kind: owner == nil ? .session : .space, depth: depth,
-                label: label ?? agent.title ?? "Untitled", mark: owner.map { ownerMark(kind: kind ?? "", $0, profile: desktop.profile, users: users) } ?? .none,
+                label: label ?? agent.title ?? L.native_sidebarRows_untitled, mark: owner.map { ownerMark(kind: kind ?? "", $0, profile: desktop.profile, users: users) } ?? .none,
                 status: muted ? .none : status(agent), unread: !muted && (agent.unread != nil || (kind == "task" && owner.map { unreadTasks.contains($0.id) } == true)),
                 isHappy: owner?.systemKey == "chief_of_staff", agentId: agent.id, workspaceId: agent.workspaceId, targetKind: kind)
             row.targetId = owner?.id
@@ -85,6 +87,13 @@ public enum SidebarRows {
             }
             if kind == "task" {
                 row.isDraft = owner?.draft == true
+                // Unnamed and unsent: the New Tab it was opened as, never
+                // stored as its name.
+                if row.isDraft, label?.isEmpty != false, agent.title?.isEmpty != false {
+                    row.label = L.native_agents_newWork
+                    row.isPlaceholder = true
+                }
+                row.ownIcon = owner?.avatar?.kind == "image"
                 row.isPrivate = owner?.isPrivate == true
                 row.selfDestructAt = row.isPrivate ? owner?.selfDestructAt : nil
             }
@@ -110,27 +119,32 @@ public enum SidebarRows {
         // The person's inbox (§12), over the Feed: bold while something is unread.
         if desktop.inboxOn {
             let unread = desktop.inboxUnread ?? 0
-            var row = Row(id: "direct:inbox", nodeId: "direct:inbox", kind: .space, label: "Inbox", mark: .glyph("file-tray-outline"), unread: unread > 0, targetKind: "inbox")
+            var row = Row(id: "direct:inbox", nodeId: "direct:inbox", kind: .space, label: L.native_sidebarRows_inbox, mark: .glyph("file-tray-outline"), unread: unread > 0, targetKind: "inbox")
             row.count = unread > 0 ? unread : nil
             rows.append(row)
         }
         if let feed {
             // Bold while something is unread, with how many beside it.
-            var row = Row(id: "direct:feed", nodeId: "direct:feed", kind: .space, label: "Activity", mark: .glyph("feed"), unread: feed.unread > 0, targetKind: "feed")
+            var row = Row(id: "direct:feed", nodeId: "direct:feed", kind: .space, label: L.native_sidebarRows_activity, mark: .glyph("feed"), unread: feed.unread > 0, targetKind: "feed")
             row.count = feed.unread > 0 ? feed.unread : nil
             rows.append(row)
         }
-        rows.append(Row(id: "direct:artifacts", nodeId: "direct:artifacts", kind: .space, label: "Artifacts", mark: .glyph("doc"), targetKind: "artifacts"))
+        rows.append(Row(id: "direct:artifacts", nodeId: "direct:artifacts", kind: .space, label: L.native_sidebarRows_artifacts, mark: .glyph("doc"), targetKind: "artifacts"))
         // Desktop's Automations, under Artifacts, on a server that has automata.
         if automations {
-            rows.append(Row(id: "direct:automations", nodeId: "direct:automations", kind: .space, label: "Automations", mark: .glyph(Rows.automatonGlyph), targetKind: "automations"))
+            rows.append(Row(id: "direct:automations", nodeId: "direct:automations", kind: .space, label: L.native_sidebarRows_automations, mark: .glyph(Rows.automatonGlyph), targetKind: "automations"))
         }
         if plugins {
-            rows.append(Row(id: "direct:plugins", nodeId: "direct:plugins", kind: .space, label: "Plugins", mark: .glyph("plugin"), targetKind: "plugins"))
+            rows.append(Row(id: "direct:plugins", nodeId: "direct:plugins", kind: .space, label: L.native_sidebarRows_plugins, mark: .glyph("plugin"), targetKind: "plugins"))
         }
         if pipelines {
-            rows.append(Row(id: "direct:pipelines", nodeId: "direct:pipelines", kind: .space, label: "Pipelines", mark: .glyph("pipeline"), targetKind: "pipelines"))
+            rows.append(Row(id: "direct:pipelines", nodeId: "direct:pipelines", kind: .space, label: L.native_sidebarRows_pipelines, mark: .glyph("pipeline"), targetKind: "pipelines"))
         }
+        // Widgets (`capabilities.widgets`): its page, which no space pins by default.
+        if widgets { rows.append(WidgetRows.place()) }
+        if handbook { rows.append(PlaceRows.handbook()) }
+        if memory { rows.append(PlaceRows.memory()) }
+        if files { rows.append(PlaceRows.files()) }
         rows += joinedSurfaces(desktop).filter { SurfaceKinds.shown($0.surfaceType) && SurfaceKinds.opens($0) }
         let reads = Dictionary((desktop.conversationReads ?? []).map { ($0.agentId, $0) }, uniquingKeysWith: { first, _ in first })
         // A task's mentions are its conversations' together, subtasks' too.
@@ -150,7 +164,7 @@ public enum SidebarRows {
             return Row.MentionAt(agentId: agentId, messageId: message)
         }
         rows += messaging
-        heading("direct:bots", "Bots", add: .bot)
+        heading("direct:bots", L.native_sidebarRows_bots, add: .bot)
         for bot in bots {
             let at = rows.count
             botRow(bot)
@@ -176,7 +190,7 @@ public enum SidebarRows {
             }
         }
         if desktop.tasks != nil {
-            heading("direct:tasks", "Tasks", add: .task)
+            heading("direct:tasks", L.native_sidebarRows_tasks, add: .task)
             for task in tasks {
                 // Newer than this task: listed above it; with the person's
                 // own order, all of them first.
@@ -192,14 +206,14 @@ public enum SidebarRows {
             }
             flushShares(after: nil)
         } else if !pendingShares.isEmpty {
-            heading("direct:shared", "Recent", add: nil)
+            heading("direct:shared", L.native_sidebarRows_recent, add: nil)
             flushShares(after: nil)
         }
         if !DesktopSettingKeys.projectsHidden(settings) {
             let projects = desktop.projects.filter { $0.status != "archived" && $0.status != "archiving" }.sorted { ($0.orderKey, $0.id) < ($1.orderKey, $1.id) }
             // The phone makes no projects: a title over them, no "+", and
             // nothing at all while there are none.
-            if !projects.isEmpty { heading("direct:projects", "Projects", add: nil) }
+            if !projects.isEmpty { heading("direct:projects", L.native_sidebarRows_projects, add: nil) }
             for project in projects {
                 folder("project:\(project.id)", project.name, workspaceId: project.id, depth: 0, kind: "project", mark: projectMark(project))
                 for agent in project.agents where agent.parentAgentId == nil { agentRow(agent, depth: 1) }
@@ -222,10 +236,10 @@ public enum SidebarRows {
         var row: Row
         switch share.item {
         case .space(let spaceId):
-            row = Row(id: id, nodeId: id, kind: .space, label: share.title.isEmpty ? "Space" : share.title, mark: .glyph("layers"), targetKind: "space")
+            row = Row(id: id, nodeId: id, kind: .space, label: share.title.isEmpty ? L.native_sidebarRows_space : share.title, mark: .glyph("layers"), targetKind: "space")
             row.targetId = spaceId
         case .automaton(let automatonId):
-            row = Row(id: id, nodeId: id, kind: .space, label: share.title.isEmpty ? "Automaton" : share.title, mark: .glyph(Rows.automatonGlyph), agentId: share.agentId, targetKind: "automaton")
+            row = Row(id: id, nodeId: id, kind: .space, label: share.title.isEmpty ? L.native_sidebarRows_automaton : share.title, mark: .glyph(Rows.automatonGlyph), agentId: share.agentId, targetKind: "automaton")
             row.targetId = automatonId
         }
         row.isNew = share.new
@@ -300,7 +314,7 @@ public enum SidebarRows {
     static func redraw(_ row: inout Row, for agent: AgentWire.Agent, unreadTask: Bool = false) {
         row.status = row.muted ? .none : Rows.activity(agent)
         row.unread = !row.muted && (agent.unread != nil || unreadTask)
-        if row.kind == .session { row.label = agent.title ?? "Untitled" }
+        if row.kind == .session { row.label = agent.title ?? L.native_sidebarRows_untitled }
         row.activityTime = agent.activityAt.map(Rows.minute)
     }
 
@@ -326,12 +340,13 @@ public enum SidebarRows {
     }
 
     /// A bot's or task's face, as its home row wears it: a bot's picture, a
-    /// team task's author, the Chief of Staff's own picture where its
-    /// computer serves none, else the placeholder its ID picks.
+    /// task's own icon, else a team task's author, the Chief of Staff's own
+    /// picture where its computer serves none, else the placeholder its ID picks.
     static func ownerMark(kind: String, _ owner: DesktopSnapshot.Owner, profile: DesktopSnapshot.Profile?, users: [String: TeamUser]) -> Row.Mark {
         if kind == "bot", let avatar = owner.avatar {
             return .image(path: "/v0/bots/\(AgentClient.escape(owner.id))/avatar", thumbhash: avatar.thumbhash)
         }
+        if kind == "task", let icon = AgentWire.Avatar.icon(owner.avatar, path: EntityIconTarget.task(owner.id).path) { return icon }
         if kind == "task", let author = authorMark(owner, profile: profile, users: users) { return author }
         return owner.systemKey == "chief_of_staff" ? .happy : .placeholder(seed: owner.id)
     }

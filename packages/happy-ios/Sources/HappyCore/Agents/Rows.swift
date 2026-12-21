@@ -71,6 +71,8 @@ public struct Row: Equatable, Sendable, Identifiable {
         /// The new sidebar's icons or avatars widget: its items as a grid of
         /// tiles (`tiles`), one row for all of them (`SidebarArrangementRows`).
         case tiles
+        /// A widget's live card (`widget`), in a list widget or the recents.
+        case card
     }
 
     /// The mark in a row's leading lane.
@@ -154,6 +156,14 @@ public struct Row: Equatable, Sendable, Identifiable {
     /// A bot the person may rename and whose picture they may change or
     /// remove (its `canRename`), even where its instructions are not theirs.
     public var canRename = false
+    /// A task's or channel's mark is an icon of its own
+    /// (`capabilities.entityAvatars`), which Remove Icon takes away.
+    public var ownIcon = false
+    /// A channel's row, not a DM's, whether it wears the hash, the lock or
+    /// an icon of its own.
+    public var isChannel = false
+    /// A channel the person is an admin of, who may change its icon.
+    public var channelAdmin = false
     /// A count at the row's end, as iOS's lists show one (the Feed's unread
     /// entries); nil for none.
     public var count: Int?
@@ -171,6 +181,9 @@ public struct Row: Equatable, Sendable, Identifiable {
     /// A draft task, nobody else's to see until its first message: the row
     /// says "Draft" where a count would stand.
     public var isDraft = false
+    /// The label is a placeholder, not a name: a draft task with none yet
+    /// says "New Tab", in italic and muted, until it has one.
+    public var isPlaceholder = false
     /// A private task, its owner's alone for good (`private`).
     public var isPrivate = false
     /// A private task's self-destruct time (ms); nil for no timer.
@@ -193,6 +206,8 @@ public struct Row: Equatable, Sendable, Identifiable {
     /// The name of whoever shared it, as the team directory has it; nil
     /// while unknown.
     public var sharedByName: String?
+    /// A widget's row (`WidgetRows`): the widget whose live card it draws.
+    public var widget: Widget?
     public struct MentionAt: Equatable, Sendable {
         public var agentId: String?
         public var messageId: String

@@ -474,6 +474,13 @@ class AgentSession internal constructor(
     private val artifactImagesAvailability = keptCapability(ARTIFACT_IMAGES_AVAILABLE)
     val artifactImagesAvailable: StateFlow<Boolean> get() = artifactImagesAvailability.available
 
+    /**
+     * Whether tasks, Happy Spaces and channels offer Change icon… and Remove icon, and an artifact's page its
+     * picture too: bootstrap health's `capabilities.entityAvatars`.
+     */
+    private val entityAvatarsAvailability = keptCapability(ENTITY_AVATARS_AVAILABLE)
+    val entityAvatarsAvailable: StateFlow<Boolean> get() = entityAvatarsAvailability.available
+
     /** Whether Settings lists System monitor: bootstrap health's `capabilities.systemMonitorSurfaces` or `hostSystemMonitor`. */
     private val systemMonitorAvailability = keptCapability(SYSTEM_MONITOR_AVAILABLE)
     val systemMonitorAvailable: StateFlow<Boolean> get() = systemMonitorAvailability.available
@@ -537,6 +544,28 @@ class AgentSession internal constructor(
         kept = { withContext(Dispatchers.IO) { cachedResource(com.slopus.happy.sidebar.SidebarLayoutStore.RESOURCE) } },
         keep = { value -> withContext(Dispatchers.IO) { keepResource(com.slopus.happy.sidebar.SidebarLayoutStore.RESOURCE, value) } },
     )
+
+    /** Whether the server keeps widgets: bootstrap health's `capabilities.widgets`. */
+    private val widgetsAvailability = keptCapability(WIDGETS_AVAILABLE)
+
+    /** Whether the server keeps the team's handbook: bootstrap health's `capabilities.handbook`. Home's Handbook row. */
+    private val handbookAvailability = keptCapability(HANDBOOK_AVAILABLE)
+    val handbookAvailable: StateFlow<Boolean> get() = handbookAvailability.available
+
+    /** Whether the server keeps vaults: bootstrap health's `capabilities.vaults`. Home's Files row. */
+    private val vaultsAvailability = keptCapability(VAULTS_AVAILABLE)
+
+    /**
+     * Whether home lists Memory: a server with the team's handbook keeps its
+     * memory too (memory has no health flag of its own; it is a feature
+     * plugin), unless the person's feature plugins say it is off. A route
+     * refused as not installed turns it off ([Feature.notInstalled]).
+     */
+    private val memoryAvailable: Flow<Boolean> =
+        combine(handbookAvailability.available, features.unavailable(com.slopus.happy.memory.Memory.FEATURE)) { served, off -> served && !off }.distinctUntilChanged()
+
+    /** Every live widget, followed while health says `widgets`; its state is null while it doesn't. */
+    val widgets = com.slopus.happy.widgets.WidgetStore({ method, path, body -> client.decode<JsonObject>(method, path, body) }, events)
 
     /** Whether the server has home suggestion cards (happy-cluster's home cards): bootstrap health's `capabilities.homeCards`. */
     private val homeCardsAvailability = keptCapability(HOME_CARDS_AVAILABLE)
@@ -912,14 +941,18 @@ class AgentSession internal constructor(
     val feed: StateFlow<AgentFeed> = combine(
         combine(catalogWithIntents, subtasksHidden, ::Pair), combine(gitSnapshots, taskChanges, ::Pair),
         feedLibrary.state.map { if (it.available == true) it.unread else null }.distinctUntilChanged(),
-        combine(people, combine(pluginsAvailable, pipelinesAvailable, automataAvailable, ::Triple), combine(messaging?.list ?: MutableStateFlow(null), spacesAvailable, inboxUnread, ::Triple), sharedEntries) { users, (plugins, pipelines, automations), (channels, spaces, inbox), shared ->
-            FeedExtras(users, plugins, pipelines, automations, channels, spaces, inbox, shared)
+        combine(
+            combine(people, widgets.state.map { it != null }.distinctUntilChanged(), combine(handbookAvailable, memoryAvailable, vaultsAvailability.available, ::Triple), ::Triple),
+            combine(pluginsAvailable, pipelinesAvailable, automataAvailable, ::Triple), combine(messaging?.list ?: MutableStateFlow(null), spacesAvailable, inboxUnread, ::Triple), sharedEntries,
+        ) { (users, widgets, team), (plugins, pipelines, automations), (channels, spaces, inbox), shared ->
+            FeedExtras(users, plugins, pipelines, automations, channels, spaces, inbox, shared, widgets, team.first, team.second, team.third)
         },
     ) { (current, subtasksHidden), (git, tasks), feedUnread, extras ->
         val (catalog, pending) = current
         AgentFeed.derive(
             catalog.withSurfaceIntents(pending).withTaskIntents(pending), git = git, taskChanges = tasks, intents = IntentOverlay.of(pending), feedUnread = feedUnread, users = extras.users,
-            plugins = extras.plugins, pipelines = extras.pipelines, automations = extras.automations, recent = client.cloud, messaging = extras.channels, spaces = extras.spaces,
+            plugins = extras.plugins, pipelines = extras.pipelines, automations = extras.automations, widgets = extras.widgets,
+            handbook = extras.handbook, memory = extras.memory, files = extras.files, recent = client.cloud, messaging = extras.channels, spaces = extras.spaces,
             reads = catalog.reads(), hideSubtasks = subtasksHidden,
             inboxUnread = extras.inbox,
             shared = extras.shared,
@@ -1176,6 +1209,19 @@ class AgentSession internal constructor(
             if (e.status != 404) throw e
         }
         catalogLock.withLock { catalogState.update { it.withoutTask(taskId) } }
+    }
+
+    /**
+     * Puts [image] (a JPEG) on a task as its own icon, or takes its icon away with null
+     * (`PUT`/`DELETE /v0/tasks/:id/avatar`). Nothing changes here until the computer answers:
+     * its `{task, membership}` goes to the catalog, as `task.updated` would bring it. A refusal throws.
+     */
+    suspend fun setTaskIcon(taskId: String, image: ByteArray?) {
+        val path = EntityIcon.taskPath(taskId)
+        val answer = if (image == null) client.send("DELETE", path) else client.sendBytes("PUT", path, image, mapOf("Content-Type" to "image/jpeg"))
+        val body = AgentClient.json.parseToJsonElement(answer.text) as? JsonObject
+        val task = body?.get("task") as? JsonObject ?: throw AgentConnectionException(AgentConnectionException.Reason.InvalidResponse)
+        catalogLock.withLock { catalogState.update { it.withTask(task, body["membership"] as? JsonObject) } }
     }
 
     /** Names a task or bot (`kind`): the row wears it at once. */
@@ -1518,6 +1564,7 @@ class AgentSession internal constructor(
         inbox?.let { store -> scope.launch { client.conversationFeatures.map { it.inbox }.distinctUntilChanged().collectLatest { if (it) store.follow() } } }
         scope.launch { sidebarLayoutAvailable.collectLatest { if (it) sidebarLayout.follow() } }
         scope.launch { homeCardsAvailability.available.collectLatest { if (it) homeCards.follow() } }
+        scope.launch { widgetsAvailability.available.collectLatest { if (it) widgets.follow() } }
         scope.launch { genuiFormsAvailability.available.collectLatest { if (it) genuiForms.follow(events) } }
         scope.launch {
             intents.rejections.collectLatest { rejection ->
@@ -1792,6 +1839,7 @@ class AgentSession internal constructor(
         featuresAvailability.noteHealth(info.features)
         providerSignInAvailability.noteHealth(info.providerSignIn)
         artifactImagesAvailability.noteHealth(info.artifactImages)
+        entityAvatarsAvailability.noteHealth((bootstrap.health?.get("capabilities") as? JsonObject)?.get("entityAvatars") == JsonPrimitive(true))
         systemMonitorAvailability.noteHealth(info.systemMonitorSurfaces || info.hostSystemMonitor)
         hostSystemMonitorAvailability.noteHealth(info.hostSystemMonitor)
         taskDraftsAvailability.noteHealth(info.taskDrafts)
@@ -1800,6 +1848,9 @@ class AgentSession internal constructor(
         hideSubtasksAvailability.noteHealth(capabilities?.get("hideSubtasksSetting") == JsonPrimitive(true))
         sidebarLayoutAvailability.noteHealth(capabilities?.get("sidebarLayout") == JsonPrimitive(true))
         homeCardsAvailability.noteHealth(capabilities?.get("homeCards") == JsonPrimitive(true))
+        widgetsAvailability.noteHealth(capabilities?.get(com.slopus.happy.widgets.WidgetStore.CAPABILITY) == JsonPrimitive(true))
+        handbookAvailability.noteHealth(capabilities?.get("handbook") == JsonPrimitive(true))
+        vaultsAvailability.noteHealth(capabilities?.get("vaults") == JsonPrimitive(true))
         genuiFormsAvailability.noteHealth(com.slopus.happy.forms.HttpFormSource.served(bootstrap.health))
         callsAvailability.noteHealth(info.calls)
         avatarHash = info.thumbhash?.takeIf { it != known?.thumbhash || known.avatarFile == null }
@@ -2250,6 +2301,7 @@ class AgentSession internal constructor(
         /** Where the connection keeps whether its accounts sign in here. */
         const val PROVIDER_SIGN_IN_AVAILABLE = "provider-sign-in-available"
         const val ARTIFACT_IMAGES_AVAILABLE = "artifact-images-available"
+        const val ENTITY_AVATARS_AVAILABLE = "entity-avatars-available"
         const val SYSTEM_MONITOR_AVAILABLE = "system-monitor-available"
         const val HOST_SYSTEM_MONITOR_AVAILABLE = "host-system-monitor-available"
         const val TASK_DRAFTS_AVAILABLE = "task-drafts-available"
@@ -2258,6 +2310,9 @@ class AgentSession internal constructor(
         const val HOME_CARDS_AVAILABLE = "home-cards-available"
         const val HIDE_SUBTASKS_AVAILABLE = "hide-subtasks-available"
         const val SIDEBAR_LAYOUT_AVAILABLE = "sidebar-layout-available"
+        const val WIDGETS_AVAILABLE = "widgets-available"
+        const val HANDBOOK_AVAILABLE = "handbook-available"
+        const val VAULTS_AVAILABLE = "vaults-available"
         const val CALLS_AVAILABLE = "calls-available"
         /** The person wrote in a chat: its push alerts go (happy-cluster's private event). */
         const val PUSH_NOTIFICATION_CLEARED = "push.notification.cleared"
@@ -2283,6 +2338,10 @@ private data class FeedExtras(
     val spaces: Boolean,
     val inbox: Int?,
     val shared: List<com.slopus.happy.shares.SharedEntry>,
+    val widgets: Boolean = false,
+    val handbook: Boolean = false,
+    val memory: Boolean = false,
+    val files: Boolean = false,
 )
 
 /** `completed` of a computer's onboarding answer when it is a JSON boolean; null when it isn't there or is anything else. */

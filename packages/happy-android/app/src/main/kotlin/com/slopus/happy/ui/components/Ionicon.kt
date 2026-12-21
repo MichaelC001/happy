@@ -42,6 +42,11 @@ enum class Ionicon(val codepoint: Int) {
     AlertCircleOutline(0xf114), // alert-circle-outline
     AnalyticsOutline(0xf11c), // analytics-outline
     AppsOutline(0xf122), // apps-outline
+    GridOutline(0xf356), // grid-outline
+    BookOutline(0xf1a6), // book-outline
+    ShareSocialOutline(0xf575), // share-social-outline
+    ArrowForward(0xf133), // arrow-forward
+    AddCircleOutline(0xf105), // add-circle-outline
     Archive(0xf124), // archive
     ArchiveOutline(0xf125), // archive-outline
     ArrowBack(0xf127), // arrow-back

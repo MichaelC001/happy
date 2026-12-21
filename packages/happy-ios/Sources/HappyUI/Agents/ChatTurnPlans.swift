@@ -171,14 +171,14 @@ struct ToolWords: Equatable {
     /// read is still a read. What a tool section's summary counts.
     static func kind(_ tool: ChatItem.Tool) -> String {
         let verb = switch verb(tool.name, status: "completed", presentation: tool.presentation) {
-        case W.exploring, W.explored: "Explore"
-        case W.typing, W.typed: "Type"
+        case W.exploring, W.explored: L.native_turns_kindExplore
+        case W.typing, W.typed: L.native_turns_kindType
         case W.reading: W.read
         case W.editing, W.edited: W.edit
-        case W.waiting, W.waited: "Wait"
+        case W.waiting, W.waited: L.native_turns_kindWait
         case W.used, W.tool: W.tool
-        case W.created: "Create"
-        case W.updated: "Update"
+        case W.created: L.native_turns_kindCreate
+        case W.updated: L.native_turns_kindUpdate
         case let other: other
         }
         return verb == W.tool ? humanize(tool.name) : verb
@@ -387,10 +387,10 @@ extension ChatPlanner {
     /// A call that showed the person something (desktop's media and
     /// artifact rows, `ToolResultLayout`): its line, and under it the
     /// pictures, recordings, files or card it showed.
-    static func toolResult(_ tool: ChatItem.Tool, item: ChatItem, key: Key, syntax: CodeSyntaxService, proposals: [String: ProposalShown], copied: String? = nil) -> ChatRowPlan {
+    static func toolResult(_ tool: ChatItem.Tool, item: ChatItem, key: Key, syntax: CodeSyntaxService, proposals: [String: ProposalShown], widgets: [String: WidgetShown] = [:], copied: String? = nil) -> ChatRowPlan {
         let line = ToolLine(tool, environment: key.environment)
         var row = line.layout(key)
-        let body = Self.body(item, key: key, syntax: syntax, proposals: proposals, copied: copied) { parts in
+        let body = Self.body(item, key: key, syntax: syntax, proposals: proposals, widgets: widgets, copied: copied) { parts in
             let result = ToolResultLayout(width: key.width, maxContentWidth: key.maxContentWidth, line: row, parts: parts)
             row = result.line
             return result.body
@@ -400,16 +400,8 @@ extension ChatPlanner {
     }
 
     /// The words desktop's `TurnSummary` ends a turn with, by its reason.
-    static func turnWords(_ reason: String) -> (verb: String, joiner: String) {
-        typealias W = Strings.Turns
-        let pair = switch reason {
-        case "steering": W.steered
-        case "compaction": W.worked
-        case "abort": W.stopped
-        case "error": W.failed
-        default: W.completed
-        }
-        return (pair.0, pair.1)
+    static func turnWords(_ reason: String, _ duration: String?) -> String {
+        Strings.Turns.ended(reason, duration: duration)
     }
 
     /// How the turn ended (`TurnStatusLayout`): "Completed in 12s", led by

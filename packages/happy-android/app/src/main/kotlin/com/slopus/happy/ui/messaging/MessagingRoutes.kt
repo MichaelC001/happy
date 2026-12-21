@@ -34,6 +34,8 @@ import com.slopus.happy.messaging.MessagingRefusal
 import com.slopus.happy.messaging.MessagingSource
 import com.slopus.happy.ui.connection.LocalAgentPictures
 import com.slopus.happy.ui.connection.currentNetworkProblem
+import com.slopus.happy.ui.conversation.openConversation
+import com.slopus.happy.ui.spaces.openSpace
 import com.slopus.happy.ui.page
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -119,7 +121,27 @@ fun rememberMessagingRowActions(session: AgentSession, permissions: ServerPermis
         }
     }
     val canCreate = permissions.mayCreateChannels()
-    val actions = remember(source, navigation, canCreate) {
+    // A channel's own icon, where the server keeps them; a refusal is said in home's notice, naming the channel.
+    val icons = session.entityAvatarsAvailable.collectAsStateWithLifecycle().value
+    val iconNames = remember(source) { HashMap<String, String>() }
+    fun setIcon(channelId: String, jpeg: ByteArray?) {
+        val source = source ?: return
+        scope.launch {
+            try {
+                source.setIcon(channelId, jpeg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: MessagingException) {
+                notice = context.getString(R.string.entity_icon_failed, "#" + iconNames[channelId].orEmpty()) + " " + context.messagingRefusalText(e.refusal)
+            }
+        }
+    }
+    val pickIcon = com.slopus.happy.ui.connection.rememberPhotoPickerFor(
+        onPicked = { channelId, jpeg -> setIcon(channelId, jpeg) },
+        onFailed = { notice = context.getString(R.string.entity_icon_failed_unnamed) },
+    )
+    val owner = permissions.owner
+    val actions = remember(source, navigation, canCreate, icons, owner) {
         if (source == null || navigation == null) return@remember null
         fun run(block: suspend MessagingSource.() -> Unit) {
             scope.launch {
@@ -143,6 +165,9 @@ fun rememberMessagingRowActions(session: AgentSession, permissions: ServerPermis
             onNotify = { id, level -> run { setNotify(id, level) } },
             canCreate = canCreate,
             onHide = { id -> run { setHidden(id, true) } },
+            onChangeIcon = if (icons) { id, name -> iconNames[id] = name; pickIcon(id) } else null,
+            onRemoveIcon = if (icons) { id, name -> iconNames[id] = name; setIcon(id, null) } else null,
+            owner = owner,
         )
     }
     return actions to notice
@@ -282,13 +307,14 @@ private fun ChannelPage(session: AgentSession, source: MessagingSource, route: C
         val (plain, ids) = channelDraftMessage(route.send, members)
         feed.send(plain, ids)
     }
-    val actions = remember(feed, work, resources, context, features.reactions) {
+    val spacesAvailable by session.spacesAvailable.collectAsStateWithLifecycle()
+    val actions = remember(feed, work, resources, context, features.reactions, spacesAvailable) {
         ChannelScreenActions(
             onBack = { nav.popBackStack() },
             onDetails = { nav.navigate(ChannelSettingsRoute(route.connectionId, route.channelId)) },
-            onSend = { text, mentions ->
+            onSend = { text, mentions, everyone ->
                 typing.stop()
-                feed.send(text, mentions)
+                feed.send(text, mentions, mentionsChannel = everyone)
             },
             onEdit = { message, text, mentions -> work.run(context) { feed.edit(message, text, mentions) } },
             onDelete = { message -> work.run(context) { feed.delete(message) } },
@@ -322,6 +348,9 @@ private fun ChannelPage(session: AgentSession, source: MessagingSource, route: C
             artifactCovers = session.feedCovers,
             artifactThumbnails = thumbnails,
             onJoin = { work.run(context) { source.join(route.channelId) } },
+            onOpenMessage = { id -> holder.viewModelScope.launch { goTo(id) } },
+            onOpenSpace = { space: com.slopus.happy.spaces.SpaceResult -> nav.openSpace(com.slopus.happy.ui.spaces.SpaceRoute(route.connectionId, space.id, space.preview)) }.takeIf { spacesAvailable },
+            onOpenAgent = { agentId -> nav.openConversation(route.connectionId, agentId) },
         )
     }
     // A tag or a Happy link in a message reads as the agent chat's do: under the live name of what it
@@ -334,6 +363,9 @@ private fun ChannelPage(session: AgentSession, source: MessagingSource, route: C
         for (text in view.messages.map { it.text } + view.pending.map { it.text }) {
             reader.read(com.slopus.happy.references.HappyReferences.linkTags(text, session::isHere))
         }
+        // The artifacts agents posted, for their live titles and their cards' covers.
+        val posted = view.messages.flatMap { it.embeds }.filterIsInstance<com.slopus.happy.messaging.MessageEmbed.Artifact>().map { it.artifactId }.distinct()
+        if (posted.isNotEmpty()) reader.read(posted.joinToString("") { "<happy-artifact id=\"$it\"/>" })
     }
     // A link opens what it names here, as in an agent chat; anything else as the app opens links.
     val happyLinks = com.slopus.happy.ui.connection.LocalHappyLinks.current
@@ -374,11 +406,11 @@ private fun ChannelPage(session: AgentSession, source: MessagingSource, route: C
         onAddAttachments = draft?.let { queue -> { files -> queue.add(context, emptyList(), staged = files) } },
         onPasteAttachments = draft?.let { queue -> { uris -> queue.add(context, uris) } },
         onRemoveAttachment = { draft?.remove(it) }, onRetryAttachment = { draft?.retry(it) },
-        onSendAttached = { text, mentions ->
+        onSendAttached = { text, mentions, everyone ->
             typing.stop()
             val files = draft?.takeReady()
             if (files.isNullOrEmpty()) false else {
-                feed.send(text, mentions, files)
+                feed.send(text, mentions, files, everyone)
                 true
             }
         },
@@ -488,6 +520,7 @@ private fun ChannelSettingsPage(session: AgentSession, source: MessagingSource, 
             onArchive = { view.channel?.let { channel -> work.run(context) { source.update(channel, ChannelChange(archived = true)); leaveToHome() } } },
             onNoticeClosed = { work.notice = null },
             onReceipts = { on -> work.run(context) { receipts.setEnabled(on) } },
+            onOpenAgent = { agentId -> nav.openConversation(route.connectionId, agentId) },
         )
     }
     val permissions by session.permissions.collectAsStateWithLifecycle()

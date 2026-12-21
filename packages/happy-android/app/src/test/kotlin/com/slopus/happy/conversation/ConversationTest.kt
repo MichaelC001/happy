@@ -867,9 +867,9 @@ class ConversationTest {
         advanceUntilIdle()
         assertFalse(chat.state.value.created)
         assertTrue(chat.state.value.loaded)
-        // A task unless a bot is picked, unnamed, and the keyboard up in the composer.
+        // A task unless a bot is picked, unnamed, and the keyboard down: nothing asks the composer for focus.
         assertEquals(NewWork(WorkChoice(WorkKind.Task, "")), chat.state.value.newWork)
-        assertEquals(ComposerFocus(1, 0), chat.state.value.composerFocus)
+        assertNull(chat.state.value.composerFocus)
         // Only the picker's models and the computer's skills are read.
         assertEquals(setOf("/v0/config", "/v0/skills"), agent.paths("GET").toSet())
         assertTrue(agent.paths("POST").isEmpty())
@@ -922,6 +922,18 @@ class ConversationTest {
         assertEquals(1, agent.requests.count { it.second == "/v0/tasks" })
         assertEquals(listOf("/v0/agents/a9/send"), agent.paths("POST").filter { it.endsWith("/send") })
         assertNull(chat.state.value.newWork)
+    }
+
+    @Test fun `an empty draft opened again is new work again, its selector shown`() = runTest {
+        val agent = FakeAgent()
+        agent.bootstrap = """{"agent":{"id":"a1","workspaceId":"w1","status":"idle"},"draft":{"value":null,"updatedAt":null},"pending":[]}"""
+        // Opened from Recent or reused by the next compose: the chat exists, nothing in it yet.
+        val chat = conversation(agent, draftTask = true)
+        advanceUntilIdle()
+        chat.followDraft("t1", draft = true, private = false)
+        advanceUntilIdle()
+        assertTrue(chat.state.value.created)
+        assertNotNull(chat.state.value.newWork)
     }
 
     @Test fun `a draft made private is told so before its first message goes, and its timer after`() = runTest {

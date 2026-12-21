@@ -21,8 +21,8 @@ sealed interface AgentFeedRow {
         override val key get() = "artifacts"
     }
 
-    /** One Space opened in the current account, regardless of version or preview mode. */
-    data class OpenSpace(val id: String, val title: String, val preview: Boolean) : AgentFeedRow {
+    /** One Space opened in the current account, regardless of version or preview mode; [icon], its own where it has one. */
+    data class OpenSpace(val id: String, val title: String, val preview: Boolean, val icon: EntityIcon? = null) : AgentFeedRow {
         override val key get() = "space-$id"
     }
 
@@ -39,6 +39,31 @@ sealed interface AgentFeedRow {
     /** Desktop's Automations row under Artifacts, where the server has automata: every one the person sees. */
     data object Automations : AgentFeedRow {
         override val key get() = "automations"
+    }
+
+    /** The Widgets page, where the server keeps widgets: every one, live, and "Create a widget". */
+    data object Widgets : AgentFeedRow {
+        override val key get() = "widgets"
+    }
+
+    /** The team's handbook (`nav:handbook`), where the server keeps one: its pages by section, each opening to read. */
+    data object Handbook : AgentFeedRow {
+        override val key get() = "handbook"
+    }
+
+    /** The team's memory (`nav:memory`), read-only: its graph and a table per class. */
+    data object Memory : AgentFeedRow {
+        override val key get() = "memory"
+    }
+
+    /** Files (`nav:files`): every vault of the team the person sees. */
+    data object Files : AgentFeedRow {
+        override val key get() = "files"
+    }
+
+    /** A widget the new sidebar places (`widget:<id>`), drawn as its live card; home lists none on its own. */
+    data class Widget(val widget: com.slopus.happy.widgets.Widget) : AgentFeedRow {
+        override val key get() = "widget-${widget.id}"
     }
 
     /** The person's inbox (§12), first among home's places: how many of its entries are unread. */
@@ -74,7 +99,8 @@ sealed interface AgentFeedRow {
      * A channel the person is in, under Channels: "# name", a lock for a
      * [private] one. Unread, its name is bold with [unread] beside it,
      * [mentions] of the person standing out; [marked] alone (marked unread,
-     * no count) is a dot.
+     * no count) is a dot. Its own [icon], where it has one, stands in for
+     * the # or the lock; [admin]: the person is one of its admins.
      */
     data class Channel(
         val channelId: String,
@@ -86,6 +112,8 @@ sealed interface AgentFeedRow {
         val notify: com.slopus.happy.messaging.NotifyLevel = com.slopus.happy.messaging.NotifyLevel.Mentions,
         val defaultNotify: com.slopus.happy.messaging.NotifyLevel? = null,
         val notifyInherited: Boolean = false,
+        val icon: EntityIcon? = null,
+        val admin: Boolean = false,
     ) : AgentFeedRow {
         override val key get() = "channel-$channelId"
     }
@@ -156,6 +184,8 @@ sealed interface AgentFeedRow {
         val botId: String? = null,
         /** The person may rename this bot and change its picture ([botCanRename]). */
         val canRename: Boolean = false,
+        /** A task's [picture] is an icon of its own (happy-cluster's `avatar`), not its author's face: Remove icon is offered. */
+        val ownIcon: Boolean = false,
         /** Unread mentions of the person here (§3.3); a task's own row counts all its conversations'. */
         val mentions: Int = 0,
         /** The GenUI forms waiting here (the server's summary); its top label goes under the title. */
@@ -181,10 +211,14 @@ sealed interface AgentFeedRow {
     }
 }
 
-/** One of home's fixed places, a page of the phone's own: Activity, Artifacts, Automations, Plugins or Pipelines. */
+/** One of home's fixed places, a page of the phone's own: Activity, Artifacts, Automations, Plugins, Pipelines, Widgets, Handbook, Memory or Files. */
 val AgentFeedRow.homePage: Boolean
     get() = this is AgentFeedRow.Inbox || this is AgentFeedRow.Feed || this == AgentFeedRow.Artifacts || this is AgentFeedRow.OpenSpace || this == AgentFeedRow.Plugins ||
-        this == AgentFeedRow.Pipelines || this == AgentFeedRow.Automations
+        this == AgentFeedRow.Pipelines || this == AgentFeedRow.Automations || this == AgentFeedRow.Widgets || this.teamPage
+
+/** Handbook, Memory or Files: the team's own pages, which open from a place row as the rest do. */
+val AgentFeedRow.teamPage: Boolean
+    get() = this == AgentFeedRow.Handbook || this == AgentFeedRow.Memory || this == AgentFeedRow.Files
 
 enum class ConversationKind { Bot, Task, Project, Subtask }
 
@@ -301,6 +335,14 @@ data class AgentFeed(
             pipelines: Boolean = false,
             /** The server has automata: an Automations row under Artifacts. */
             automations: Boolean = false,
+            /** The server keeps widgets: a Widgets row after the other places. */
+            widgets: Boolean = false,
+            /** The server keeps a handbook: a Handbook row after Widgets. */
+            handbook: Boolean = false,
+            /** The person may read the team's memory: a Memory row after Handbook. */
+            memory: Boolean = false,
+            /** The server keeps vaults: a Files row after Memory. */
+            files: Boolean = false,
             /** Recent by last activity, as Happy Cloud orders it; the person's list order where false. */
             recent: Boolean = false,
             /** Happy Messaging's channels and DMs, where the server has it: their sections after everything else. */
@@ -328,7 +370,7 @@ data class AgentFeed(
                 agentId: String, title: String?, kind: ConversationKind, depth: Int,
                 picture: String? = null, thumbhash: String? = null, parentId: String? = null, nesting: Int = 0,
                 seed: String? = null, happy: Boolean = false, taskId: String? = null, draft: Boolean = false,
-                botId: String? = null, canRename: Boolean = false, mentions: Int? = null,
+                botId: String? = null, canRename: Boolean = false, mentions: Int? = null, ownIcon: Boolean = false,
                 /** A bot muted on the desktop: listed, its subtasks too, without activity or unread (iOS SidebarRows' `muted`). */
                 muted: Boolean = false,
             ): Boolean {
@@ -362,6 +404,7 @@ data class AgentFeed(
                     draft = draft,
                     botId = botId,
                     canRename = canRename,
+                    ownIcon = ownIcon,
                     mentions = if (muted) 0 else mentions ?: reads[agentId]?.mentions ?: 0,
                 )
                 var delegating = false
@@ -431,8 +474,10 @@ data class AgentFeed(
                 val agentId = (task["agent"] as? JsonObject)?.string("id") ?: return
                 val id = task.string("id")
                 if (id != null && id in removed) return
-                // In a team a task wears its author's face (iOS a2597f4d6): the person's own from the profile,
-                // another member's as read, else that member's placeholder.
+                // A task's own icon first (happy-cluster's `avatar`). Without one, in a team a task wears its
+                // author's face (iOS a2597f4d6): the person's own from the profile, another member's as read,
+                // else that member's placeholder.
+                val icon = EntityIcon.task(task)
                 val author = task.string("ownerUserId")?.takeIf { catalog.userId != null }
                 val photo = when (author) {
                     null -> null
@@ -441,8 +486,9 @@ data class AgentFeed(
                 }
                 agentRows(
                     agentId, id?.let(intents.titles::get) ?: task.string("name"), ConversationKind.Task, 0,
-                    picture = author?.takeIf { photo != null }?.let(TeamUser::photoPath), thumbhash = photo, seed = author ?: id ?: agentId,
-                    taskId = id,
+                    picture = icon?.path ?: author?.takeIf { photo != null }?.let(TeamUser::photoPath), thumbhash = if (icon != null) icon.thumbhash else photo,
+                    seed = author ?: id ?: agentId,
+                    taskId = id, ownIcon = icon != null,
                     draft = (task["draft"] as? JsonPrimitive)?.content == "true",
                     mentions = id?.let(taskMentions::get) ?: 0,
                 )
@@ -453,11 +499,15 @@ data class AgentFeed(
                     val people = joined.channel.others(catalog.userId).map { id -> users[id] ?: TeamUser(id) }
                     AgentFeedRow.DirectMessage(joined.id, people, read.unread, read.mentions, read.markedUnread, joined.membership.notify)
                 } else {
-                    AgentFeedRow.Channel(joined.id, joined.channel.name.orEmpty(), joined.channel.isPrivate, read.unread, read.mentions, read.markedUnread, joined.membership.notify, joined.channel.defaultNotify, joined.membership.notifyInherited)
+                    AgentFeedRow.Channel(
+                        joined.id, joined.channel.name.orEmpty(), joined.channel.isPrivate, read.unread, read.mentions, read.markedUnread, joined.membership.notify,
+                        joined.channel.defaultNotify, joined.membership.notifyInherited, joined.channel.icon, joined.membership.role == com.slopus.happy.messaging.ChannelRole.Admin,
+                    )
                 }
             }
 
-            // The drawer's order (Steve): the inbox, Activity, Artifacts, Automations, then Plugins and Pipelines.
+            // The drawer's order (Steve): the inbox, Activity, Artifacts, Automations, then Plugins, Pipelines and Widgets;
+            // then the team's Handbook, Memory and Files.
             section(AgentFeedSection.Places) {
                 inboxUnread?.let { rows += AgentFeedRow.Inbox(it) }
                 feedUnread?.let { rows += AgentFeedRow.Feed(it) }
@@ -465,6 +515,10 @@ data class AgentFeed(
                 if (automations) rows += AgentFeedRow.Automations
                 if (plugins) rows += AgentFeedRow.Plugins
                 if (pipelines) rows += AgentFeedRow.Pipelines
+                if (widgets) rows += AgentFeedRow.Widgets
+                if (handbook) rows += AgentFeedRow.Handbook
+                if (memory) rows += AgentFeedRow.Memory
+                if (files) rows += AgentFeedRow.Files
             }
             // Channels and DMs after the places, above the bots, as iOS lists them (SidebarRows).
             // What the reader hid has no row: the server's layout never places it, so it
