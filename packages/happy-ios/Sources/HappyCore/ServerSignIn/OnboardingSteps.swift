@@ -10,7 +10,7 @@ import Foundation
 public struct SetupStepCard: Equatable, Sendable, Identifiable {
     public enum Kind: Equatable, Sendable {
         case computer, inference, github, gitlab, plugins, teammates
-        case profile, mobileApp, paymentMethod, payment
+        case profile, mobileApp, notifications, paymentMethod, payment
         /// A gate this build has no card for: named, and skippable.
         case other(String)
     }
@@ -50,6 +50,8 @@ public struct SetupStepCard: Equatable, Sendable, Identifiable {
     public var found: [FoundSignIn] = []
     /// What the step's one tap pays (Add credit's top-up); nil: nothing.
     public var price: Money?
+    /// The agent's own words for it (`offers_copy`), each over the app's own.
+    public var custom: StepCopy?
     public var id: String { item }
 
     public init(item: String, step: String, focus: String? = nil, phase: Phase = .pending, required: Bool = false, acts: Bool = true) {
@@ -66,6 +68,7 @@ public struct SetupStepCard: Equatable, Sendable, Identifiable {
         case ("teammates", _): .teammates
         case ("profile", _): .profile
         case ("mobileApp", _): .mobileApp
+        case ("notifications", _): .notifications
         case ("paymentMethod", _): .paymentMethod
         case ("payment", _): .payment
         default: .other(step)
@@ -101,10 +104,10 @@ public struct SetupStepCard: Equatable, Sendable, Identifiable {
     /// Still the person's to do or skip.
     public var open: Bool { phase == .pending || phase == .working || phase == .waiting }
 
-    /// The step's instructions are written in the agent's own message (the
-    /// computer's numbered steps): no card under it, only its actions, and
-    /// what it came to in their place.
-    public var instructsInMessage: Bool { kind == .computer }
+    /// The step's instructions are written in the agent's own message: no
+    /// card under it, only its actions. None is now: the computer's step is
+    /// a card handing off to the computer, its steps on the screen it opens.
+    public var instructsInMessage: Bool { false }
 }
 
 /// An AI sign-in or key found on one of the person's computers, on the AI
@@ -203,10 +206,15 @@ extension OnboardingChatState {
             guard let step = item.offersStep else { continue }
             // A card narrowed to one plugin follows that plugin, else its gate.
             let known = (step == "plugins" ? item.offersFocus.flatMap { live[step + ":" + $0] } : nil) ?? live[step]
-            var card = SetupStepCard(item: item.id, step: step, focus: item.offersFocus, phase: known?.phase ?? .pending, required: known?.required ?? false, acts: acts)
+            var phase = known?.phase ?? .pending
+            // The step offered again after it was skipped (the AI step, notifications): the server opens its gate
+            // again as it serves this card, so a skip still heard belongs to the earlier card, not this one.
+            if phase == .skipped, item.id == awaiting, items[..<index].contains(where: { $0.role == .agent && $0.offersStep == step }) { phase = .pending }
+            var card = SetupStepCard(item: item.id, step: step, focus: item.offersFocus, phase: phase, required: known?.required ?? false, acts: acts)
             card.note = known?.note
             card.found = known?.found ?? []
             card.price = known?.price
+            card.custom = item.offersCopy
             // What comes first after it: the step's result, or the step offered again.
             let next = items[(index + 1)...].first { ($0.role == .user && $0.step?.id == step) || ($0.role == .agent && $0.offersStep == step) }
             if let next, next.role == .agent {
@@ -214,9 +222,42 @@ extension OnboardingChatState {
             } else if let outcome = next?.step?.outcome {
                 card.phase = outcome == .skipped ? .skipped : .done(next?.text ?? "")
             }
+            // Only one card or form is live, the one the agent waits on: a later one of any step or kind
+            // supersedes this, which goes on below (Steve, 2026-12-21).
+            if card.phase == .pending || card.phase == .working, let awaiting, awaiting != item.id,
+               items[(index + 1)...].contains(where: { $0.id == awaiting }) {
+                card.phase = .continued
+            }
             cards[item.id] = card
         }
         return cards
+    }
+
+    /// The server answers presence itself. Notification consent alone
+    /// cannot answer its card: the phone must hear from iOS first.
+    public func installedCard(live: [String: SetupStepLive]) -> SetupStepCard? {
+        guard sending == nil, problem == nil, !signedOut, let awaiting, let step = awaitedStep,
+              let card = setupCards(live: live)[awaiting], card.step == step.id,
+              case .done = card.phase else { return nil }
+        switch card.kind {
+        case .computer, .mobileApp, .notifications: return nil
+        default: return card
+        }
+    }
+
+    /// Arm the stall recovery timer only while the person has no usable
+    /// input. A read error already has its own retry action.
+    public var waitingWithoutAction: Bool {
+        guard sending == nil, problem == nil, !signedOut else { return false }
+        guard status == .waiting else { return typing }
+        guard !textShown else { return false }
+        switch shownInput {
+        case .none: return true
+        case .step(let id, let focus):
+            if case .other = SetupStepCard(item: "", step: id, focus: focus).kind { return true }
+            return false
+        default: return false
+        }
     }
 
     /// The step the agent waits on now, if its input is a step's card.

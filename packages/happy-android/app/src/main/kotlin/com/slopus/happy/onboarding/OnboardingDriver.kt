@@ -28,8 +28,6 @@ class OnboardingDriver(
     initial: CloudOnboarding? = null,
     private val completeLimit: Long = 10_000L,
     private val mark: () -> ComputerStepMark? = { null },
-    /** Whether the phone's notification permission is decided ([CloudOnboarding.withNotificationsDecided]). */
-    private val notificationsDecided: () -> Boolean = { false },
     /** Whether the server takes payments now (`GET /v0/payments`'s `enabled`), asked once an open payment gate comes. */
     private val paymentsEnabled: suspend () -> Boolean = { true },
     private val generation: () -> Long = { 0L },
@@ -173,7 +171,7 @@ class OnboardingDriver(
         if (paymentsOff == null && onboarding.asksPayments) {
             paymentsOff = try { !paymentsEnabled() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
         }
-        val answer = onboarding.withNotificationsDecided(notificationsDecided()).withPaymentsOff(paymentsOff == true).withComputerStep(mark())
+        val answer = onboarding.withNotificationsInChat().withPaymentsOff(paymentsOff == true).withComputerStep(mark())
         synchronized(this) {
             grantChanged()
             if (current != grant) return
@@ -184,7 +182,8 @@ class OnboardingDriver(
             val upgraded = state.value.onboarding != null && previous == null && answer.desktopHandoff != null
             if (upgraded || previous != null && previous.sessionBinding != answer.desktopHandoff?.sessionBinding) {
                 retryAt.value = null
-                state.value = OnboardingFlow(top = state.value.top, joined = upgraded && state.value.joined)
+                val chatted = upgraded && state.value.chatted
+                state.value = OnboardingFlow(top = state.value.top, joined = upgraded && state.value.joined, chatted = chatted, covered = chatted && state.value.covered)
             }
             live.value = answer
             val retry = retryAt.value?.let { now() >= it && answer.canFinishPair } == true

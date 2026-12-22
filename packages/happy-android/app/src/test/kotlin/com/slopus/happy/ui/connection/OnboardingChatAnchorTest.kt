@@ -16,6 +16,7 @@ import com.slopus.happy.connection.ChatRole
 import com.slopus.happy.connection.ChatStatus
 import com.slopus.happy.ui.PHONE
 import com.slopus.happy.ui.bounds
+import com.slopus.happy.ui.chat.MarkdownSpec
 import com.slopus.happy.ui.node
 import com.slopus.happy.ui.setHappyContent
 import org.junit.Assert.assertEquals
@@ -60,7 +61,7 @@ class OnboardingChatAnchorTest {
         assertEquals(words.top.value, after.top.value, 0.5f)
     }
 
-    @Test fun aShortChatStillReadsFromTheTopWithNothingAboveItsFirstMessage() {
+    @Test fun aShortChatReadsFromAThirdDownTheColumnAsOnIos() {
         rule.setHappyContent {
             OnboardingChatScreen(
                 OnboardingChatState(items = listOf(asked), status = ChatStatus.Waiting, input = options, awaiting = "q", steady = true, avatar = ChatAvatar.Founder),
@@ -69,7 +70,28 @@ class OnboardingChatAnchorTest {
         }
         val column = rule.node(OnboardingChatTags.LIST).bounds
         val words = rule.onNodeWithText("Which AI do you use today?", useUnmergedTree = true).bounds
-        // Never scrolled above the transcript's start: the first message is at its top.
-        assertTrue(words.top - column.top < 40.dp)
+        // The first message reads from 30% down, where every batch after it does (iOS's lead).
+        val share = column.top + (column.bottom - column.top) * AnchorSpec.SHARE
+        assertTrue("words at ${words.top}, a third down is $share", words.top - 11.dp > share - 24.dp && words.top - 11.dp < share + 24.dp)
+    }
+
+    /** Kirill, 2026-12-21: the dots before the first read sat on the screen's foot, then the words jumped to its top. */
+    @Test fun theDotsBeforeTheFirstReadStandWhereItsWordsCome() {
+        // Before the first read: the agent works, and nothing is known of the server yet.
+        var state by mutableStateOf(OnboardingChatState())
+        rule.setHappyContent { OnboardingChatScreen(state, onSend = {}, onPick = {}, onComplete = {}, onRetry = {}, onBack = {}) }
+        rule.waitForIdle()
+        val column = rule.node(OnboardingChatTags.LIST).bounds
+        val dots = rule.node(OnboardingChatTags.TYPING).bounds
+        val share = column.top + (column.bottom - column.top) * AnchorSpec.SHARE
+        assertTrue("dots at ${dots.top}, a third down is $share", dots.top > share - 24.dp && dots.top < share + 24.dp)
+        // The first read: the dots grow into its words, where they stood.
+        state = OnboardingChatState(items = listOf(asked), status = ChatStatus.Waiting, input = options, awaiting = "q", steady = true, avatar = ChatAvatar.Founder)
+        // Past the bubble's growth and the words' fade.
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.waitForIdle()
+        // The words' bubble: their paragraph's own margin and the bubble's padding over them.
+        val words = rule.onNodeWithText("Which AI do you use today?", useUnmergedTree = true).bounds
+        assertEquals(dots.top.value, (words.top - MarkdownSpec.textMarginTop - OnboardingChatSpec.paddingVertical).value, 1f)
     }
 }

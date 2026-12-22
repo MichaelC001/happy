@@ -199,6 +199,19 @@ final class OnboardingChatStepsTests: XCTestCase {
 
     // MARK: Cards
 
+    /// The AI step offered again after it was skipped: the earlier card keeps its skip, and the new one is
+    /// live though the skip is still what the phone last heard of the gate (the server opens it as it serves the card).
+    func testAStepOfferedAgainAfterASkipIsLive() throws {
+        let again = try state(#""status":"waiting","items":[\#(agent("0", #","offers_step":"inference""#)),\#(user("1", replyTo: "0", "Skipped", #","step":{"id":"inference","outcome":"skipped"}"#)),\#(agent("2", #","offers_step":"inference""#))],"input":{"kind":"step","step":"inference"},"awaiting":"2","text_open":true"#)
+        let cards = again.setupCards(live: ["inference": SetupStepLive(phase: .skipped, required: true)])
+        XCTAssertEqual(cards["0"]?.phase, .skipped)
+        XCTAssertEqual(cards["2"]?.phase, .pending)
+        XCTAssertTrue(cards["2"]?.open == true)
+        // Offered once, a skip heard is the card's own.
+        let once = try state(#""status":"waiting","items":[\#(agent("0", #","offers_step":"inference""#))],"input":{"kind":"step","step":"inference"},"awaiting":"0","text_open":true"#)
+        XCTAssertEqual(once.setupCards(live: ["inference": SetupStepLive(phase: .skipped)])["0"]?.phase, .skipped)
+    }
+
     func testACardStaysWithTheMessageThatOfferedItAndFollowsItsStep() throws {
         let offered = try state(#""status":"waiting","items":[\#(agent("0", #","offers_step":"computer""#))],"input":{"kind":"step","step":"computer"},"awaiting":"0","text_open":true"#)
         var cards = offered.setupCards()
@@ -232,7 +245,7 @@ final class OnboardingChatStepsTests: XCTestCase {
         for phase in [SetupStepCard.Phase.working, .waiting, .done(""), .skipped] {
             cards = offered.setupCards(live: ["computer": SetupStepLive(phase: phase, required: true)])
             XCTAssertEqual(cards["0"]?.phase, .continued)
-            XCTAssertEqual(cards["2"]?.phase, phase)
+            XCTAssertEqual(cards["2"]?.phase, phase == .skipped ? .pending : phase, "a reoffered step reopens its earlier skip")
         }
         // And so does what the step came to.
         let done = try state(#""status":"working","items":[\#(twice),\#(user("3", replyTo: "2", "Paired Sam's MacBook Pro", #","step":{"id":"computer","outcome":"done"}"#))],"input":{"kind":"none"},"awaiting":null,"text_open":true"#)
@@ -244,11 +257,11 @@ final class OnboardingChatStepsTests: XCTestCase {
         cards = again.setupCards(live: ["teammates": SetupStepLive(phase: .pending)])
         XCTAssertEqual(cards["0"]?.phase, .skipped)
         XCTAssertEqual(cards["2"]?.phase, .pending)
-        // Another step's card in between changes nothing for either.
+        // Only the newest card can act, even across different steps.
         let mixed = try state(#""status":"waiting","items":[\#(agent("0", #","offers_step":"computer""#)),\#(agent("1", #","offers_step":"inference""#)),\#(agent("2", #","offers_step":"computer""#))],"input":{"kind":"step","step":"computer"},"awaiting":"2","text_open":true"#)
         cards = mixed.setupCards()
         XCTAssertEqual(cards["0"]?.phase, .continued)
-        XCTAssertEqual(cards["1"]?.phase, .pending)
+        XCTAssertEqual(cards["1"]?.phase, .continued)
         XCTAssertEqual(cards["2"]?.phase, .pending)
     }
 
@@ -266,10 +279,10 @@ final class OnboardingChatStepsTests: XCTestCase {
         XCTAssertEqual(SetupStepCard(item: "9", step: "someNewGate").kind, .other("someNewGate"))
     }
 
-    /// The computer's step is written out in the agent's message, numbered; every other step has its card.
-    func testOnlyTheComputersStepIsWrittenInItsMessage() {
-        XCTAssertTrue(SetupStepCard(item: "0", step: "computer").instructsInMessage)
-        XCTAssertTrue(SetupStepCard(item: "0", step: "computer", phase: .continued).instructsInMessage)
+    /// The computer's instructions now live on the handoff screen.
+    func testComputerInstructionsStayOnTheHandoffScreen() {
+        XCTAssertFalse(SetupStepCard(item: "0", step: "computer").instructsInMessage)
+        XCTAssertFalse(SetupStepCard(item: "0", step: "computer", phase: .continued).instructsInMessage)
         for (step, focus) in [("inference", nil), ("plugins", "github"), ("plugins", "gitlab"), ("plugins", nil), ("teammates", nil), ("payment", nil)] as [(String, String?)] {
             XCTAssertFalse(SetupStepCard(item: "0", step: step, focus: focus).instructsInMessage, step)
         }
@@ -405,7 +418,7 @@ private final class Recorder: OnboardingChatAPI, @unchecked Sendable {
     var read: [(after: String?, wait: Int)] { lock.withLock { asked } }
     init(reads: [OnboardingChatRead]) { self.reads = reads }
 
-    func createOnboardingChat() async throws -> CloudServer { throw CloudAccountError.invalidResponse }
+    func createOnboardingChat(idempotencyKey: String) async throws -> CloudServer { throw CloudAccountError.invalidResponse }
     func onboardingChat(_ server: String, after cursor: String?, wait: Int) async throws -> OnboardingChatRead {
         lock.withLock { asked.append((cursor, wait)) }
         if let next = lock.withLock({ reads.isEmpty ? nil : reads.removeFirst() }) { return next }
@@ -418,4 +431,5 @@ private final class Recorder: OnboardingChatAPI, @unchecked Sendable {
         throw CancellationError()
     }
     func completeOnboardingChat(_ server: String) async throws -> CloudServer { throw CloudAccountError.invalidResponse }
+    func onboardingChatMedia(_ server: String, digest: String) async throws -> Data { throw CloudAccountError.invalidResponse }
 }

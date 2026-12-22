@@ -42,7 +42,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.slopus.happy.R
 import com.slopus.happy.agent.AgentFeedRow
+import com.slopus.happy.sidebar.SidebarItem
 import com.slopus.happy.sidebar.SidebarLayoutStore
+import com.slopus.happy.sidebar.SidebarSplit
 import com.slopus.happy.sidebar.SidebarWidgetKind
 import com.slopus.happy.ui.components.Ionicon
 import com.slopus.happy.ui.components.rememberReduceMotion
@@ -61,6 +63,7 @@ class HomeLayoutWords(
     val remove: String,
     val pinAvatar: String,
     val deleteWidget: String = "",
+    val separate: String = "",
 )
 
 /**
@@ -128,7 +131,7 @@ class HomeLayout internal constructor(
     private var swipeJob: Job? = null
 
     /** An entry taken out of the sidebar, and the move that puts it back, for a few seconds. */
-    class Removed(val key: String, val widgetId: String?, val after: String?, val pinned: Boolean)
+    class Removed(val key: String, val widgetId: String?, val after: String?, val pinned: Boolean, val split: SidebarSplit? = null)
 
     var removed by mutableStateOf<Removed?>(null)
         private set
@@ -148,11 +151,13 @@ class HomeLayout internal constructor(
         val widget = space.widgetOf(key)
         // A bot goes large where the space's avatars have room (desktop's "Pin as large avatar").
         val avatar = widget?.kind != SidebarWidgetKind.Avatars && space.pinsAsAvatar(key)
+        val split = (blocks.blocks[key]?.firstOrNull() as? AgentFeedRow.Split)?.takeIf { separates }
         return buildList<HoldAction> {
+            if (split != null) add(HoldAction(words.separate, Ionicon.BrowsersOutline) { store.separate(split.id) })
             if (widget != null) add(HoldAction(words.unpin, Ionicon.PinOutline) { store.unpin(key) })
             else {
                 add(HoldAction(words.pin, Ionicon.PinOutline) { store.pin(key, SidebarWidgetKind.List) })
-                add(HoldAction(words.pinIcon, Ionicon.AppsOutline) { store.pin(key, SidebarWidgetKind.Icons) })
+                if (!SidebarItem.isSplit(key)) add(HoldAction(words.pinIcon, Ionicon.AppsOutline) { store.pin(key, SidebarWidgetKind.Icons) })
             }
             if (avatar) add(HoldAction(words.pinAvatar, Ionicon.PersonCircleOutline) { store.pin(key, SidebarWidgetKind.Avatars) })
             add(HoldAction(words.remove, Ionicon.RemoveCircleOutline) { this@HomeLayout.remove(key) })
@@ -160,6 +165,9 @@ class HomeLayout internal constructor(
             if (widgetDeletable(key)) add(HoldAction(words.deleteWidget, Ionicon.TrashOutline, destructive = true) { deleteWidget(key) })
         }
     }
+
+    /** The server separates a split's two tabs (`capabilities.sidebarSplits`). */
+    internal var separates = false
 
     /** The widget card whose own hold fired: a card lifts only then, so a hold on one of its buttons never does. */
     internal var cardHeld: String? = null
@@ -176,7 +184,7 @@ class HomeLayout internal constructor(
         val widget = space.widgetOf(key)
         val after = section?.let { homeLayoutAfter(space, it, key) }
         store.remove(key)
-        removed = Removed(key, widget?.id, after, widget != null)
+        removed = Removed(key, widget?.id, after, widget != null, space.splits.firstOrNull { it.key == key })
         removedJob?.cancel()
         removedJob = scope.launch {
             delay(REMOVED_MS)
@@ -189,6 +197,8 @@ class HomeLayout internal constructor(
         val taken = removed ?: return
         removed = null
         removedJob?.cancel()
+        // A split went with both its tabs: they come back, and joined again.
+        if (taken.split != null) return store.restore(taken.split, taken.widgetId, taken.after)
         if (!store.move(taken.key, taken.widgetId, taken.after)) store.opened(taken.key)
     }
 
@@ -501,7 +511,7 @@ val LocalHomeLayout = staticCompositionLocalOf<HomeLayout?> { null }
  * null where the server keeps no layout ([available]).
  */
 @Composable
-fun rememberHomeLayout(store: SidebarLayoutStore?, available: Boolean, list: LazyListState, blocks: HomeLayoutBlocks): HomeLayout? {
+fun rememberHomeLayout(store: SidebarLayoutStore?, available: Boolean, list: LazyListState, blocks: HomeLayoutBlocks, separates: Boolean = false): HomeLayout? {
     if (store == null || !available) return null
     val scope = rememberCoroutineScope()
     val view = LocalView.current
@@ -509,7 +519,9 @@ fun rememberHomeLayout(store: SidebarLayoutStore?, available: Boolean, list: Laz
     layout.rowHeight = with(androidx.compose.ui.platform.LocalDensity.current) { AgentHomeSpec.rowHeight().roundToPx() }
     val state by store.state.collectAsStateWithLifecycle()
     layout.state = state
-    layout.blocks = blocks
+    layout.separates = separates
+    val splits = state.space.splits
+    layout.blocks = remember(blocks, splits) { blocks.withSplits(splits) }
     layout.reduced = rememberReduceMotion()
     layout.words = HomeLayoutWords(
         stringResource(R.string.pins_pin),
@@ -518,6 +530,7 @@ fun rememberHomeLayout(store: SidebarLayoutStore?, available: Boolean, list: Laz
         stringResource(R.string.sidebar_layout_remove),
         stringResource(R.string.sidebar_layout_pin_avatar),
         stringResource(R.string.widgets_delete_widget),
+        stringResource(R.string.sidebar_layout_separate_tabs),
     )
     LaunchedEffect(layout, state, blocks) { layout.acknowledge() }
     LaunchedEffect(layout, layout.carry != null) { layout.autoscroll() }

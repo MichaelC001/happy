@@ -24,15 +24,15 @@ extension SimplifiedChineseText {
     public var agentInput_codexPermissionMode_badgeReadOnly: String { "只读模式" }
     public var agentInput_codexPermissionMode_badgeSafeYolo: String { "安全 YOLO" }
     public var agentInput_codexPermissionMode_badgeYolo: String { "YOLO" }
-    public var agentInput_codexPermissionMode_default: String { "CLI 设置" }
-    public var agentInput_codexPermissionMode_defaultDescription: String { "不受信任的命令前询问" }
+    public var agentInput_codexPermissionMode_default: String { "默认权限" }
+    public var agentInput_codexPermissionMode_defaultDescription: String { "使用你的 Codex 设置" }
     public var agentInput_codexPermissionMode_readOnly: String { "只读模式" }
     public var agentInput_codexPermissionMode_readOnlyDescription: String { "禁止写入" }
     public var agentInput_codexPermissionMode_safeYolo: String { "安全 YOLO" }
-    public var agentInput_codexPermissionMode_safeYoloDescription: String { "无需确认，工作区沙盒" }
+    public var agentInput_codexPermissionMode_safeYoloDescription: String { "在沙盒中运行，可申请更多权限" }
     public var agentInput_codexPermissionMode_title: String { "CODEX 权限模式" }
     public var agentInput_codexPermissionMode_yolo: String { "YOLO" }
-    public var agentInput_codexPermissionMode_yoloDescription: String { "无需确认，完全访问" }
+    public var agentInput_codexPermissionMode_yoloDescription: String { "完全访问权限" }
     public func agentInput_context_detailContext(used: String, total: String) -> String {
         "上下文 \(used) / \(total)"
     }
@@ -43,28 +43,28 @@ extension SimplifiedChineseText {
         "本周 \(percent)%"
     }
     public var agentInput_effort_title: String { "工作量" }
-    public var agentInput_geminiPermissionMode_autoEdit: String { "自动编辑" }
+    public var agentInput_geminiPermissionMode_autoEdit: String { "允许编辑文件" }
     public var agentInput_geminiPermissionMode_badgeAutoEdit: String { "自动编辑" }
     public var agentInput_geminiPermissionMode_badgePlan: String { "计划" }
     public var agentInput_geminiPermissionMode_badgeYolo: String { "YOLO" }
-    public var agentInput_geminiPermissionMode_default: String { "默认" }
-    public var agentInput_geminiPermissionMode_plan: String { "计划" }
+    public var agentInput_geminiPermissionMode_default: String { "每次使用工具前都询问" }
+    public var agentInput_geminiPermissionMode_plan: String { "只读，先制定计划" }
     public var agentInput_geminiPermissionMode_title: String { "GEMINI 权限模式" }
-    public var agentInput_geminiPermissionMode_yolo: String { "YOLO" }
+    public var agentInput_geminiPermissionMode_yolo: String { "无需确认，拥有完全访问权限" }
     public var agentInput_model_configureInCli: String { "在 CLI 设置中配置模型" }
     public var agentInput_model_title: String { "模型" }
     public var agentInput_noMachinesAvailable: String { "无设备" }
-    public var agentInput_permissionMode_acceptEdits: String { "接受编辑" }
-    public var agentInput_permissionMode_agyDefault: String { "agy 沙箱，不询问" }
+    public var agentInput_permissionMode_acceptEdits: String { "编辑时无需确认" }
+    public var agentInput_permissionMode_agyDefault: String { "agy 沙箱" }
     public var agentInput_permissionMode_auto: String { "自行判断，不确定时询问" }
     public var agentInput_permissionMode_badgeAcceptAllEdits: String { "接受所有编辑" }
     public var agentInput_permissionMode_badgeBypassAllPermissions: String { "绕过所有权限" }
     public var agentInput_permissionMode_badgePlanMode: String { "计划模式" }
-    public var agentInput_permissionMode_bypassPermissions: String { "Yolo 模式" }
-    public var agentInput_permissionMode_default: String { "默认" }
+    public var agentInput_permissionMode_bypassPermissions: String { "从不请求批准" }
+    public var agentInput_permissionMode_default: String { "使用 Harness 设置" }
     public var agentInput_permissionMode_dontAsk: String { "不再询问" }
     public var agentInput_permissionMode_openclawInert: String { "openclaw 不使用此设置" }
-    public var agentInput_permissionMode_plan: String { "计划模式" }
+    public var agentInput_permissionMode_plan: String { "先制定计划" }
     public var agentInput_permissionMode_title: String { "权限模式" }
     public var agentInput_suggestion_fileLabel: String { "文件" }
     public var agentInput_suggestion_folderLabel: String { "文件夹" }
@@ -121,6 +121,12 @@ extension SimplifiedChineseText {
     public var claude_permissions_yesAllowAllEdits: String { "是，允许本次会话的所有编辑" }
     public var claude_permissions_yesAllowEverything: String { "是，允许本次会话的所有操作" }
     public var claude_permissions_yesForTool: String { "是，不再询问此工具" }
+    public var cloudInvites_revoke: String { "撤销" }
+    public var cloudInvites_revokeLinkMessage: String { "此邀请链接将失效。你之后可以创建新链接。" }
+    public func cloudInvites_revokeMessage(email: String) -> String {
+        "给 \(email) 的邀请将失效。你之后可以重新发送邀请。"
+    }
+    public var cloudInvites_revokeTitle: String { "撤销此邀请？" }
     public var cloudSettings_loadFailed: String { "无法加载列表" }
     public var cloudSettings_noSecrets: String { "没有可显示的机密" }
     public var cloudSettings_ownerAgent: String { "代理" }
@@ -177,6 +183,10 @@ extension SimplifiedChineseText {
     public var components_emptyMainScreen_runIt: String { "运行它" }
     public var components_emptyMainScreen_scanQrCode: String { "扫描二维码" }
     public var components_emptyMainScreen_terminalAlternative: String { "更喜欢终端？设置 Happy CLI" }
+    public var computerStep_desktopButton: String { "继续手机端引导" }
+    public func computerStep_switch(cloud: String, desktopButton: String) -> String {
+        "在顶部切换到 \(cloud)，然后点击彩虹色的“\(desktopButton)”按钮。"
+    }
     public var connect_enterSecretKey: String { "请输入密钥" }
     public var connect_enterUrlManually: String { "手动输入 URL" }
     public var connect_invalidSecretKey: String { "无效的密钥，请检查后重试。" }
@@ -423,7 +433,7 @@ extension SimplifiedChineseText {
     public var machine_machineId: String { "设备 ID" }
     public var machine_metadataVersion: String { "元数据版本" }
     public var machine_never: String { "从未" }
-    public var machine_offlineHelp: String { "• 确保您的计算机在线\n• 运行 `happy daemon status` 进行诊断\n• 您是否在运行最新的 CLI 版本？请使用 `npm install -g happy@latest` 升级" }
+    public var machine_offlineHelp: String { "• 在电脑上运行 `happy daemon start`\n• 确保电脑已联网\n• 运行 `happy daemon status` 进行诊断\n• CLI 是最新版本吗？运行 `npm install -g happy@latest` 即可升级" }
     public var machine_offlineUnableToSpawn: String { "设备离线时无法启动" }
     public var machine_platform: String { "平台" }
     public var machine_startedAt: String { "启动时间" }
@@ -1108,8 +1118,12 @@ extension SimplifiedChineseText {
     public var native_automations_title: String { "Automations" }
     public var native_automations_loading: String { "正在加载自动化…" }
     public var native_automations_empty: String { "还没有自动化" }
-    public var native_automations_emptyDetail: String { "自动化是一个自行工作的智能体，可以按计划运行，也可以在事情发生时运行。请 Chief of Staff 帮你设置一个。" }
-    public var native_automations_ask: String { "询问 Chief of Staff" }
+    public func native_automations_emptyDetail(name: String) -> String {
+        "自动化是一个自行工作的智能体，可以按计划运行，也可以在事情发生时运行。请 \(name) 帮你设置一个。"
+    }
+    public func native_automations_ask(name: String) -> String {
+        "询问 \(name)"
+    }
     public var native_automations_ongoing: String { "进行中" }
     public var native_automations_blocked: String { "受阻" }
     public var native_automations_paused: String { "已暂停" }
@@ -1357,11 +1371,11 @@ extension SimplifiedChineseText {
     public var native_genuiForm_check: String { "请检查标出的字段" }
     public var native_genuiForm_required: String { "必填" }
     public var native_genuiForm_mustAccept: String { "打开后才能继续" }
-    public func native_genuiForm_tooShort(count: String) -> String {
-        "至少 \(count) 个字符"
+    public func native_genuiForm_tooShort(count: Int) -> String {
+        Plural.chinese(count, other: "至少 \(TextNumber.format(count, "zh-Hans")) 个字符")
     }
-    public func native_genuiForm_tooLong(count: String) -> String {
-        "最多 \(count) 个字符"
+    public func native_genuiForm_tooLong(count: Int) -> String {
+        Plural.chinese(count, other: "最多 \(TextNumber.format(count, "zh-Hans")) 个字符")
     }
     public var native_genuiForm_email: String { "请输入电子邮件地址" }
     public var native_genuiForm_url: String { "请输入网址" }
@@ -1740,7 +1754,9 @@ extension SimplifiedChineseText {
     public var native_agents_readOnlyConversation: String { "你可以阅读此对话，但没有发送消息的权限。" }
     public var native_agents_taskArchivedLocked: String { "此任务已归档。只有其所有者或团队所有者才能将其恢复。" }
     public var native_agents_taskBeingArchived: String { "正在归档…" }
-    public var native_agents_botRefusal: String { "Chief of Staff 不能被归档、删除或降为非管理员。你仍可以重命名它或更换它的头像。" }
+    public func native_agents_botRefusal(name: String) -> String {
+        "\(name) 不能被归档、删除或降为非管理员。你仍可以重命名它或更换它的头像。"
+    }
     public var native_agents_botRefusal_2: String { "这是最后一个管理员机器人，必须保持管理员身份。请先将另一个机器人设为管理员。" }
     public var native_agents_archiveSubtask: String { "归档子任务" }
     public var native_agents_deleteSection: String { "删除分区" }
@@ -1894,7 +1910,6 @@ extension SimplifiedChineseText {
     public var native_agents_nothingFound: String { "未找到任何内容" }
     public var native_agents_qrCode: String { "二维码" }
     public var native_agents_qrText: String { "扫描 Happy Agent 配对码，或来自终端或其他设备的 Happy CLI 代码。" }
-    public var native_agents_scanQRCode: String { "扫描二维码" }
     public var native_agents_enterLink: String { "手动输入链接" }
     public var native_agents_model: String { "模型" }
     public var native_agents_permission: String { "权限" }
@@ -2184,7 +2199,7 @@ extension SimplifiedChineseText {
     public func native_agentVoice_minutes(minutes: Int) -> String {
         "\(TextNumber.format(minutes, "zh-Hans")) 分钟"
     }
-    public var native_agentVoice_back: String { "更多来自" }
+    public var native_agentVoice_back: String { "下次补充通话时长" }
     public var native_agentVoice_about: String { "语音功能使用 ElevenLabs 帮助你与智能体对话。麦克风仅在通话期间开启。" }
     public func native_agentVoice_subscribe(voiceHours: String) -> String {
         "获取 \(voiceHours) 小时语音"
@@ -2285,7 +2300,7 @@ extension SimplifiedChineseText {
     public var native_backupRestore_showKey: String { "显示密钥" }
     public var native_backupRestore_hideKey: String { "隐藏密钥" }
     public var native_backupRestore_copyKey: String { "复制密钥" }
-    public var native_backupRestore_linkFooter: String { "扫描另一部手机在“恢复”下显示的代码，即可将其登录到此账户。" }
+    public var native_backupRestore_linkFooter: String { "扫描另一部手机上“恢复账户”页面显示的二维码，即可让那部手机登录此账户。" }
     public var native_backupRestore_madeForComputer: String { "此账户是为电脑创建的，存在于该电脑上，因此这里没有可备份的密钥。" }
     public var native_backupRestore_copyID: String { "轻点 ID 即可复制。" }
     public var native_backupRestore_username: String { "用户名" }
@@ -2294,7 +2309,7 @@ extension SimplifiedChineseText {
     public var native_billing_loadFailed: String { "无法读取账单。轻点重试。" }
     public var native_billing_stale: String { "账单可能已过期。" }
     public var native_billing_refused: String { "你无法查看此服务器上的账单。" }
-    public var native_billing_credit: String { "余额" }
+    public var native_billing_credit: String { "额度" }
     public var native_billing_balance: String { "余额" }
     public var native_billing_noCredit: String { "还没有余额" }
     public func native_billing_available(amount: String) -> String {
@@ -2542,7 +2557,7 @@ extension SimplifiedChineseText {
         "\(names)和\(names2)正在输入…"
     }
     public func native_chat_typing(names: String, names2: String) -> String {
-        "\(names)等 \(names2) 人正在输入…"
+        "\(names)和另外 \(names2) 人正在输入…"
     }
     public var native_chat_pinnedMessage: String { "置顶消息" }
     public func native_chat_pinnedOf(index: Int, count: Int) -> String {
@@ -2591,6 +2606,11 @@ extension SimplifiedChineseText {
         "已登录：\(email)"
     }
     public var native_cloudConnect_signedIn: String { "已登录 Happy Cloud" }
+    public var native_cloudConnect_privateServerTitle: String { "个人" }
+    public var native_cloudConnect_privateServerSubtitle: String { "私有 · 仅限你" }
+    public func native_cloudConnect_continueSetup(name: String) -> String {
+        "继续设置 \(name)"
+    }
     public var native_cloudConnect_useAnotherAccount: String { "使用其他账户" }
     public var native_cloudConnect_join: String { "加入" }
     public var native_cloudConnect_joined: String { "已加入" }
@@ -2698,9 +2718,10 @@ extension SimplifiedChineseText {
     public func native_cloudOnboardingChat_useTheme(name: String) -> String {
         "使用\(name)"
     }
+    public var native_cloudOnboardingChat_continueAction: String { "继续" }
     public var native_cloudOnboardingChat_tryAgain: String { "重试" }
     public var native_cloudOnboardingChat_listedTitle: String { "新服务器" }
-    public var native_cloudOnboardingChat_listedSubtitle: String { "完成设置" }
+    public var native_cloudOnboardingChat_listedSubtitle: String { "需要完成设置" }
     public var native_cloudOnboardingChat_reconnecting: String { "正在重新连接…" }
     public var native_cloudOnboardingChat_notJoined: String { "此步骤无法连接到你的服务器。正在重试…" }
     public var native_cloudOnboardingChat_stalled: String { "耗时比预期更长。" }
@@ -2853,13 +2874,17 @@ extension SimplifiedChineseText {
     public var native_cloudOnboarding_openSettings: String { "打开设置" }
     public var native_cloudOnboarding_notificationsUnsupported: String { "此版本的 Happy 无法接收此服务器的通知。请从 App Store 获取 Happy。" }
     public var native_cloudOnboarding_notificationsFailed: String { "无法开启通知。请重试。" }
-    public var native_cloudOnboarding_chiefTitle: String { "认识你的 Chief of Staff" }
+    public func native_cloudOnboarding_chiefTitle(name: String) -> String {
+        "认识 \(name)"
+    }
     public var native_cloudOnboarding_chiefBody: String { "你的专属智能体。" }
     public var native_cloudOnboarding_chiefPoints: String { "了解你和你的工作方式" }
     public var native_cloudOnboarding_chiefPoints_2: String { "设置仓库、电脑和工具" }
     public var native_cloudOnboarding_chiefPoints_3: String { "把较大的工作交给其他智能体" }
     public var native_cloudOnboarding_chiefStart: String { "开始" }
-    public var native_cloudOnboarding_chiefStartFailed: String { "无法启动你的 Chief of Staff。请重试。" }
+    public func native_cloudOnboarding_chiefStartFailed(name: String) -> String {
+        "无法启动 \(name)。请重试。"
+    }
     public var native_cloudOnboarding_cardTitle: String { "添加银行卡" }
     public var native_cloudOnboarding_cardBody: String { "绑定银行卡后，日后充值只需一步。现在不会扣费。" }
     public var native_cloudOnboarding_text: String { "为你的智能体提供 AI" }
@@ -2919,6 +2944,7 @@ extension SimplifiedChineseText {
     public var native_cloudOnboarding_step_computer: String { "电脑" }
     public var native_cloudOnboarding_step_teammates: String { "团队" }
     public var native_cloudOnboarding_step_mobileApp: String { "手机" }
+    public var native_cloudOnboarding_step_notifications: String { "通知" }
     public var native_cloudOnboarding_step_paymentMethod: String { "付款" }
     public var native_cloudOnboarding_step_payment: String { "额度" }
     public var native_cloudOnboarding_step_setup: String { "设置" }
@@ -3016,7 +3042,7 @@ extension SimplifiedChineseText {
     public var native_composeTarget_offline_happyCLI: String { "这台电脑上的 Happy CLI 已离线。请在其上运行 `happy daemon start`，或选择另一台电脑。" }
     public var native_composeTarget_machinesTitle_bot: String { "其 Happy Agent 可创建机器人的电脑" }
     public var native_composeTarget_machinesTitle_task: String { "其 Happy Agent 可创建任务的电脑" }
-    public var native_computerSignIn_title: String { "登录你的电脑" }
+    public var native_computerSignIn_title: String { "授权电脑登录" }
     public var native_computerSignIn_body: String { "请确认你的电脑上显示的四个表情符号与此处相同。" }
     public var native_computerSignIn_match: String { "一致" }
     public var native_computerSignIn_noMatch: String { "不一致" }
@@ -3024,31 +3050,31 @@ extension SimplifiedChineseText {
     public var native_computerSignIn_close: String { "关闭" }
     public var native_computerSignIn_done: String { "完成" }
     public var native_computerSignIn_emojiLabel: String { "验证表情符号：" }
-    public var native_computerSignIn_approving: String { "正在登录你的电脑…" }
+    public var native_computerSignIn_approving: String { "正在授权电脑登录…" }
     public var native_computerSignIn_doneTitle: String { "请在电脑上完成" }
     public func native_computerSignIn_doneBody(server: String) -> String {
         "你的电脑现在可以登录 \(server)。请在电脑上确认账户以完成。"
     }
-    public var native_computerSignIn_rejectedTitle: String { "未登录任何设备" }
+    public var native_computerSignIn_rejectedTitle: String { "没有设备登录" }
     public var native_computerSignIn_rejected: String { "此次登录已在你的电脑上取消。如果不是你发起的，可以忽略。" }
-    public var native_computerSignIn_failedTitle: String { "无法登录你的电脑" }
+    public var native_computerSignIn_failedTitle: String { "无法授权电脑登录" }
     public var native_computerSignIn_noServer: String { "请在这部手机上打开你的电脑应加入的 Happy Cloud 服务器，然后重新扫描其二维码。" }
     public var native_computerSignIn_failed_claimed: String { "另一台设备已先扫描了此代码。请在电脑上显示新的二维码并扫描。" }
     public var native_computerSignIn_failed_expired: String { "此代码已过期。请在电脑上显示新的二维码并扫描。" }
     public var native_computerSignIn_failed_cancelled: String { "此次登录已在你的电脑上取消。请在电脑上显示新的二维码以重试。" }
     public var native_computerSignIn_failed_notFound: String { "此代码已无法使用。请在电脑上显示新的二维码并扫描。" }
-    public var native_computerSignIn_failed_invalid: String { "Happy 无法登录你的电脑。请在电脑上显示新的二维码并重试。" }
-    public var native_computerSignIn_failed_unverified: String { "此代码未通过验证，因此未登录任何设备。请在电脑上显示新的二维码并扫描。" }
-    public var native_computerSignIn_failed_busy: String { "Happy 暂时无法登录你的电脑。请稍候，然后在电脑上显示新的二维码并扫描。" }
+    public var native_computerSignIn_failed_invalid: String { "Happy 无法授权电脑登录。请在电脑上显示新的二维码后重试。" }
+    public var native_computerSignIn_failed_unverified: String { "无法验证此二维码，因此没有设备登录。请在电脑上显示新的二维码并扫描。" }
+    public var native_computerSignIn_failed_busy: String { "Happy 暂时无法授权电脑登录。请稍候，然后在电脑上显示新的二维码并扫描。" }
     public var native_computerSignIn_failed_offline: String { "Happy 无法连接。请检查你的互联网连接，然后重新扫描代码。" }
     public func native_computerSignIn_failed_unauthorized(server: String) -> String {
         "这部手机已不再登录 \(server)。请重新登录，然后扫描代码。"
     }
-    public var native_computerSignIn_failed_alreadyApproved: String { "这台电脑已由另一台设备登录。" }
+    public var native_computerSignIn_failed_alreadyApproved: String { "另一台设备已批准这台电脑登录。" }
     public func native_computerSignIn_failed_forbidden(server: String) -> String {
-        "你在 \(server) 上的账户无权登录电脑。请联系该服务器的所有者。"
+        "你在 \(server) 上的账户没有批准电脑登录的权限。请联系该服务器的所有者。"
     }
-    public var native_computerSignIn_failed_ineligible: String { "这部手机的登录来自另一台设备，因此无法登录其他设备。请直接在电脑上登录。" }
+    public var native_computerSignIn_failed_ineligible: String { "这部手机是通过另一台设备登录的，无法再授权其他设备登录。请直接在电脑上登录。" }
     public var native_computerSignIn_stepTitle: String { "在电脑上继续" }
     public var native_computerSignIn_stepTitleOptional: String { "设置你的电脑" }
     public func native_computerSignIn_stepBody(server: String) -> String {
@@ -3058,11 +3084,9 @@ extension SimplifiedChineseText {
         "\(server) 你将在电脑上设置 AI。"
     }
     public var native_computerSignIn_text: String { "在电脑上从 happy.engineering 下载 Happy 并打开。" }
-    public var native_computerSignIn_text_2: String { "在顶部切换到 Happy Cloud，然后点击彩虹色的“Continue mobile onboarding”按钮。" }
-    public var native_computerSignIn_text_3: String { "轻点下方彩虹色的“扫描二维码”按钮，扫描电脑上显示的代码。" }
-    public var native_computerSignIn_stepControls: String { "Continue mobile onboarding" }
-    public var native_computerSignIn_stepControls_2: String { "扫描二维码" }
-    public var native_computerSignIn_scan: String { "扫描二维码" }
+    public func native_computerSignIn_text_3(scan: String) -> String {
+        "轻点下方彩虹色的“\(scan)”按钮，扫描电脑上显示的二维码。"
+    }
     public var native_computerSignIn_notASignInCode: String { "这不是你的电脑的登录码。请扫描 Happy 在你的电脑上显示的二维码。" }
     public var native_compute_platforms: String { "Windows (PowerShell)" }
     public var native_connection_title: String { "连接" }
@@ -3674,7 +3698,6 @@ extension SimplifiedChineseText {
     public func native_invites_pendingCount(count: Int) -> String {
         "\(TextNumber.format(count, "zh-Hans")) 个待处理"
     }
-    public var native_invites_revokeAction: String { "撤销" }
     public var native_invites_pending: String { "待处理" }
     public var native_invites_past: String { "过往" }
     public var native_invites_none: String { "还没有邀请" }
@@ -3684,10 +3707,6 @@ extension SimplifiedChineseText {
     public var native_invites_inviteLink: String { "邀请链接" }
     public var native_invites_resend: String { "重新发送邮件" }
     public var native_invites_revoke: String { "撤销邀请" }
-    public var native_invites_revokeTitle: String { "撤销此邀请？" }
-    public func native_invites_revokeMessage(email: String) -> String {
-        "\(email) 的邀请将失效。你之后可以再次邀请。"
-    }
     public var native_invites_notSent: String { "未发送" }
     public var native_invites_notRevoked: String { "未撤销" }
     public var native_invites_noEmail: String { "此服务器暂时无法发送电子邮件。请改为共享邀请链接。" }
@@ -3898,11 +3917,8 @@ extension SimplifiedChineseText {
     public var native_monitor_noMatches: String { "没有匹配的进程" }
     public var native_monitor_noProcesses: String { "未报告任何进程" }
     public var native_monitor_lastSample: String { "上次采样" }
-    public func native_monitor_processes_2(total: String) -> String {
-        "\(total) 个进程"
-    }
-    public func native_monitor_processes_3(processes: String, count: String) -> String {
-        "\(processes) · \(count) 个线程"
+    public func native_monitor_processes_2(total: Int) -> String {
+        Plural.chinese(total, other: "\(TextNumber.format(total, "zh-Hans")) 个进程")
     }
     public var native_monitor_column_name: String { "名称" }
     public var native_monitor_column_user: String { "用户" }
@@ -3915,8 +3931,8 @@ extension SimplifiedChineseText {
     public func native_monitor_shown(count: Int, total: Int) -> String {
         "已采样 \(TextNumber.format(total, "zh-Hans")) 个中的 \(TextNumber.format(count, "zh-Hans")) 个 · CPU 和内存占用最高者 · CPU 为占整台设备的比例 · 排序每 5 秒更新"
     }
-    public func native_monitor_activity(value: String) -> String {
-        "\(value) 秒的活动"
+    public func native_monitor_activity(value: Int) -> String {
+        Plural.chinese(value, other: "\(TextNumber.format(value, "zh-Hans")) 秒的活动")
     }
     public var native_monitor_activity_2: String { "正在收集活动历史" }
     public var native_monitor_sampled: String { "正在等待首次采样" }
@@ -3956,8 +3972,8 @@ extension SimplifiedChineseText {
     public var native_offer_pendingMessage: String { "需要先获得批准。获得批准后，你的订阅会自动开始。" }
     public var native_offer_failedTitle: String { "购买失败" }
     public var native_offer_failedMessage: String { "App Store 未能完成购买。请重试。" }
-    public var native_offer_unconfirmedTitle: String { "已收到购买" }
-    public var native_offer_unconfirmedMessage: String { "暂时无法确认。下次打开 Happy 时会再次尝试。" }
+    public var native_offer_unconfirmedTitle: String { "已收到订单" }
+    public var native_offer_unconfirmedMessage: String { "我们已收到你的购买订单，但暂时无法确认。下次打开 Happy 时，我们会再次核实。" }
     public var native_offer_restoredTitle: String { "已恢复购买项目" }
     public var native_offer_nothingTitle: String { "没有可恢复的内容" }
     public var native_offer_nothingMessage: String { "未找到此 Apple 账户的订阅。" }
@@ -4835,7 +4851,7 @@ extension SimplifiedChineseText {
     public var native_serverSignIn_signsInAt: String { "登录地址" }
     public var native_serverSignIn_signOut: String { "登出" }
     public var native_serverSignIn_signOutTitle: String { "登出此服务器？" }
-    public var native_serverSignIn_signOutDetail: String { "这部手机将忘记此服务器和你的登录信息。你之后可以重新登录。" }
+    public var native_serverSignIn_signOutDetail: String { "这部手机上保存的服务器信息和登录信息将被移除。你之后可以重新登录。" }
     public var native_serverSignIn_needsSignIn: String { "重新登录" }
     public func native_serverSignIn_signedOutTitle(server: String) -> String {
         "已登出 \(server)"
@@ -4939,6 +4955,8 @@ extension SimplifiedChineseText {
     public var native_setupSteps_checking: String { "正在检查 " }
     public var native_setupSteps_importedResult: String { "已导入 " }
     public var native_setupSteps_onThisPhone: String { "已为这部 iPhone 开启通知" }
+    public var native_setupSteps_appOnThisPhone: String { "Happy 已在这部 iPhone 上" }
+    public var native_setupSteps_notificationsBody: String { "开启通知，即可在智能体完成任务或需要你时及时知晓。" }
     public func native_setupSteps_named(name: String) -> String {
         "已保存你的名字 \(name)"
     }
@@ -4996,8 +5014,7 @@ extension SimplifiedChineseText {
     public var native_setupSteps_words_37: String { "正在保存" }
     public var native_setupSteps_words_38: String { "稍后可在“设置”中添加。" }
     public var native_setupSteps_words_39: String { "通知" }
-    public var native_setupSteps_words_40: String { "Happy 已在这部 iPhone 上。开启通知，即可在智能体完成任务或需要你时及时知晓。" }
-    public var native_setupSteps_words_41: String { "开启通知" }
+    public var native_setupSteps_words_41: String { "开启移动通知" }
     public var native_setupSteps_words_42: String { "正在开启" }
     public var native_setupSteps_words_43: String { "正在开启" }
     public var native_setupSteps_words_44: String { "稍后可在“设置”中开启。" }
@@ -5677,7 +5694,6 @@ extension SimplifiedChineseText {
         "空间 · 打开 v\(TextNumber.format(number, "zh-Hans"))"
     }
     public var native_cloudConnect_inviteEmailMismatchUnknown: String { "此邀请发送到了另一个电子邮件地址。请使用该邮箱登录以加入。" }
-    public var native_invites_revokeLinkMessage: String { "该链接将失效。你之后可以再次邀请对方。" }
     public func native_teams_peopleCount(count: Int) -> String {
         Plural.chinese(count, other: "\(TextNumber.format(count, "zh-Hans")) 人")
     }
@@ -5705,7 +5721,7 @@ extension SimplifiedChineseText {
     public var native_searchShown_todoList: String { "待办列表" }
     public var native_searchShown_document: String { "文档" }
     public var native_searchShown_calendar: String { "日历" }
-    public var native_searchShown_vault: String { "保险库" }
+    public var native_searchShown_vault: String { "保管库" }
     public var native_searchShown_systemMonitor: String { "系统监视器" }
     public var native_searchShown_chat: String { "对话" }
     public var native_searchShown_artifact: String { "工件" }
@@ -5865,20 +5881,16 @@ extension SimplifiedChineseText {
     public var native_agentDefaults_auto: String { "自动" }
     public var native_agentDefaults_asksWhenUnsure: String { "自行判断，不确定时询问" }
     public var native_agentDefaults_edits: String { "编辑" }
-    public var native_agentDefaults_editsNoAsking: String { "接受编辑" }
     public var native_agentDefaults_plan: String { "计划" }
-    public var native_agentDefaults_planFirst: String { "计划模式" }
-    public var native_agentDefaults_neverAsks: String { "Yolo 模式" }
+    public var native_agentDefaults_planFirst: String { "先制定计划" }
     public var native_agentDefaults_default: String { "默认" }
-    public var native_agentDefaults_harnessSetting: String { "默认" }
+    public var native_agentDefaults_harnessSetting: String { "使用 Harness 设置" }
     public var native_agentDefaults_workspace: String { "工作区" }
-    public var native_agentDefaults_sandboxedCanEscalate: String { "无需确认，工作区沙盒" }
     public var native_agentDefaults_read: String { "读取" }
     public var native_agentDefaults_noWrites: String { "禁止写入" }
-    public var native_agentDefaults_fullAccess: String { "无需确认，完全访问" }
-    public var native_agentDefaults_codexSetting: String { "不受信任的命令前询问" }
+    public var native_agentDefaults_fullAccess: String { "完全访问权限" }
     public var native_agentDefaults_notApplied: String { "不适用" }
-    public var native_agentDefaults_agySandbox: String { "agy 沙箱，不询问" }
+    public var native_agentDefaults_agySandbox: String { "agy 沙箱" }
     public var native_agentDefaults_mostCapable: String { "能力最强" }
     public var native_agentDefaults_latestMostCapable: String { "最新且能力最强" }
     public var native_agentDefaults_defaultModel: String { "默认模型" }
@@ -6363,6 +6375,7 @@ extension SimplifiedChineseText {
         "Happy（为 \(names) 工作）正在思考…"
     }
     public var native_sidebarArrangement_pinAsAvatar: String { "固定为大头像" }
+    public var native_sidebarArrangement_separate: String { "分开标签页" }
     public var native_sidebarArrangement_addAvatars: String { "添加大号机器人头像" }
     public var native_newTab_start: String { "开始" }
     public var native_newTab_thread: String { "对话" }
@@ -6399,11 +6412,17 @@ extension SimplifiedChineseText {
     public var native_newTab_notAvailable: String { "此服务器不提供" }
     public var native_newTab_picturesInThreads: String { "图片暂时只能在对话中发送。请移除图片后再在此发送，或选择“对话”。" }
     public var native_newTab_sendFailed: String { "无法发送" }
-    public var native_botAsks_picture: String { "请 Chief of Staff 换一张新图片" }
-    public var native_botAsks_rename: String { "请 Chief of Staff 重命名" }
+    public func native_botAsks_picture(name: String) -> String {
+        "请 \(name) 换一张新图片"
+    }
+    public func native_botAsks_rename(name: String) -> String {
+        "请 \(name) 重命名"
+    }
     public var native_widgets_title: String { "Widgets" }
     public var native_widgets_create: String { "创建 Widget" }
-    public var native_widgets_createDetail: String { "请你的 Chief of Staff 制作一个 Widget：随时关注任何事项的实时卡片" }
+    public func native_widgets_createDetail(name: String) -> String {
+        "请 \(name) 制作一个 Widget：随时关注任何事项的实时卡片"
+    }
     public var native_widgets_addToSidebar: String { "添加到侧边栏" }
     public var native_widgets_removeFromSidebar: String { "从侧边栏移除" }
     public var native_widgets_delete: String { "删除" }
@@ -6480,4 +6499,10 @@ extension SimplifiedChineseText {
     public var native_newTab_handbookDetail: String { "了解这里的工作方式" }
     public var native_newTab_memoryDetail: String { "查看团队记住的内容" }
     public var native_newTab_filesDetail: String { "浏览团队的保管库" }
+    public var native_computerHandoff_cardTitle: String { "在电脑上使用 Happy" }
+    public var native_computerHandoff_cardBody: String { "让智能体直接在你的电脑上处理文件和应用。" }
+    public var native_computerHandoff_continue: String { "在电脑上继续" }
+    public var native_computerHandoff_screenTitle: String { "在你的电脑上继续" }
+    public var native_computerHandoff_waitingTitle: String { "正在电脑上继续" }
+    public var native_computerHandoff_waitingBody: String { "在电脑上完成设置。完成后此页面会自动继续。" }
 }

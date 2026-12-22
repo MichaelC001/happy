@@ -272,7 +272,7 @@ private final class ChatReads: OnboardingChatAPI, @unchecked Sendable {
     var asked: [(after: String?, wait: Int)] { lock.withLock { reads } }
     init(first: OnboardingChatRead) { self.first = first }
 
-    func createOnboardingChat() async throws -> CloudServer { throw CloudAccountError.invalidResponse }
+    func createOnboardingChat(idempotencyKey: String) async throws -> CloudServer { throw CloudAccountError.invalidResponse }
     func onboardingChat(_ server: String, after cursor: String?, wait: Int) async throws -> OnboardingChatRead {
         let answer: OnboardingChatRead? = lock.withLock {
             reads.append((cursor, wait))
@@ -285,4 +285,5 @@ private final class ChatReads: OnboardingChatAPI, @unchecked Sendable {
     }
     func sendOnboardingChat(_ server: String, replyTo: String, reply: OnboardingChatReply) async throws -> OnboardingChatRead { throw CloudAccountError.invalidResponse }
     func completeOnboardingChat(_ server: String) async throws -> CloudServer { throw CloudAccountError.invalidResponse }
+    func onboardingChatMedia(_ server: String, digest: String) async throws -> Data { throw CloudAccountError.invalidResponse }
 }

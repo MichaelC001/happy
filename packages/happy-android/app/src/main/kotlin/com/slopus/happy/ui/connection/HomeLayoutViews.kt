@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
@@ -91,6 +93,7 @@ object HomeLayoutTags {
     const val GHOST = "homeLayout.ghost"
     fun dot(spaceId: String) = "homeLayout.dot.$spaceId"
     fun tile(key: String) = "homeLayout.tile.$key"
+    fun half(key: String) = "homeLayout.half.$key"
     fun empty(widgetId: String) = "homeLayout.empty.$widgetId"
 }
 
@@ -127,6 +130,12 @@ object HomeLayoutSpec {
     fun avatarTileHeight(density: Density): Int = with(density) {
         (avatarTileTop + avatar + avatarNameGap + avatarTileBottom).roundToPx() + avatarName.lineHeight.roundToPx()
     }
+    /** A split's row: two equal halves of an ordinary row, a hairline [splitDividerInset] short of its top and foot between them. */
+    val splitDividerInset = 12.dp
+    /** The trailing half's mark, from the hairline; the leading one's stands in the rows' own lane. */
+    val splitInset = 12.dp
+    val splitMarkGap = 8.dp
+    val splitTitle = happyTextStyle(fontSize = 15, lineHeight = 20)
     val widgetTileMark = 24.dp
     val widgetTileName = happyTextStyle(fontSize = 11, lineHeight = 13)
     val emptyHeight = 56.dp
@@ -153,7 +162,8 @@ class HomeRowOpeners(
     /** Handbook, Memory or Files. */
     val onOpenTeamPage: (AgentFeedRow) -> Unit = {},
 ) {
-    fun open(row: AgentFeedRow) {
+    /** [shared] opens a Space or automaton shared with the person ([LocalSharedRowActions]). */
+    fun open(row: AgentFeedRow, shared: SharedRowActions? = null) {
         when (row) {
             AgentFeedRow.Handbook, AgentFeedRow.Memory, AgentFeedRow.Files -> onOpenTeamPage(row)
             is AgentFeedRow.Conversation -> onOpen(row.agentId)
@@ -169,6 +179,7 @@ class HomeRowOpeners(
             is AgentFeedRow.Surface -> onOpenSurface(row)
             is AgentFeedRow.Channel -> messaging?.onOpen?.invoke(row.channelId)
             is AgentFeedRow.DirectMessage -> messaging?.onOpen?.invoke(row.channelId)
+            is AgentFeedRow.Shared -> shared?.onOpen?.invoke(row)
             else -> Unit
         }
     }
@@ -355,7 +366,7 @@ internal fun LayoutTilesCard(item: AgentHomeItem.Tiles, layout: HomeLayout, open
         Layout(
             content = {
                 for (row in item.rows) key(row.key) {
-                    LayoutTile(row, layout, openers, selected != null && selected == row.panelKey(), large)
+                    LayoutTile(row, layout, openers, selected != null && row.asTile().panelKey() == selected, large)
                 }
             },
             modifier = Modifier
@@ -450,7 +461,12 @@ private fun LayoutTile(row: AgentFeedRow, layout: HomeLayout, openers: HomeRowOp
     DisposableEffect(layout, row.key) {
         onDispose { layout.blocks.keyOfRow[row.key]?.let(layout.tiles::remove) }
     }
-    val label = tileLabel(row)
+    val label = tileLabel(row.asTile())
+    val shared = LocalSharedRowActions.current
+    val hold = {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        menu = true
+    }
     val shape = RoundedCornerShape(if (large) HomeLayoutSpec.avatarTileRadius else HomeLayoutSpec.tileRadius)
     Box(
         Modifier
@@ -458,18 +474,12 @@ private fun LayoutTile(row: AgentFeedRow, layout: HomeLayout, openers: HomeRowOp
             .graphicsLayer { alpha = if (layout.hides(row.key)) 0f else 1f }
             .clip(shape)
             .background(if (selected) colors.surfaceSelected else colors.surfaceHigh)
-            .combinedClickable(
-                role = Role.Button,
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    menu = true
-                },
-            ) { openers.open(row) }
+            .combinedClickable(role = Role.Button, onLongClick = hold) { openers.open(row.asTile(), shared) }
             .semantics { contentDescription = label }
             .testTag(HomeLayoutTags.tile(row.key)),
         contentAlignment = Alignment.Center,
     ) {
-        if (large) AvatarTileFace(row, label) else TileFace(row)
+        if (large) AvatarTileFace(row, label) else TileFace(row.asTile())
         ActionMenu(menu, remember(menu) { if (menu) layout.holdActions(row.key) else emptyList() }) { menu = false }
     }
 }
@@ -505,39 +515,115 @@ private fun BoxScope.AvatarTileFace(row: AgentFeedRow, name: String) {
     TileStatus(row)
 }
 
+/** What a tile shows of this row: a split stands only in lists, so one the server still sent among tiles is its leading tab alone. */
+private fun AgentFeedRow.asTile(): AgentFeedRow = (this as? AgentFeedRow.Split)?.leading ?: this
+
 /** A tile's face, also carried: the row's mark and its status. */
 @Composable
 private fun BoxScope.TileFace(row: AgentFeedRow) {
     if (row is AgentFeedRow.Widget) return WidgetTileFace(row)
+    EntryMark(row)
+    TileStatus(row)
+}
+
+/** The mark [row] wears on home, wherever only its mark is drawn. */
+@Composable
+private fun EntryMark(row: AgentFeedRow) {
     Box(Modifier.size(AgentHomeSpec.mark)) {
         when (row) {
             is AgentFeedRow.Conversation -> ConversationMark(row, AgentHomeSpec.mark)
-            is AgentFeedRow.Channel -> MarkTile { ink ->
-                if (row.private) Icon(Ionicon.LockClosedOutline, AgentHomeSpec.tileGlyph, ink)
-                else Text("#", style = MessagingHomeSpec.markGlyph, color = ink, textAlign = TextAlign.Center)
+            is AgentFeedRow.Channel -> {
+                val icon = row.icon
+                if (icon != null) AgentPicture(icon.path, icon.thumbhash, AgentHomeSpec.mark)
+                else MarkTile { ink ->
+                    if (row.private) Icon(Ionicon.LockClosedOutline, AgentHomeSpec.tileGlyph, ink)
+                    else Text("#", style = MessagingHomeSpec.markGlyph, color = ink, textAlign = TextAlign.Center)
+                }
             }
             is AgentFeedRow.DirectMessage -> {
                 val first = row.people.firstOrNull()
                 if (first == null || row.people.size > 2) MarkTile { Icon(Ionicon.PeopleOutline, AgentHomeSpec.tileGlyph, it) }
                 else PersonMark(first.id, first.photo, AgentHomeSpec.mark)
             }
+            is AgentFeedRow.Shared -> SharedMark(row.item)
             else -> PlaceMark(row)
         }
     }
-    TileStatus(row)
 }
 
-/** A tile's dot at its top end: waiting (blocked) or unread. */
+/**
+ * Split tabs in one of home's cards: one ordinary row in two equal halves, a
+ * hairline between them, each its entry's mark and name (shimmering while it
+ * works, bold while unread) and its dot. The phone shows no two pages side by
+ * side: a tap opens the half under it, as that entry's own row would. A hold
+ * on either is the split's ([onHold]).
+ */
+@Composable
+internal fun SplitRow(row: AgentFeedRow.Split, selected: String?, openers: HomeRowOpeners, onHold: (() -> Unit)?) {
+    val colors = HappyTheme.colors
+    val shared = LocalSharedRowActions.current
+    Row(Modifier.fillMaxSize()) {
+        row.halves.forEachIndexed { index, half ->
+            if (index > 0) SplitDivider()
+            val shown = selected != null && half.panelKey() == selected
+            val (_, unread) = entryStatus(half)
+            Row(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .then(if (shown) Modifier.background(colors.surfaceSelected).semantics { this.selected = true } else Modifier)
+                    .combinedClickable(role = Role.Button, onLongClick = onHold) { openers.open(half, shared) }
+                    .testTag(HomeLayoutTags.half(half.key))
+                    .padding(start = if (index == 0) AgentHomeSpec.markInset else HomeLayoutSpec.splitInset, end = HomeLayoutSpec.splitInset),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EntryMark(half)
+                val placeholder = (half as? AgentFeedRow.Conversation)?.untitledDraft == true
+                ShimmerText(
+                    text = tileLabel(half),
+                    style = HomeLayoutSpec.splitTitle.let { if (unread) it.copy(fontWeight = FontWeight.SemiBold) else it }.placeholder(placeholder),
+                    baseColor = placeholderColor(placeholder, colors.text),
+                    highlightColor = ShimmerSpec.sheen(colors.text, colors.surfaceHigh),
+                    shimmering = (half as? AgentFeedRow.Conversation)?.running == true,
+                    fade = true,
+                    modifier = Modifier.padding(start = HomeLayoutSpec.splitMarkGap).weight(1f).wrapContentHeight(unbounded = true),
+                )
+                EntryDot(half, Modifier.padding(start = AgentHomeSpec.statusGap))
+            }
+        }
+    }
+}
+
+/** The hairline between a split's halves. */
+@Composable
+private fun SplitDivider() = Box(
+    Modifier.fillMaxHeight().padding(vertical = HomeLayoutSpec.splitDividerInset).width(com.slopus.happy.ui.components.hairline()).background(HappyTheme.colors.divider),
+)
+
+/** Whether [row] waits on the person, and whether it is unread. */
+private fun entryStatus(row: AgentFeedRow): Pair<Boolean, Boolean> = when (row) {
+    is AgentFeedRow.Conversation -> (row.blocked || row.forms != null) to (row.unread || row.mentions > 0)
+    is AgentFeedRow.Channel -> false to (row.unread > 0 || row.marked)
+    is AgentFeedRow.DirectMessage -> false to (row.unread > 0 || row.marked)
+    is AgentFeedRow.Inbox -> false to (row.unread > 0)
+    is AgentFeedRow.Feed -> false to (row.unread > 0)
+    is AgentFeedRow.Shared -> false to row.new
+    else -> false to false
+}
+
+/** [row]'s dot, waiting or unread, said for TalkBack; nothing otherwise. */
+@Composable
+private fun EntryDot(row: AgentFeedRow, modifier: Modifier) {
+    val (blocked, unread) = entryStatus(row)
+    if (!blocked && !unread) return
+    val label = stringResource(if (blocked) R.string.status_input_required else R.string.status_unread)
+    StatusDot(color = if (blocked) BlockedDotColor else UnreadDotColor, size = AgentHomeSpec.dot, modifier = modifier.semantics { contentDescription = label })
+}
+
+/** A tile's dot at its top end, [inset] in: waiting (blocked) or unread. */
 @Composable
 private fun BoxScope.TileStatus(row: AgentFeedRow) {
-    val (blocked, unread) = when (row) {
-        is AgentFeedRow.Conversation -> row.blocked to (row.unread || row.mentions > 0)
-        is AgentFeedRow.Channel -> false to (row.unread > 0 || row.marked)
-        is AgentFeedRow.DirectMessage -> false to (row.unread > 0 || row.marked)
-        is AgentFeedRow.Inbox -> false to (row.unread > 0)
-        is AgentFeedRow.Feed -> false to (row.unread > 0)
-        else -> false to false
-    }
+    val (blocked, unread) = entryStatus(row)
     if (blocked || unread) {
         StatusDot(
             color = if (blocked) BlockedDotColor else UnreadDotColor,
@@ -560,6 +646,7 @@ private fun tileLabel(row: AgentFeedRow): String = when (row) {
     AgentFeedRow.Widgets -> stringResource(R.string.widgets_title)
     AgentFeedRow.Handbook, AgentFeedRow.Memory, AgentFeedRow.Files -> teamPageTitle(row)
     is AgentFeedRow.Widget -> row.widget.name
+    is AgentFeedRow.Shared -> row.title.ifBlank { stringResource(if (row.item is com.slopus.happy.shares.ShareItem.Space) R.string.spaces_space else R.string.search_kind_automaton) }
     AgentFeedRow.Plugins -> stringResource(R.string.plugins_title)
     is AgentFeedRow.Feed -> stringResource(R.string.feed_title)
     is AgentFeedRow.Inbox -> stringResource(R.string.tabs_inbox)
@@ -600,7 +687,7 @@ internal fun BoxScope.CarriedEntry(layout: HomeLayout, render: @Composable (Agen
                     .clip(shape)
                     .background(colors.surfaceHigh),
                 contentAlignment = Alignment.Center,
-            ) { if (large) AvatarTileFace(carry.row, tileLabel(carry.row)) else TileFace(carry.row) }
+            ) { if (large) AvatarTileFace(carry.row, tileLabel(carry.row.asTile())) else TileFace(carry.row.asTile()) }
         } else {
             Box(Modifier.width(with(density) { size.width.toDp() })) {
                 Box(

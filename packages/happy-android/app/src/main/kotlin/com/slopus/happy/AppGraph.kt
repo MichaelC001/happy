@@ -474,6 +474,9 @@ class AppGraph(
      */
     val language = LanguageController(context, context.getSharedPreferences(LanguageController.PREFS_NAME, Context.MODE_PRIVATE))
 
+    /** What the onboarding chat's agent is told of this device and its person's languages, place and clock. */
+    val onboardingContext by lazy { com.slopus.happy.connection.DeviceOnboardingContext(appContext) { language.language.value.code } }
+
     /** The newest What's New entry the user has seen (changelog/storage.ts). */
     val changelog = ChangelogReadMarker(context.getSharedPreferences(ChangelogReadMarker.PREFS_NAME, Context.MODE_PRIVATE))
     /** The Happy CLI home's migration cards closed on this phone (iOS ea1a0902f). */
@@ -929,6 +932,9 @@ class AppGraph(
     private fun interviewAvatar(id: String): com.slopus.happy.connection.ChatAvatar? =
         agentSessions.session(id)?.onboarding?.flow?.value?.onboarding?.interviewAvatar
 
+    /** The Happy Cloud servers whose person consented to notifications, which this phone follows. */
+    val notificationConsents = com.slopus.happy.push.NotificationConsents()
+
     val agentSessions = AgentSessions(
         onUserMessage = reviewStamps::messageSent,
         connections = agentConnections,
@@ -948,7 +954,7 @@ class AppGraph(
         callAudio = { com.slopus.happy.calls.AndroidCallAudio(appContext) },
         sessionChanged = { connectionId, session -> callsFollow(connectionId, session) },
         onboardingCache = cloudOnboardingMarks,
-        notificationsDecided = { com.slopus.happy.push.notificationsDecided(appContext) },
+        notificationConsent = { connectionId, consent -> notificationConsents.take(connectionId, consent) },
         // The server lands people only on their own Chief of Staff (`landOn: "chief"`).
         onboardingCompleted = { connectionId, landing ->
             onboardingWalks.completed(connectionId, if (landing != null) LandsOn.ChiefOfStaff else LandsOn.Home, System.currentTimeMillis(), interviewAvatar(connectionId))
@@ -999,7 +1005,7 @@ class AppGraph(
     )
 
     /** Each computer that takes it is told this phone's time zone and language. */
-    private val userEnvironment = com.slopus.happy.agent.UserEnvironmentRuntime(
+    val userEnvironment = com.slopus.happy.agent.UserEnvironmentRuntime(
         appContext, openAgentId, isForeground, { agentSessions.session(it)?.client }, installationId, scope,
     ).also { it.start() }
 

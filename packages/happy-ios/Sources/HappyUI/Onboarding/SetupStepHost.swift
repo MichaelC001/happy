@@ -5,8 +5,7 @@ import UIKit
 
 /// Does the onboarding chat's setup steps for its cards, on the server the
 /// person is setting up, and says where each stands between the chat's
-/// reads. The chat sends nothing for a step: the host completes or skips
-/// its gate the usual way, and the chat's next read says what became of it.
+/// reads. The chat sends the awaited card's answer through its own outbox.
 @MainActor
 protocol SetupStepHost: AnyObject {
     /// Each known step now, by its gate's ID: working once the person
@@ -22,11 +21,20 @@ protocol SetupStepHost: AnyObject {
     /// The chat is on screen and in front (`true`), or it no longer is:
     /// the host hears of the server's gates only in between.
     func setWatching(_ watching: Bool)
+    func setInferenceCard(_ item: String?)
+    /// The step of `card` was done from this phone, for analytics: a step
+    /// finished on another device is not the person's answer here.
+    func finishedHere(_ card: SetupStepCard) -> Bool
+    /// Told what this phone answered the notifications card itself, and when iOS had decided.
+    func onNotificationsAnswered(_ told: @escaping (OnboardingStepAnswer, Date) -> Void)
 }
 
 extension SetupStepHost {
+    func finishedHere(_ card: SetupStepCard) -> Bool { true }
+    func onNotificationsAnswered(_ told: @escaping (OnboardingStepAnswer, Date) -> Void) {}
     func keep(_ look: OnboardingChatInput.Look) {}
     func setWatching(_ watching: Bool) {}
+    func setInferenceCard(_ item: String?) {}
 }
 
 extension CloudScreens {
@@ -51,15 +59,14 @@ import SafariServices
 /// when the server says a gate changed (`OnboardingWatch`: its own event
 /// stream to the server, open while the chat is on screen), so a step
 /// finished on another device turns done here too, and after each action
-/// here; never on a timer. It tells the chat nothing: the chat's server
-/// sees the same gates and writes the person's item itself.
+/// here; while waiting for a computer it also rechecks on a timer.
 @MainActor
 final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewControllerDelegate {
     private(set) var live: [String: SetupStepLive] = [:]
     var changed: (() -> Void)?
     private let client: AgentClient
     private let context: AppContext
-    /// The server's handle, as the provider sheet names it.
+    /// The server's name, as the provider sheet says it (`CloudServer.shownTitle`).
     private let handle: String
     private var onboarding: Onboarding?
     /// What the person started here and hasn't finished or stopped: by gate, or `plugins:<id>`.
@@ -79,13 +86,15 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
     /// The page over the chat, for the step `key`; `pays`: Stripe's, so
     /// payments are synced when it closes, as Add a card's are.
     private var browser: (page: SFSafariViewController, key: String, pays: Bool)?
+    /// What the person did a step's part of here, by its key: started and not cancelled.
+    private var touched: Set<String> = []
+    /// The change each step under way is making, by its key, until it ends (`config_ended`).
+    private var attempts: [String: ConfigAttempt] = [:]
     /// The computer approved for a step, by its key: its card names it.
     private var computers: [String: String] = [:]
     /// The AI step's finds as its card shows them, and each import asked for here, by `FoundSignIn.id`.
     private var found: [FoundSignIn] = []
     private var imports: [String: FoundSignIn.State] = [:]
-    /// This phone's push registration was tried quietly for the mobileApp step.
-    private var pushTried = false
     /// One per host, so a repeated Add credit answers the same top-up and page.
     private let visit = UUID().uuidString.lowercased()
 
@@ -96,11 +105,47 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
         self.connection = connection
         self.engine = engine
         super.init()
+        if let connection { Analytics.shared.chatSheets(of: self, connection: connection) }
         watch = OnboardingWatch(client: client) { [weak self] in await self?.read() }
+        // The server counts the mobileApp step done once this phone reports itself: told now, not only once this
+        // server is the open connection.
+        context.account.agentConnections.reportEnvironment(to: client)
+    }
+
+    private lazy var search = OnboardingInferenceSearch(client: client) { [weak self] in await self?.read() }
+    private var inferenceCard: String?
+    private var watching = false
+
+    func setInferenceCard(_ item: String?) {
+        guard inferenceCard != item else { return }
+        inferenceCard = item
+        search.update(item: watching ? item : nil, onboarding: onboarding)
     }
 
     func setWatching(_ watching: Bool) {
+        self.watching = watching
+        if !watching { search.update(item: nil, onboarding: nil) }
         if watching { watch?.start() } else { watch?.stop() }
+        // The chat in front again: consent given meanwhile, on any device, is followed now.
+        if watching, let connection { NotificationConsentFollow.follow(connection: connection, client: client) }
+    }
+
+    func finishedHere(_ card: SetupStepCard) -> Bool { touched.contains(Self.key(card)) }
+
+    func onNotificationsAnswered(_ told: @escaping (OnboardingStepAnswer, Date) -> Void) {
+        guard let connection else { return }
+        NotificationConsentFollow.answered[connection] = told
+    }
+
+    /// A step's change begins, from its card: in the chat, for its gate, on
+    /// the server being set up. One left under way for it is over.
+    private func attempt(_ action: AnalyticsEvent.ConfigAction, key: String, gate: AnalyticsEvent.OnboardingGate,
+                         provider: AnalyticsEvent.ProviderKind? = nil) -> ConfigAttempt {
+        attempts[key]?.cancelled()
+        let attempt = Analytics.shared.configStarted(action, on: .step(.interview), provider: provider, gate: gate,
+                                                     in: connection.map(EventAccount.connection) ?? .cloudAccount)
+        attempts[key] = attempt
+        return attempt
     }
 
     /// A plugin card follows its plugin; any other step (the AI step named for a provider too) its gate.
@@ -112,7 +157,16 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
     }
 
     private func take(_ answer: Onboarding?) {
-        if let answer { onboarding = answer }
+        if let answer {
+            // Consent given on another device while the chat shows: followed as it lands.
+            if case .notifications(let gate)? = answer.gate("notifications")?.kind, gate.consent == .granted,
+               onboarding.map({ if case .notifications(let was)? = $0.gate("notifications")?.kind { was.consent != .granted } else { true } }) ?? true,
+               let connection {
+                NotificationConsentFollow.follow(connection: connection, client: client, consent: .granted)
+            }
+            onboarding = answer
+            if watching { search.update(item: inferenceCard, onboarding: answer) }
+        }
         // What the server sees done is waited on no more.
         waiting = waiting.filter { key in onboarding?.gates.first { $0.id == key }.map { $0.status != .done && $0.status != .skipped } ?? true }
         var next = onboarding?.setupLive(started: started, waiting: waiting) ?? [:]
@@ -140,9 +194,12 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
             }
             next["inference"] = ai
         }
-        // The app is on this phone: once it takes notifications, so says the step.
-        if case .done(let label)? = next["mobileApp"]?.phase, label.isEmpty { next["mobileApp"]?.phase = .done(Strings.SetupSteps.onThisPhone) }
-        quietPush(next["mobileApp"])
+        // The app is on this phone: its step is done here, whatever the server has heard yet.
+        switch next["mobileApp"]?.phase {
+        case .pending?, .working?, .waiting?: next["mobileApp"]?.phase = .done(Strings.SetupSteps.appOnThisPhone)
+        case .done(let label)? where label.isEmpty: next["mobileApp"]?.phase = .done(Strings.SetupSteps.appOnThisPhone)
+        default: break
+        }
         // A step done while its page is open over the chat: the page goes, as the gate screens' do.
         if let browser, case .done? = next[browser.key]?.phase, browser.page.presentingViewController != nil, !browser.page.isBeingDismissed {
             self.browser = nil
@@ -153,6 +210,16 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
         for key in started where next[key] == nil {
             let gate = next[String(key.prefix { $0 != ":" })]
             if gate?.phase == .pending || gate == nil { next[key] = SetupStepLive(phase: .working, required: gate?.required ?? false) }
+        }
+        // A change the server sees made is over, whether or not its page has closed.
+        for (key, attempt) in attempts {
+            // A plugin the gate doesn't itemise is done with its gate.
+            switch (next[key] ?? next[String(key.prefix { $0 != ":" })])?.phase {
+            case .done?: attempt.succeeded()
+            case .skipped?: attempt.cancelled()
+            default: break
+            }
+            if attempt.isEnded { attempts[key] = nil }
         }
         guard next != live else { return }
         live = next
@@ -199,16 +266,21 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
                 if let answer { self?.take(answer) } else { await self?.read() }
             }
         case .cancel:
+            touched.remove(key)
+            attempts[key]?.cancelled()
+            attempts[key] = nil
             if let browser, browser.key == key { browser.page.dismiss(animated: true); self.browser = nil }
             end(key)
         case .more:
             guard card.kind == .inference else { return }
+            touched.insert(key)
             let first = card.lead == nil ? Self.named(card) : nil
             Task { await self.providers(from: screen, key: key, first: first, more: true) }
         case .use(let id):
             use(id, key: key, lead: false)
         case .primary:
             guard !started.contains(key) else { return }
+            touched.insert(key)
             switch card.kind {
             case .computer: Task { await self.scan(from: screen, key: key) }
             case .inference:
@@ -225,12 +297,14 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
                 connect(next.id, key: key, from: screen)
             case .teammates: Task { await self.invite(from: screen, key: key) }
             case .profile: Task { await self.name(from: screen, key: key) }
-            case .mobileApp: Task { await self.notifications(from: screen, key: key) }
+            // This phone is the app: nothing to do.
+            case .mobileApp: break
+            case .notifications: Task { await self.notifications(from: screen, key: key) }
             case .paymentMethod:
-                pay(key: key, from: screen, required: card.required) { [client] in try await client.paymentsSetup() }
+                pay(key: key, action: .paymentMethodAdd, from: screen, required: card.required) { [client] in try await client.paymentsSetup() }
             case .payment:
                 guard let price = card.price else { return }
-                pay(key: key, from: screen, required: card.required) { [client, visit] in
+                pay(key: key, action: .creditPurchase, from: screen, required: card.required) { [client, visit] in
                     try await client.paymentsTopUp(price, idempotencyKey: "\(visit)-\(price.minor)")
                 }
             case .other: break
@@ -245,7 +319,7 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
     /// signed in and paired). Any other code goes where every scan sends it.
     private func scan(from screen: UIViewController, key: String) async {
         begin(key)
-        guard let reading = await HappyScan.read(from: screen) else { return end(key) }
+        guard let reading = await HappyScan.read(from: screen, gate: .computer) else { return end(key) }
         // Either form is this server's: every scan's own route would approve
         // it for the server open behind the chat, an older one of the account's.
         let request: SignInRequestLink? = switch reading {
@@ -262,6 +336,7 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
         // server is signed in but not opened, so the approval holds while another is open.
         let flow = ComputerSignInViewController.flow(link, connection: connection, context: context, intent: .pair, whileActive: false)
         guard let approval = flow.viewControllers.first as? ComputerSignInViewController else { return end(key) }
+        approval.analyticsGate = .computer
         var presenter = screen
         while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
         await withCheckedContinuation { shown in presenter.present(flow, animated: true) { shown.resume() } }
@@ -287,6 +362,7 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
     /// (Claude, API keys, Happy Inference where the server offers it), the
     /// lead left out, each its own provider sheet as the AI step's.
     private func providers(from screen: UIViewController, key: String, first: ProviderRow.Provider?, more: Bool = false) async {
+        let offered = inferenceCard
         begin(key)
         guard let listing = try? await client.cloudProviderListing() else { return end(key) }
         let destinations = CloudProvider.Destination.allCases
@@ -305,13 +381,33 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
         if !more, let row = rows.first(where: { $0.provider == first }) { return await open(row, plan: true) }
         guard !rows.isEmpty else { return end(key) }
         let chooser = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        // The other providers: Add a provider, before one is picked.
+        let used = { (control: AnalyticsEvent.Control, provider: AnalyticsEvent.ProviderKind?) in
+            Analytics.shared.controlUsed(control, on: .providerAdd, provider: provider, gate: .inference)
+        }
+        if more, let offered, let computer = OnboardingInferenceSearch.retryComputer(onboarding) {
+            let label = Strings.SetupSteps.retry + " · " + Strings.SetupSteps.words(SetupStepCard(item: offered, step: "computer")).title
+            chooser.addAction(UIAlertAction(title: label, style: .default) { [weak self] _ in
+                used(.retry, nil)
+                guard let self else { return }
+                end(key)
+                guard watching, inferenceCard == offered, OnboardingInferenceSearch.retryComputer(onboarding) == computer else { return }
+                Task { await self.search.retry(computer: computer, card: offered) }
+            })
+        }
         for row in rows where row.provider != first {
             chooser.addAction(UIAlertAction(title: Strings.CloudOnboarding.Provider.name(row.provider), style: .default) { _ in
+                used(.providerAdd, OnboardingProviderSheetViewController.kind(row.provider))
                 Task { await open(row, plan: false) }
             })
         }
-        chooser.addAction(UIAlertAction(title: Strings.SetupSteps.cancel, style: .cancel) { [weak self] _ in self?.end(key) })
+        chooser.addAction(UIAlertAction(title: Strings.SetupSteps.cancel, style: .cancel) { [weak self] _ in
+            used(.cancel, nil)
+            self?.end(key)
+        })
         chooser.popoverPresentationController?.sourceView = screen.view
+        guard screen.presentedViewController == nil else { return end(key) }
+        Analytics.shared.screenViewed(.providerAdd)
         screen.present(chooser, animated: true)
     }
 
@@ -319,18 +415,24 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
     /// installation still waiting for its sign-in is used again.
     private func connect(_ plugin: String, key: String, from screen: UIViewController) {
         begin(key)
+        let attempt = attempt(.pluginInstall, key: key, gate: .plugins)
         Task { [weak self, client] in
             do {
                 let catalog = try? await client.pluginCatalog()
                 let method = plugin == "github" ? OnboardingGate.Plugins.githubSignIn
                     : catalog?.plugin(plugin)?.authMethods.first(where: { if case .oauth = $0 { true } else { false } })?.id
-                guard let method else { throw CancellationError() }
+                guard let method else {
+                    // It has no sign-in on the web to open here.
+                    attempt.failed(.unsupported)
+                    throw CancellationError()
+                }
                 let id: String
                 if let waiting = catalog?.installations(of: plugin).first(where: { $0.status != .active })?.id { id = waiting } else { id = try await client.installPlugin(plugin).id }
                 let url = try await client.connectPluginInstallation(id, method: method)
-                guard let self, started.contains(key) else { return }
+                guard let self, started.contains(key) else { return attempt.cancelled() }
                 open(url, key: key, pays: false, from: screen)
             } catch {
+                attempt.ended(error)
                 self?.end(key)
             }
         }
@@ -342,16 +444,48 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
         page.delegate = self
         browser = (page, key, pays)
         Self.top(screen).present(page, animated: true)
+        Analytics.shared.screenViewed(Self.sheet(key).screen)
+        // Stripe's page closes once it is done (`take` puts it away as its gate turns done).
+        guard pays else { return }
+        StripePageWatch.watch(page, check: { [weak self, client] in
+            try? await client.paymentsSync()
+            await self?.read()
+        }, back: { [weak self, weak page] in
+            guard let self, let page else { return }
+            page.dismiss(animated: true)
+            closed(page)
+        })
     }
 
+    /// The page a step opens, as the catalog names it, and its gate.
+    private static func sheet(_ key: String) -> (screen: AnalyticsEvent.Screen, gate: AnalyticsEvent.OnboardingGate) {
+        switch key {
+        case "paymentMethod": (.paymentMethodAdd, .paymentMethod)
+        case "payment": (.creditPurchase, .payment)
+        default: (.signInBrowser, .plugins)
+        }
+    }
+
+    /// Its Close button.
     func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
         guard let browser, browser.page === controller else { return }
+        let sheet = Self.sheet(browser.key)
+        Analytics.shared.controlUsed(.close, on: sheet.screen, gate: sheet.gate)
+        closed(controller)
+    }
+
+    private func closed(_ controller: SFSafariViewController) {
+        guard let browser, browser.page === controller else { return }
         self.browser = nil
+        let attempt = attempts[browser.key]
         // Back from the browser: what the server says now (Stripe asked first, as Add a card
         // does), then the card is the person's again if it isn't done.
         Task { [client] in
-            if browser.pays { try? await client.paymentsSync() }
+            var trouble: (any Error)?
+            if browser.pays { do { try await client.paymentsSync() } catch { trouble = error } }
             await self.read()
+            // Done by now, it has ended (`take`); else left unfinished, or Stripe couldn't be asked.
+            if let trouble { attempt?.ended(trouble) } else { attempt?.cancelled() }
             self.end(browser.key)
         }
     }
@@ -379,49 +513,20 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
     /// `lead`: the card's primary imports it, which works in its place, as a sign-in does.
     private func use(_ id: String, key: String, lead: Bool) {
         guard let row = found.first(where: { $0.id == id }), row.state == .available || row.state == .failed else { return }
+        touched.insert(key)
+        let vendor = AnalyticsEvent.ProviderKind(vendor: row.found.provider)
+        // Several may be imported at once, each its own change: not the step's one.
+        let attempt = attempt(.providerConnect, key: "import:" + id, gate: .inference, provider: vendor)
         imports[id] = .importing
         if lead { begin(key) } else { take(nil) }
         Task { [weak self, client] in
-            let state = await Self.importing(row.found, client: client)
+            let state = await client.importFoundSignIn(row.found)
+            if state == .imported { attempt.succeeded() } else { attempt.failed(.unknown) }
             guard let self else { return }
             imports[id] = state
             if state == .imported { wait(key) } else if lead { end(key) } else { take(nil) }
             await read()
         }
-    }
-
-    /// How long an import is watched before its row offers Retry.
-    static var importPatience: Duration = .seconds(90)
-
-    private static func importing(_ found: OnboardingGate.Found, client: AgentClient) async -> FoundSignIn.State {
-        let look = try? await client.inferenceDiscovery(computer: found.computerId)
-        let personal = look.map { !$0.team && $0.personal } ?? false
-        var asked = false
-        // A look that runs now is waited for, a little.
-        for _ in 0..<5 where !asked {
-            do {
-                _ = try await client.importInference(computer: found.computerId, item: found.itemId, personal: personal)
-                asked = true
-            } catch AgentClientError.status(409, _, _) {
-                try? await Task.sleep(for: .seconds(2))
-            } catch {
-                return .failed
-            }
-        }
-        guard asked else { return .failed }
-        let until = ContinuousClock.now + importPatience
-        while ContinuousClock.now < until {
-            try? await Task.sleep(for: .milliseconds(1500))
-            guard let look = try? await client.inferenceDiscovery(computer: found.computerId) else { continue }
-            switch look.items[found.itemId] {
-            case .imported?: return .imported
-            case .failed?, .unsupported?: return .failed
-            default:
-                // Over without it imported: not found again, or not taken.
-                if look.status == .done || look.status == .failed { return .failed }
-            }
-        }
-        return .failed
     }
 
     // MARK: The name, notifications, a card and credit
@@ -431,6 +536,7 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
         begin(key)
         guard let profile = try? await client.profile() else { return end(key) }
         typealias Text = Strings.SetupSteps
+        let used = { (control: AnalyticsEvent.Control) in Analytics.shared.controlUsed(control, on: .settingsProfile, gate: .profile) }
         let alert = UIAlertController(title: Text.nameTitle, message: Text.nameMessage, preferredStyle: .alert)
         alert.addTextField { field in
             field.text = profile.name ?? CloudScreens.appleName
@@ -440,8 +546,13 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
             field.returnKeyType = .done
             field.accessibilityIdentifier = "setup-step-name"
         }
-        alert.addAction(UIAlertAction(title: Text.cancel, style: .cancel) { [weak self] _ in self?.end(key) })
+        alert.addAction(UIAlertAction(title: Text.cancel, style: .cancel) { [weak self] _ in
+            used(.cancel)
+            self?.touched.remove(key)
+            self?.end(key)
+        })
         alert.addAction(UIAlertAction(title: Text.save, style: .default) { [weak self, weak alert, client] _ in
+            used(.save)
             let name = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             Task {
                 guard !name.isEmpty else { self?.end(key); return }
@@ -456,57 +567,46 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
             }
         })
         Self.top(screen).present(alert, animated: true)
+        Analytics.shared.screenViewed(.settingsProfile)
     }
 
-    /// Notifications for this phone, as the gate screen turns them on:
-    /// iOS asks, then the phone registers with the server, which turns the
-    /// step done. Turned off for Happy, Settings opens.
+    /// Turn on mobile notifications: the person's consent on this server,
+    /// recorded, which is the step done, the same on every platform. The
+    /// card asks iOS nothing itself: the consent is followed as any is
+    /// while the app shows (`NotificationConsentFollow`), so the prompt
+    /// comes after the tap, and the person stays in the chat.
     private func notifications(from screen: UIViewController, key: String) async {
-        typealias Text = Strings.CloudOnboarding
-        guard let push = SettingsHooks.cloudPush, let connection else { return Self.tell(Text.notificationsUnsupported, from: screen) }
         begin(key)
         defer { end(key) }
-        let outcome = try? await NotificationPrompt.$surface.withValue(.onboarding) {
-            try await push.register(connection: connection, client: client, ask: true, cloud: true)
+        guard (try? await client.setNotificationConsent(.granted)) != nil else {
+            return Self.tell(Strings.CloudOnboarding.notificationsFailed, from: screen)
         }
-        switch outcome {
-        case .denied?: if let url = URL(string: UIApplication.openSettingsURLString) { await UIApplication.shared.open(url) }
-        case .unsupported?: Self.tell(Text.notificationsUnsupported, from: screen)
-        case nil: Self.tell(Text.notificationsFailed, from: screen)
-        default: break
-        }
+        if let connection { NotificationConsentFollow.follow(connection: connection, client: client, consent: .granted) }
         await read()
-    }
-
-    /// Where notifications are allowed already, the phone registers as the
-    /// step shows, quietly, once: the step turns done with nothing to tap.
-    private func quietPush(_ step: SetupStepLive?) {
-        guard !pushTried, step?.phase == .pending, let push = SettingsHooks.cloudPush, let connection else { return }
-        pushTried = true
-        Task { [weak self, client] in
-            let outcome = try? await push.register(connection: connection, client: client, ask: false, cloud: true)
-            guard outcome == .registered || outcome == .current else { return }
-            await self?.read()
-        }
     }
 
     /// Stripe's page in the app's own browser, as Add a card and Add credit
     /// open it outside the chat: the card waits until the page closes or
     /// the server sees the step done. A top-up already paid has no page:
     /// it is only synced. A server that can't take payments says so.
-    private func pay(key: String, from screen: UIViewController, required: Bool, page: @escaping () async throws -> URL?) {
+    private func pay(key: String, action: AnalyticsEvent.ConfigAction, from screen: UIViewController, required: Bool, page: @escaping () async throws -> URL?) {
         begin(key)
+        let attempt = attempt(action, key: key, gate: Self.sheet(key).gate)
         Task { [weak self, client] in
             do {
                 guard let url = try await page() else {
-                    try? await client.paymentsSync()
+                    var trouble: (any Error)?
+                    do { try await client.paymentsSync() } catch { trouble = error }
                     await self?.read()
+                    // Paid, and the server still doesn't see it done.
+                    if let trouble { attempt.ended(trouble) } else { attempt.failed(.timeout) }
                     self?.end(key)
                     return
                 }
-                guard let self, started.contains(key) else { return }
+                guard let self, started.contains(key) else { return attempt.cancelled() }
                 open(url, key: key, pays: true, from: screen)
             } catch {
+                if Payments.unavailable(error) { attempt.failed(.unsupported) } else { attempt.ended(error) }
                 self?.end(key)
                 let card = key == "paymentMethod"
                 let words = Payments.unavailable(error)
@@ -521,8 +621,22 @@ final class ClientStepHost: NSObject, SetupStepHost, @MainActor SFSafariViewCont
     private func invite(from screen: UIViewController, key: String) async {
         begin(key)
         defer { end(key) }
-        guard let invite = try? await client.invite(email: nil), let link = invite.link.flatMap(URL.init(string:)) else { return }
+        let attempt = attempt(.inviteLinkCreate, key: key, gate: .teammates)
+        let invite: TeamInvite
+        do { invite = try await client.invite(email: nil) }
+        catch TeamInviteRefusal.unsupported { return attempt.failed(.unsupported) }
+        catch TeamInviteRefusal.refused { return attempt.failed(.refused) }
+        catch { return attempt.ended(error) }
+        attempt.succeeded()
+        if let connection { Analytics.shared.inviteCreated(email: false, owner: false, onboarding: true, connection: connection) }
+        guard let link = invite.link.flatMap(URL.init(string:)) else { return }
         let sheet = UIActivityViewController(activityItems: [link], applicationActivities: nil)
+        // Shared with something in it, or closed.
+        sheet.completionWithItemsHandler = { activity, completed, _, _ in
+            if completed { Analytics.shared.controlUsed(.share, on: .inviteCreate, gate: .teammates) }
+            else if activity == nil { Analytics.shared.controlUsed(.close, on: .inviteCreate, gate: .teammates) }
+        }
+        Analytics.shared.screenViewed(.inviteCreate)
         sheet.popoverPresentationController?.sourceView = screen.view
         screen.present(sheet, animated: true)
         await read()

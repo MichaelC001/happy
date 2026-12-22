@@ -25,11 +25,11 @@ extension GermanText {
     public var agentInput_codexPermissionMode_badgeSafeYolo: String { "safe yolo" }
     public var agentInput_codexPermissionMode_badgeYolo: String { "yolo" }
     public var agentInput_codexPermissionMode_default: String { "Standardberechtigungen" }
-    public var agentInput_codexPermissionMode_defaultDescription: String { "Codex-Einstellung" }
+    public var agentInput_codexPermissionMode_defaultDescription: String { "Verwendet deine Codex-Einstellungen" }
     public var agentInput_codexPermissionMode_readOnly: String { "nur lesen" }
     public var agentInput_codexPermissionMode_readOnlyDescription: String { "kein Schreiben" }
     public var agentInput_codexPermissionMode_safeYolo: String { "safe yolo" }
-    public var agentInput_codexPermissionMode_safeYoloDescription: String { "Sandbox, kann eskalieren" }
+    public var agentInput_codexPermissionMode_safeYoloDescription: String { "Läuft in einer Sandbox und kann weitere Zugriffsrechte anfordern" }
     public var agentInput_codexPermissionMode_title: String { "CODEX-BERECHTIGUNGSMODUS" }
     public var agentInput_codexPermissionMode_yolo: String { "yolo" }
     public var agentInput_codexPermissionMode_yoloDescription: String { "voller Zugriff" }
@@ -54,13 +54,13 @@ extension GermanText {
     public var agentInput_model_configureInCli: String { "Modelle in den CLI-Einstellungen konfigurieren" }
     public var agentInput_model_title: String { "MODELL" }
     public var agentInput_noMachinesAvailable: String { "Keine Maschinen" }
-    public var agentInput_permissionMode_acceptEdits: String { "Änderungen ohne Nachfrage" }
+    public var agentInput_permissionMode_acceptEdits: String { "Bearbeitet Dateien ohne Nachfrage" }
     public var agentInput_permissionMode_agyDefault: String { "agy-Sandbox" }
     public var agentInput_permissionMode_auto: String { "fragt im Zweifel" }
     public var agentInput_permissionMode_badgeAcceptAllEdits: String { "alle Änderungen annehmen" }
     public var agentInput_permissionMode_badgeBypassAllPermissions: String { "yolo" }
     public var agentInput_permissionMode_badgePlanMode: String { "Planmodus" }
-    public var agentInput_permissionMode_bypassPermissions: String { "fragt nie" }
+    public var agentInput_permissionMode_bypassPermissions: String { "Fragt nie nach einer Genehmigung" }
     public var agentInput_permissionMode_default: String { "Harness-Einstellung" }
     public var agentInput_permissionMode_dontAsk: String { "nicht fragen" }
     public var agentInput_permissionMode_openclawInert: String { "nicht angewendet" }
@@ -121,6 +121,12 @@ extension GermanText {
     public var claude_permissions_yesAllowAllEdits: String { "Ja, alle Änderungen in dieser Sitzung erlauben" }
     public var claude_permissions_yesAllowEverything: String { "Ja, in dieser Sitzung alles erlauben" }
     public var claude_permissions_yesForTool: String { "Ja, für dieses Tool nicht mehr fragen" }
+    public var cloudInvites_revoke: String { "Widerrufen" }
+    public var cloudInvites_revokeLinkMessage: String { "Dieser Einladungslink wird ungültig. Du kannst später einen neuen Link erstellen." }
+    public func cloudInvites_revokeMessage(email: String) -> String {
+        "Die Einladung für \(email) wird ungültig. Du kannst später eine neue Einladung senden."
+    }
+    public var cloudInvites_revokeTitle: String { "Diese Einladung widerrufen?" }
     public var cloudSettings_loadFailed: String { "Liste konnte nicht geladen werden" }
     public var cloudSettings_noSecrets: String { "Keine Secrets vorhanden" }
     public var cloudSettings_ownerAgent: String { "Agent" }
@@ -177,6 +183,10 @@ extension GermanText {
     public var components_emptyMainScreen_runIt: String { "Starten" }
     public var components_emptyMainScreen_scanQrCode: String { "QR-Code scannen" }
     public var components_emptyMainScreen_terminalAlternative: String { "Lieber im Terminal? Happy CLI einrichten" }
+    public var computerStep_desktopButton: String { "Mobile Einrichtung fortsetzen" }
+    public func computerStep_switch(cloud: String, desktopButton: String) -> String {
+        "Wechsle oben zu \(cloud) und klicke dann auf die regenbogenfarbene Schaltfläche „\(desktopButton)“."
+    }
     public var connect_enterSecretKey: String { "Bitte gib einen geheimen Schlüssel ein" }
     public var connect_enterUrlManually: String { "URL manuell eingeben" }
     public var connect_invalidSecretKey: String { "Ungültiger geheimer Schlüssel. Bitte prüfe ihn und versuche es erneut." }
@@ -190,7 +200,7 @@ extension GermanText {
     public var diff_imageBefore: String { "Vorher" }
     public var diff_noChanges: String { "Keine Änderungen" }
     public func diff_showMoreLines(count: Int) -> String {
-        "\(count) weitere Zeilen anzeigen"
+        Plural.shared(.oneOther, count, one: "\(count) weitere Zeile anzeigen", other: "\(count) weitere Zeilen anzeigen")
     }
     public func diff_tapToExpand(count: Int) -> String {
         "\(count) geänderte Zeilen – zum Aufklappen tippen"
@@ -1108,8 +1118,12 @@ extension GermanText {
     public var native_automations_title: String { "Automationen" }
     public var native_automations_loading: String { "Automationen werden geladen…" }
     public var native_automations_empty: String { "Noch keine Automationen" }
-    public var native_automations_emptyDetail: String { "Eine Automation ist ein Agent, der selbstständig weiterarbeitet – nach Zeitplan oder wenn etwas passiert. Bitte den Chief of Staff, eine einzurichten." }
-    public var native_automations_ask: String { "Chief of Staff fragen" }
+    public func native_automations_emptyDetail(name: String) -> String {
+        "Eine Automation ist ein Agent, der selbstständig weiterarbeitet – nach Zeitplan oder wenn etwas passiert. Bitte \(name), eine einzurichten."
+    }
+    public func native_automations_ask(name: String) -> String {
+        "\(name) fragen"
+    }
     public var native_automations_ongoing: String { "Laufend" }
     public var native_automations_blocked: String { "Blockiert" }
     public var native_automations_paused: String { "Pausiert" }
@@ -1357,11 +1371,11 @@ extension GermanText {
     public var native_genuiForm_check: String { "Prüfe die markierten Felder" }
     public var native_genuiForm_required: String { "Erforderlich" }
     public var native_genuiForm_mustAccept: String { "Aktiviere das, um fortzufahren" }
-    public func native_genuiForm_tooShort(count: String) -> String {
-        "Mindestens \(count) Zeichen"
+    public func native_genuiForm_tooShort(count: Int) -> String {
+        Plural.german(count, one: "Mindestens \(TextNumber.format(count, "de")) Zeichen", other: "Mindestens \(TextNumber.format(count, "de")) Zeichen")
     }
-    public func native_genuiForm_tooLong(count: String) -> String {
-        "Höchstens \(count) Zeichen"
+    public func native_genuiForm_tooLong(count: Int) -> String {
+        Plural.german(count, one: "Höchstens \(TextNumber.format(count, "de")) Zeichen", other: "Höchstens \(TextNumber.format(count, "de")) Zeichen")
     }
     public var native_genuiForm_email: String { "Gib eine E-Mail-Adresse ein" }
     public var native_genuiForm_url: String { "Gib eine Webadresse ein" }
@@ -1740,7 +1754,9 @@ extension GermanText {
     public var native_agents_readOnlyConversation: String { "Du kannst diese Unterhaltung lesen, hast aber keine Berechtigung, Nachrichten zu senden." }
     public var native_agents_taskArchivedLocked: String { "Diese Aufgabe ist archiviert. Nur Personen mit Inhaberrechten an der Aufgabe oder am Team können sie wiederherstellen." }
     public var native_agents_taskBeingArchived: String { "Wird archiviert…" }
-    public var native_agents_botRefusal: String { "Der Chief of Staff kann weder archiviert noch gelöscht werden und behält seine Admin-Rechte. Du kannst ihn aber umbenennen oder sein Bild ändern." }
+    public func native_agents_botRefusal(name: String) -> String {
+        "\(name) kann weder archiviert noch gelöscht werden und behält seine Admin-Rechte. Du kannst den Namen oder das Bild aber ändern."
+    }
     public var native_agents_botRefusal_2: String { "Das ist der letzte Admin-Bot, daher muss er Admin bleiben. Mache zuerst einen anderen Bot zum Admin." }
     public var native_agents_archiveSubtask: String { "Unteraufgabe archivieren" }
     public var native_agents_deleteSection: String { "Bereich löschen" }
@@ -1894,14 +1910,13 @@ extension GermanText {
     public var native_agents_nothingFound: String { "Nichts gefunden" }
     public var native_agents_qrCode: String { "QR-Code" }
     public var native_agents_qrText: String { "Scanne einen Happy Agent-Kopplungscode oder einen Happy CLI-Code aus dem Terminal oder von einem anderen Gerät." }
-    public var native_agents_scanQRCode: String { "QR-Code scannen" }
     public var native_agents_enterLink: String { "Link manuell eingeben" }
     public var native_agents_model: String { "Modell" }
     public var native_agents_permission: String { "Berechtigung" }
     public var native_agents_permissionName: String { "Auto" }
     public var native_agents_permissionName_2: String { "Vollzugriff" }
     public var native_agents_permissionDetail: String { "Alles außerhalb des Workspace wird zuerst geprüft." }
-    public var native_agents_permissionDetail_2: String { "Handelt auf dem ganzen Computer, ohne zu fragen." }
+    public var native_agents_permissionDetail_2: String { "Kann ohne Nachfrage auf dem gesamten Computer arbeiten." }
     public var native_agents_provider: String { "Anbieter" }
     public var native_agents_effort: String { "Aufwand" }
     public var native_agents_speed: String { "Geschwindigkeit" }
@@ -2148,18 +2163,18 @@ extension GermanText {
     public var native_turns_answerNotSent: String { "Antwort nicht gesendet" }
     public var native_agentVoice_supportTitle: String { "Happy ist Open Source" }
     public func native_agentVoice_supportLine(voiceHours: String) -> String {
-        "Unterstütze uns mit Boba und erhalte \(voiceHours) Stunden Anrufe mit Agents"
+        "Spendiere uns einen Bubble Tea und erhalte \(voiceHours) Stunden für Gespräche mit Agenten"
     }
     public func native_agentVoice_supportSpoken(voiceHours: String) -> String {
-        "Happy ist Open Source. Unterstütze uns mit Boba und erhalte \(voiceHours) Stunden Anrufe mit Agents"
+        "Happy ist Open Source. Spendiere uns einen Bubble Tea und erhalte \(voiceHours) Stunden für Gespräche mit Agenten"
     }
     public var native_agentVoice_supportThanksTitle: String { "Danke, dass du Happy unterstützt" }
     public var native_agentVoice_supportManage: String { "Dein Abo verwalten" }
     public var native_agentVoice_supportThanksSpoken: String { "Danke, dass du Happy unterstützt. Dein Abo verwalten" }
     public var native_agentVoice_sheetTitle: String { "Happy Open Source unterstützen" }
-    public var native_agentVoice_sheetReplay: String { "Boba noch einmal abspielen" }
+    public var native_agentVoice_sheetReplay: String { "Bubble-Tea-Animation erneut abspielen" }
     public func native_agentVoice_sheetBody(voiceHours: String) -> String {
-        "Happy ist Open Source. Unterstütze uns mit Boba und erhalte \(voiceHours) Stunden Anrufe mit Agents"
+        "Happy ist Open Source. Spendiere uns einen Bubble Tea und erhalte \(voiceHours) Stunden für Gespräche mit Agenten"
     }
     public func native_agentVoice_sheetPrice(price: String) -> String {
         "Mit \(price)/Monat unterstützen"
@@ -2184,7 +2199,7 @@ extension GermanText {
     public func native_agentVoice_minutes(minutes: Int) -> String {
         "\(TextNumber.format(minutes, "de")) Min."
     }
-    public var native_agentVoice_back: String { "Mehr von" }
+    public var native_agentVoice_back: String { "Neue Minuten ab" }
     public var native_agentVoice_about: String { "Sprachchat nutzt ElevenLabs, damit du mit deinen Agents sprechen kannst. Das Mikrofon ist nur während eines Anrufs an." }
     public func native_agentVoice_subscribe(voiceHours: String) -> String {
         "\(voiceHours) Std. Sprachchat holen"
@@ -2430,19 +2445,19 @@ extension GermanText {
     public var native_call_notSetUp: String { "Sprachchat ist für diese Verbindung noch nicht eingerichtet" }
     public var native_call_microphone: String { "Mikrofonzugriff ist aus" }
     public var native_call_subscription: String { "Sprachchat erfordert ein Abo" }
-    public var native_call_limit: String { "Kostenlose Sprachzeit aufgebraucht: 20 Min. pro 30 Tage" }
+    public var native_call_limit: String { "Kostenlose Gesprächsminuten aufgebraucht (20 Min. in 30 Tagen)" }
     public var native_call_authentication: String { "Melde dich erneut an, um den Sprachchat zu nutzen" }
     public var native_call_connection: String { "Anruf beendet: Verbindung verloren" }
     public var native_call_welcomeTitle: String { "Sprich mit deinen Agents" }
-    public var native_call_micReplay: String { "Mikrofon noch einmal abspielen" }
+    public var native_call_micReplay: String { "Mikrofonanimation erneut abspielen" }
     public var native_call_welcomeAsk: String { "Frag, wie deine Arbeit läuft" }
     public var native_call_welcomeAct: String { "Per Sprache öffnen und senden" }
     public var native_call_welcomeFree: String { "20 kostenlose Minuten" }
     public var native_call_startSession: String { "Sprachchat starten" }
     public func native_call_usedNote(when: String) -> String {
-        "Deine kostenlose Sprachzeit ist aufgebraucht. \(when) gibt es wieder mehr."
+        "Deine kostenlosen Gesprächsminuten sind aufgebraucht. Du erhältst \(when) wieder Freiminuten."
     }
-    public var native_call_usedNoteLater: String { "Deine kostenlose Sprachzeit ist aufgebraucht. Sie kommt zurück, sobald ältere Anrufe 30 Tage zurückliegen." }
+    public var native_call_usedNoteLater: String { "Deine kostenlosen Gesprächsminuten sind aufgebraucht. Sobald ein Anruf 30 Tage zurückliegt, stehen dir die dafür genutzten Minuten wieder zur Verfügung." }
     public func native_call_at(value: String, time: String) -> String {
         "\(value) um \(time)"
     }
@@ -2591,6 +2606,11 @@ extension GermanText {
         "Angemeldet als \(email)"
     }
     public var native_cloudConnect_signedIn: String { "Bei Happy Cloud angemeldet" }
+    public var native_cloudConnect_privateServerTitle: String { "Persönlich" }
+    public var native_cloudConnect_privateServerSubtitle: String { "Privat · nur du" }
+    public func native_cloudConnect_continueSetup(name: String) -> String {
+        "Einrichtung von \(name) fortsetzen"
+    }
     public var native_cloudConnect_useAnotherAccount: String { "Anderen Account verwenden" }
     public var native_cloudConnect_join: String { "Beitreten" }
     public var native_cloudConnect_joined: String { "Beigetreten" }
@@ -2698,9 +2718,10 @@ extension GermanText {
     public func native_cloudOnboardingChat_useTheme(name: String) -> String {
         "\(name) verwenden"
     }
+    public var native_cloudOnboardingChat_continueAction: String { "Weiter" }
     public var native_cloudOnboardingChat_tryAgain: String { "Erneut versuchen" }
     public var native_cloudOnboardingChat_listedTitle: String { "Neuer Server" }
-    public var native_cloudOnboardingChat_listedSubtitle: String { "Einrichtung abschließen" }
+    public var native_cloudOnboardingChat_listedSubtitle: String { "Einrichtung erforderlich" }
     public var native_cloudOnboardingChat_reconnecting: String { "Verbindung wird wiederhergestellt…" }
     public var native_cloudOnboardingChat_notJoined: String { "Für diesen Schritt konnte keine Verbindung zu deinem Server hergestellt werden. Neuer Versuch…" }
     public var native_cloudOnboardingChat_stalled: String { "Das dauert länger, als es sollte." }
@@ -2853,13 +2874,17 @@ extension GermanText {
     public var native_cloudOnboarding_openSettings: String { "Einstellungen öffnen" }
     public var native_cloudOnboarding_notificationsUnsupported: String { "Diese Version von Happy kann die Benachrichtigungen dieses Servers nicht empfangen. Lade Happy aus dem App Store." }
     public var native_cloudOnboarding_notificationsFailed: String { "Benachrichtigungen konnten nicht aktiviert werden. Versuche es erneut." }
-    public var native_cloudOnboarding_chiefTitle: String { "Lerne deinen Chief of Staff kennen" }
+    public func native_cloudOnboarding_chiefTitle(name: String) -> String {
+        "Lerne \(name) kennen"
+    }
     public var native_cloudOnboarding_chiefBody: String { "Dein persönlicher Agent." }
     public var native_cloudOnboarding_chiefPoints: String { "Lernt dich und deine Arbeitsweise kennen" }
     public var native_cloudOnboarding_chiefPoints_2: String { "Richtet Repos, Computer und Tools ein" }
     public var native_cloudOnboarding_chiefPoints_3: String { "Gibt größere Aufgaben an andere Agents weiter" }
     public var native_cloudOnboarding_chiefStart: String { "Los geht’s" }
-    public var native_cloudOnboarding_chiefStartFailed: String { "Dein Chief of Staff konnte nicht gestartet werden. Versuche es erneut." }
+    public func native_cloudOnboarding_chiefStartFailed(name: String) -> String {
+        "\(name) konnte nicht gestartet werden. Versuche es erneut."
+    }
     public var native_cloudOnboarding_cardTitle: String { "Karte hinzufügen" }
     public var native_cloudOnboarding_cardBody: String { "Mit einer hinterlegten Karte ist Guthaben später mit einem Schritt aufgeladen. Jetzt wird nichts berechnet." }
     public var native_cloudOnboarding_text: String { "KI für deine Agents" }
@@ -2919,6 +2944,7 @@ extension GermanText {
     public var native_cloudOnboarding_step_computer: String { "Computer" }
     public var native_cloudOnboarding_step_teammates: String { "Team" }
     public var native_cloudOnboarding_step_mobileApp: String { "iPhone" }
+    public var native_cloudOnboarding_step_notifications: String { "Mitteilungen" }
     public var native_cloudOnboarding_step_paymentMethod: String { "Zahlung" }
     public var native_cloudOnboarding_step_payment: String { "Guthaben" }
     public var native_cloudOnboarding_step_setup: String { "Einrichtung" }
@@ -3029,7 +3055,7 @@ extension GermanText {
     public func native_computerSignIn_doneBody(server: String) -> String {
         "Dein Computer kann sich jetzt bei \(server) anmelden. Bestätige dort den Account, um den Vorgang abzuschließen."
     }
-    public var native_computerSignIn_rejectedTitle: String { "Es wurde nichts angemeldet" }
+    public var native_computerSignIn_rejectedTitle: String { "Kein Gerät wurde angemeldet" }
     public var native_computerSignIn_rejected: String { "Die Anmeldung wurde auf deinem Computer abgebrochen. Wenn du sie nicht gestartet hast, kannst du sie ignorieren." }
     public var native_computerSignIn_failedTitle: String { "Computer konnte nicht angemeldet werden" }
     public var native_computerSignIn_noServer: String { "Öffne auf diesem iPhone den Happy Cloud-Server, dem dein Computer beitreten soll, und scanne den Code dann erneut." }
@@ -3058,11 +3084,9 @@ extension GermanText {
         "\(server) Du richtest die KI auf deinem Computer ein."
     }
     public var native_computerSignIn_text: String { "Lade Happy von happy.engineering auf deinen Computer herunter und öffne es." }
-    public var native_computerSignIn_text_2: String { "Wechsle oben zu Happy Cloud und klicke dann auf den regenbogenfarbenen Button Continue mobile onboarding." }
-    public var native_computerSignIn_text_3: String { "Tippe unten auf den regenbogenfarbenen Button Scan QR code und scanne den Code, den dein Computer anzeigt." }
-    public var native_computerSignIn_stepControls: String { "Continue mobile onboarding" }
-    public var native_computerSignIn_stepControls_2: String { "Scan QR code" }
-    public var native_computerSignIn_scan: String { "Scan QR code" }
+    public func native_computerSignIn_text_3(scan: String) -> String {
+        "Tippe unten auf die regenbogenfarbene Taste „\(scan)“ und scanne den Code auf deinem Computer."
+    }
     public var native_computerSignIn_notASignInCode: String { "Das ist nicht der Anmeldecode deines Computers. Scanne den QR-Code, den Happy auf deinem Computer anzeigt." }
     public var native_compute_platforms: String { "Windows (PowerShell)" }
     public var native_connection_title: String { "Verbindung" }
@@ -3192,7 +3216,7 @@ extension GermanText {
     public var native_detail_activityStatus_5: String { "arbeitet" }
     public var native_detail_terminalRunning: String { "läuft" }
     public func native_detail_tokenCount(count: String) -> String {
-        "\(count) Tokens"
+        "Tokens: \(count)"
     }
     public var native_devices_title: String { "Geräte" }
     public var native_devices_footer: String { "Alle Geräte, die bei deinem Happy-Account angemeldet sind, das zuletzt verwendete zuerst." }
@@ -3674,7 +3698,6 @@ extension GermanText {
     public func native_invites_pendingCount(count: Int) -> String {
         "\(TextNumber.format(count, "de")) ausstehend"
     }
-    public var native_invites_revokeAction: String { "Widerrufen" }
     public var native_invites_pending: String { "Ausstehend" }
     public var native_invites_past: String { "Frühere" }
     public var native_invites_none: String { "Noch keine Einladungen" }
@@ -3684,10 +3707,6 @@ extension GermanText {
     public var native_invites_inviteLink: String { "Einladungslink" }
     public var native_invites_resend: String { "E-Mail erneut senden" }
     public var native_invites_revoke: String { "Einladung widerrufen" }
-    public var native_invites_revokeTitle: String { "Diese Einladung widerrufen?" }
-    public func native_invites_revokeMessage(email: String) -> String {
-        "Die Einladung für \(email) wird ungültig. Du kannst die Person später erneut einladen."
-    }
     public var native_invites_notSent: String { "Nicht gesendet" }
     public var native_invites_notRevoked: String { "Nicht widerrufen" }
     public var native_invites_noEmail: String { "Dieser Server kann noch keine E-Mails senden. Teile stattdessen einen Einladungslink." }
@@ -3898,11 +3917,8 @@ extension GermanText {
     public var native_monitor_noMatches: String { "Keine passenden Prozesse" }
     public var native_monitor_noProcesses: String { "Keine Prozesse gemeldet" }
     public var native_monitor_lastSample: String { "Letzte Messung" }
-    public func native_monitor_processes_2(total: String) -> String {
-        "\(total) Prozesse"
-    }
-    public func native_monitor_processes_3(processes: String, count: String) -> String {
-        "\(processes) · \(count) Threads"
+    public func native_monitor_processes_2(total: Int) -> String {
+        Plural.german(total, one: "\(TextNumber.format(total, "de")) Prozess", other: "\(TextNumber.format(total, "de")) Prozesse")
     }
     public var native_monitor_column_name: String { "Name" }
     public var native_monitor_column_user: String { "Konto" }
@@ -3915,13 +3931,13 @@ extension GermanText {
     public func native_monitor_shown(count: Int, total: Int) -> String {
         "\(TextNumber.format(count, "de")) von \(TextNumber.format(total, "de")) gemessen · Größte CPU- und Speicherverbraucher · CPU ist ein Anteil am ganzen Computer · Reihenfolge wird alle 5 s aktualisiert"
     }
-    public func native_monitor_activity(value: String) -> String {
-        "\(value) Sekunden Aktivität"
+    public func native_monitor_activity(value: Int) -> String {
+        Plural.german(value, one: "\(TextNumber.format(value, "de")) Sekunde Aktivität", other: "\(TextNumber.format(value, "de")) Sekunden Aktivität")
     }
     public var native_monitor_activity_2: String { "Aktivitätsverlauf wird gesammelt" }
     public var native_monitor_sampled: String { "Warten auf die erste Messung" }
     public func native_monitor_sampled_2(time: String, interval: String) -> String {
-        "Gemessen \(time) · Alle \(interval) s"
+        "Gemessen um \(time) · Intervall: \(interval) s"
     }
     public var native_newSessions_startOn: String { "Neue Sitzungen starten mit" }
     public var native_newSessions_defaultModel: String { "Standardmodell" }
@@ -3945,19 +3961,19 @@ extension GermanText {
     public func native_offer_voiceFooter(voiceHours: String) -> String {
         "\(voiceHours) Stunden Echtzeit-Sprachchat pro Monat – und du unterstützt Happy."
     }
-    public var native_offer_unconfirmedNote: String { "Dein Kauf wird gerade bestätigt. Die Sprachstunden kommen, sobald er bestätigt ist." }
+    public var native_offer_unconfirmedNote: String { "Dein Kauf wird gerade bestätigt. Danach steht dir dein Zeitguthaben für den Sprachchat zur Verfügung." }
     public func native_offer_paidUsedNote(voiceHours: String) -> String {
-        "Deine \(voiceHours) Sprachstunden in diesem Monat sind aufgebraucht."
+        "Deine \(voiceHours) Stunden Sprachchat für diesen Monat sind aufgebraucht."
     }
     public func native_offer_paidUsedNote_2(voiceHours: String, when: String) -> String {
-        "Deine \(voiceHours) Sprachstunden in diesem Monat sind aufgebraucht. Weitere kommen \(when)."
+        "Deine \(voiceHours) Stunden Sprachchat für diesen Monat sind aufgebraucht. Du erhältst \(when) wieder Gesprächsminuten."
     }
     public var native_offer_pendingTitle: String { "Kauf ausstehend" }
-    public var native_offer_pendingMessage: String { "Er braucht zuerst eine Genehmigung. Sobald er genehmigt ist, startet dein Abo von selbst." }
+    public var native_offer_pendingMessage: String { "Dein Kauf muss zuerst genehmigt werden. Danach beginnt dein Abo automatisch." }
     public var native_offer_failedTitle: String { "Kauf fehlgeschlagen" }
     public var native_offer_failedMessage: String { "Der App Store konnte den Kauf nicht abschließen. Bitte versuche es erneut." }
     public var native_offer_unconfirmedTitle: String { "Kauf eingegangen" }
-    public var native_offer_unconfirmedMessage: String { "Wir konnten ihn noch nicht bestätigen. Beim nächsten Öffnen von Happy wird es erneut versucht." }
+    public var native_offer_unconfirmedMessage: String { "Wir haben deinen Kauf erhalten, konnten ihn aber noch nicht bestätigen. Wenn du Happy das nächste Mal öffnest, prüfen wir den Kauf erneut." }
     public var native_offer_restoredTitle: String { "Käufe wiederhergestellt" }
     public var native_offer_nothingTitle: String { "Nichts wiederherzustellen" }
     public var native_offer_nothingMessage: String { "Für diesen Apple Account wurde kein Abo gefunden." }
@@ -4467,7 +4483,7 @@ extension GermanText {
     public var native_plugins_connected: String { "Verbunden" }
     public var native_plugins_howToGet: String { "So bekommst du es" }
     public func native_plugins_groupsOn(on: Int, total: Int) -> String {
-        "\(TextNumber.format(on, "de")) von \(TextNumber.format(total, "de")) Gruppen aktiv"
+        "Aktive Gruppen: \(TextNumber.format(on, "de")) von \(TextNumber.format(total, "de"))"
     }
     public var native_plugins_groupsFailed: String { "Was Agents dürfen, konnte nicht geändert werden" }
     public var native_plugins_groupsNeedSetup: String { "Verbinde zuerst und wähle dann, was Agents dürfen." }
@@ -4767,7 +4783,7 @@ extension GermanText {
     public var native_sessionDetail_client: String { "Client" }
     public var native_sessionDetail_model: String { "Modell" }
     public var native_sessionDetail_sandbox: String { "Sandbox" }
-    public var native_sessionDetail_dangerouslySkipPermissions: String { "Berechtigungen riskant überspringen" }
+    public var native_sessionDetail_dangerouslySkipPermissions: String { "Berechtigungsprüfungen überspringen (riskant)" }
     public var native_sessionDetail_copyMetadataAndLogs: String { "\n& Client-Logs" }
     public var native_sessionDetail_subagents: String { "Subagents" }
     public var native_sessionDetail_workflows: String { "Workflows" }
@@ -4835,7 +4851,7 @@ extension GermanText {
     public var native_serverSignIn_signsInAt: String { "Anmeldung bei" }
     public var native_serverSignIn_signOut: String { "Abmelden" }
     public var native_serverSignIn_signOutTitle: String { "Von diesem Server abmelden?" }
-    public var native_serverSignIn_signOutDetail: String { "Dieses iPhone vergisst den Server und deine Anmeldung. Du kannst dich später wieder anmelden." }
+    public var native_serverSignIn_signOutDetail: String { "Der Server und deine Anmeldedaten werden von diesem iPhone entfernt. Du kannst dich später wieder anmelden." }
     public var native_serverSignIn_needsSignIn: String { "Erneut anmelden" }
     public func native_serverSignIn_signedOutTitle(server: String) -> String {
         "Von \(server) abgemeldet"
@@ -4887,7 +4903,7 @@ extension GermanText {
         "Von \(name) abmelden? Die Daten des Kontos werden von diesem iPhone entfernt. Stelle sicher, dass du seinen geheimen Schlüssel gesichert hast!"
     }
     public func native_accountSwitcher_signOutMadeForComputer(name: String) -> String {
-        "Von \(name) abmelden? Der Schlüssel des Kontos liegt nur auf diesem iPhone, daher kann nach dem Abmelden kein iPhone dieses Konto mehr öffnen."
+        "Von \(name) abmelden? Der Schlüssel für dieses Konto ist nur auf diesem iPhone gespeichert. Nach der Abmeldung kannst du auf keinem Smartphone mehr auf dieses Konto zugreifen."
     }
     public var native_accountSwitcher_switchFailed: String { "Das Konto konnte nicht gewechselt werden. Versuche es erneut." }
     public var native_accountSwitcher_signOutFailed: String { "Die Abmeldung von diesem Konto ist fehlgeschlagen. Versuche es erneut." }
@@ -4939,6 +4955,8 @@ extension GermanText {
     public var native_setupSteps_checking: String { "Prüfung von " }
     public var native_setupSteps_importedResult: String { "Importiert: " }
     public var native_setupSteps_onThisPhone: String { "Mitteilungen für dieses iPhone aktiviert" }
+    public var native_setupSteps_appOnThisPhone: String { "Happy ist auf diesem iPhone" }
+    public var native_setupSteps_notificationsBody: String { "Aktiviere Mitteilungen, um zu erfahren, wann ein Agent fertig ist oder dich braucht." }
     public func native_setupSteps_named(name: String) -> String {
         "Dein Name wurde gespeichert: \(name)"
     }
@@ -4996,8 +5014,7 @@ extension GermanText {
     public var native_setupSteps_words_37: String { "Wird gespeichert" }
     public var native_setupSteps_words_38: String { "Füge ihn später in den Einstellungen hinzu." }
     public var native_setupSteps_words_39: String { "Mitteilungen" }
-    public var native_setupSteps_words_40: String { "Happy ist auf diesem iPhone. Aktiviere Mitteilungen, um zu erfahren, wann ein Agent fertig ist oder dich braucht." }
-    public var native_setupSteps_words_41: String { "Mitteilungen aktivieren" }
+    public var native_setupSteps_words_41: String { "Mobile Benachrichtigungen aktivieren" }
     public var native_setupSteps_words_42: String { "Wird aktiviert" }
     public var native_setupSteps_words_43: String { "Wird aktiviert" }
     public var native_setupSteps_words_44: String { "Aktiviere sie später in den Einstellungen." }
@@ -5075,21 +5092,21 @@ extension GermanText {
     public var native_spaces_published: String { "Veröffentlicht" }
     public var native_spaces_upstream: String { "Original-Space öffnen" }
     public var native_spaces_publishPrompt: String { "Personen mit Zugriff sehen diese Version. Beim Veröffentlichen werden die App-Daten und Memory-Berechtigungen der Vorschau nicht kopiert." }
-    public var native_spaces_memoryAllow: String { "Schreiben erlauben" }
-    public var native_spaces_memoryRevoke: String { "Schreiben widerrufen" }
+    public var native_spaces_memoryAllow: String { "Schreibzugriff erlauben" }
+    public var native_spaces_memoryRevoke: String { "Schreibzugriff entziehen" }
     public var native_spaces_memoryUnavailable: String { "Memory ist für diesen Space nicht verfügbar." }
     public var native_spaces_memory: String { "Memory-Zugriff · Vorschau" }
     public var native_spaces_memory_2: String { "Memory-Zugriff · Live" }
     public var native_spaces_current: String { "Dieser Space kann das Memory deines Teams in deinem Namen lesen und ändern." }
     public var native_spaces_current_2: String { "Dieser Space hat Schreibberechtigung, aber Team-Richtlinien oder Verfügbarkeit schränken den Zugriff derzeit ein." }
-    public var native_spaces_memoryPrompt: String { " Wenn du das Schreiben widerrufst, gilt wieder der normale Lesezugriff, sofern erlaubt. Frühere Änderungen werden nicht rückgängig gemacht." }
+    public var native_spaces_memoryPrompt: String { " Wenn du den Schreibzugriff entziehst, gilt wieder der reguläre Lesezugriff, sofern er erlaubt ist. Bisherige Änderungen bleiben bestehen." }
     public var native_spaces_memoryPrompt_2: String { "Dieser Space kann Memory lesen. Dein Team erlaubt dir nicht, ihm Schreibzugriff zu geben." }
     public var native_spaces_warning: String { "Schreibzugriffe aus der Vorschau ändern das echte Memory deines Teams." }
     public var native_spaces_warning_2: String { "Schreibzugriffe ändern das Memory deines Teams." }
     public var native_spaces_scope: String { "die aktuellen und künftigen Vorschauen dieses Spaces" }
     public var native_spaces_scope_2: String { "die aktuellen und künftigen veröffentlichten Versionen dieses Spaces" }
     public func native_spaces_memoryPrompt_3(scope: String) -> String {
-        " Dieser Space kann Memory bereits lesen. Soll \(scope) in deinem Namen Änderungen vornehmen dürfen, bis du den Zugriff widerrufst?"
+        " Dieser Space kann Memory bereits lesen. Dürfen \(scope) in deinem Namen Änderungen vornehmen, bis du den Zugriff widerrufst?"
     }
     public var native_spaces_discardPrompt: String { "Dadurch wird der aktuelle Entwurf entfernt. Das kann nicht rückgängig gemacht werden." }
     public var native_spaces_serverPrompt: String { "Alle auf diesem Server haben Zugriff auf diesen Space und seine Entwürfe." }
@@ -5677,7 +5694,6 @@ extension GermanText {
         "Space · v\(TextNumber.format(number, "de")) öffnen"
     }
     public var native_cloudConnect_inviteEmailMismatchUnknown: String { "Diese Einladung wurde an eine andere E-Mail-Adresse gesendet. Melde dich mit dieser E-Mail an, um beizutreten." }
-    public var native_invites_revokeLinkMessage: String { "Der Link funktioniert dann nicht mehr. Du kannst die Person später erneut einladen." }
     public func native_teams_peopleCount(count: Int) -> String {
         Plural.german(count, one: "\(TextNumber.format(count, "de")) Person", other: "\(TextNumber.format(count, "de")) Personen")
     }
@@ -5865,18 +5881,14 @@ extension GermanText {
     public var native_agentDefaults_auto: String { "Auto" }
     public var native_agentDefaults_asksWhenUnsure: String { "fragt bei Unsicherheit nach" }
     public var native_agentDefaults_edits: String { "Bearbeiten" }
-    public var native_agentDefaults_editsNoAsking: String { "bearbeitet ohne Nachfrage" }
     public var native_agentDefaults_plan: String { "Plan" }
     public var native_agentDefaults_planFirst: String { "erst planen" }
-    public var native_agentDefaults_neverAsks: String { "fragt nie nach" }
     public var native_agentDefaults_default: String { "Standard" }
     public var native_agentDefaults_harnessSetting: String { "Harness-Einstellung" }
     public var native_agentDefaults_workspace: String { "Workspace" }
-    public var native_agentDefaults_sandboxedCanEscalate: String { "in der Sandbox, kann Rechte erweitern" }
     public var native_agentDefaults_read: String { "Lesen" }
     public var native_agentDefaults_noWrites: String { "keine Schreibzugriffe" }
     public var native_agentDefaults_fullAccess: String { "Vollzugriff" }
-    public var native_agentDefaults_codexSetting: String { "Codex-Einstellung" }
     public var native_agentDefaults_notApplied: String { "nicht angewendet" }
     public var native_agentDefaults_agySandbox: String { "agy-Sandbox" }
     public var native_agentDefaults_mostCapable: String { "am leistungsfähigsten" }
@@ -6363,6 +6375,7 @@ extension GermanText {
         "Happy (für \(names)) denkt nach…"
     }
     public var native_sidebarArrangement_pinAsAvatar: String { "Als großen Avatar anheften" }
+    public var native_sidebarArrangement_separate: String { "Tabs trennen" }
     public var native_sidebarArrangement_addAvatars: String { "Große Bot-Avatare hinzufügen" }
     public var native_newTab_start: String { "Starten" }
     public var native_newTab_thread: String { "Thread" }
@@ -6399,11 +6412,17 @@ extension GermanText {
     public var native_newTab_notAvailable: String { "Auf diesem Server nicht verfügbar" }
     public var native_newTab_picturesInThreads: String { "Bilder gehen vorerst in einen Thread. Entferne sie, um hier zu senden, oder wähle Thread." }
     public var native_newTab_sendFailed: String { "Senden fehlgeschlagen" }
-    public var native_botAsks_picture: String { "Chief of Staff um ein neues Bild bitten" }
-    public var native_botAsks_rename: String { "Chief of Staff um Umbenennen bitten" }
+    public func native_botAsks_picture(name: String) -> String {
+        "\(name) um ein neues Bild bitten"
+    }
+    public func native_botAsks_rename(name: String) -> String {
+        "\(name) um Umbenennen bitten"
+    }
     public var native_widgets_title: String { "Widgets" }
     public var native_widgets_create: String { "Widget erstellen" }
-    public var native_widgets_createDetail: String { "Bitte deinen Chief of Staff, ein Widget zu erstellen: eine Live-Karte für alles, was du im Blick behalten möchtest" }
+    public func native_widgets_createDetail(name: String) -> String {
+        "Bitte \(name), ein Widget zu erstellen: eine Live-Karte für alles, was du im Blick behalten möchtest"
+    }
     public var native_widgets_addToSidebar: String { "Zur Seitenleiste hinzufügen" }
     public var native_widgets_removeFromSidebar: String { "Aus der Seitenleiste entfernen" }
     public var native_widgets_delete: String { "Löschen" }
@@ -6480,4 +6499,10 @@ extension GermanText {
     public var native_newTab_handbookDetail: String { "Lies, wie hier gearbeitet wird" }
     public var native_newTab_memoryDetail: String { "Sieh, was dein Team weiß" }
     public var native_newTab_filesDetail: String { "Durchsuche die Tresore deines Teams" }
+    public var native_computerHandoff_cardTitle: String { "Happy auf deinem Computer" }
+    public var native_computerHandoff_cardBody: String { "Lass Agenten direkt auf deinem Computer mit deinen Dateien und Apps arbeiten." }
+    public var native_computerHandoff_continue: String { "Am Computer fortfahren" }
+    public var native_computerHandoff_screenTitle: String { "Weiter auf deinem Computer" }
+    public var native_computerHandoff_waitingTitle: String { "Weiter auf deinem Computer" }
+    public var native_computerHandoff_waitingBody: String { "Schließe die Einrichtung auf deinem Computer ab. Dieser Bildschirm geht danach von selbst weiter." }
 }

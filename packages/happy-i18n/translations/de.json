@@ -487,10 +487,10 @@
     "agentInput.permissionMode.default": "Harness-Einstellung",
     "agentInput.permissionMode.agyDefault": "agy-Sandbox",
     "agentInput.permissionMode.openclawInert": "nicht angewendet",
-    "agentInput.permissionMode.acceptEdits": "Änderungen ohne Nachfrage",
+    "agentInput.permissionMode.acceptEdits": "Bearbeitet Dateien ohne Nachfrage",
     "agentInput.permissionMode.plan": "erst planen",
     "agentInput.permissionMode.dontAsk": "nicht fragen",
-    "agentInput.permissionMode.bypassPermissions": "fragt nie",
+    "agentInput.permissionMode.bypassPermissions": "Fragt nie nach einer Genehmigung",
     "agentInput.permissionMode.badgeAcceptAllEdits": "alle Änderungen annehmen",
     "agentInput.permissionMode.badgeBypassAllPermissions": "yolo",
     "agentInput.permissionMode.badgePlanMode": "Planmodus",
@@ -506,10 +506,10 @@
     "agentInput.codexPermissionMode.readOnly": "nur lesen",
     "agentInput.codexPermissionMode.safeYolo": "safe yolo",
     "agentInput.codexPermissionMode.yolo": "yolo",
-    "agentInput.codexPermissionMode.defaultDescription": "Codex-Einstellung",
+    "agentInput.codexPermissionMode.defaultDescription": "Verwendet deine Codex-Einstellungen",
     "agentInput.codexPermissionMode.autoDescription": "fragt im Zweifel",
     "agentInput.codexPermissionMode.readOnlyDescription": "kein Schreiben",
-    "agentInput.codexPermissionMode.safeYoloDescription": "Sandbox, kann eskalieren",
+    "agentInput.codexPermissionMode.safeYoloDescription": "Läuft in einer Sandbox und kann weitere Zugriffsrechte anfordern",
     "agentInput.codexPermissionMode.yoloDescription": "voller Zugriff",
     "agentInput.codexPermissionMode.badgeReadOnly": "nur lesen",
     "agentInput.codexPermissionMode.badgeSafeYolo": "safe yolo",
@@ -744,7 +744,12 @@
     "files.reload": "Neu laden",
     "files.overwrite": "Überschreiben",
     "diff.showMoreLines": {
-      "t": "${count} weitere Zeilen anzeigen"
+      "p": "count",
+      "k": "plural",
+      "c": {
+        "one": "${count} weitere Zeile anzeigen",
+        "other": "${count} weitere Zeilen anzeigen"
+      }
     },
     "diff.tapToExpand": {
       "t": "${count} geänderte Zeilen – zum Aufklappen tippen"
@@ -1180,6 +1185,16 @@
     },
     "newWork.botFailed": {
       "t": "Der Bot konnte nicht gestartet werden. ${reason} Dein Text und deine Anhänge sind noch da."
-    }
+    },
+    "computerStep.desktopButton": "Mobile Einrichtung fortsetzen",
+    "computerStep.switch": {
+      "t": "Wechsle oben zu ${cloud} und klicke dann auf die regenbogenfarbene Schaltfläche „${desktopButton}“."
+    },
+    "cloudInvites.revoke": "Widerrufen",
+    "cloudInvites.revokeTitle": "Diese Einladung widerrufen?",
+    "cloudInvites.revokeMessage": {
+      "t": "Die Einladung für ${email} wird ungültig. Du kannst später eine neue Einladung senden."
+    },
+    "cloudInvites.revokeLinkMessage": "Dieser Einladungslink wird ungültig. Du kannst später einen neuen Link erstellen."
   }
 }

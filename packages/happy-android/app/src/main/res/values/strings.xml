@@ -445,10 +445,10 @@
     <string name="agent_input_permission_mode_default">harness setting</string>
     <string name="agent_input_permission_mode_agy_default">agy sandbox</string>
     <string name="agent_input_permission_mode_openclaw_inert">not applied</string>
-    <string name="agent_input_permission_mode_accept_edits">edits, no asking</string>
+    <string name="agent_input_permission_mode_accept_edits">Edits without asking</string>
     <string name="agent_input_permission_mode_plan">plan first</string>
     <string name="agent_input_permission_mode_dont_ask">don\'t ask</string>
-    <string name="agent_input_permission_mode_bypass_permissions">never asks</string>
+    <string name="agent_input_permission_mode_bypass_permissions">Never asks for approval</string>
     <string name="agent_input_permission_mode_badge_accept_all_edits">accept all edits</string>
     <string name="agent_input_permission_mode_badge_bypass_all_permissions">yolo</string>
     <string name="agent_input_permission_mode_badge_plan_mode">plan mode</string>
@@ -464,10 +464,10 @@
     <string name="agent_input_codex_permission_mode_read_only">read-only</string>
     <string name="agent_input_codex_permission_mode_safe_yolo">safe yolo</string>
     <string name="agent_input_codex_permission_mode_yolo">yolo</string>
-    <string name="agent_input_codex_permission_mode_default_description">codex setting</string>
+    <string name="agent_input_codex_permission_mode_default_description">Uses your Codex settings</string>
     <string name="agent_input_codex_permission_mode_auto_description">asks when unsure</string>
     <string name="agent_input_codex_permission_mode_read_only_description">no writes</string>
-    <string name="agent_input_codex_permission_mode_safe_yolo_description">sandboxed, can escalate</string>
+    <string name="agent_input_codex_permission_mode_safe_yolo_description">Runs in a sandbox and can request more access</string>
     <string name="agent_input_codex_permission_mode_yolo_description">full access</string>
     <string name="agent_input_codex_permission_mode_badge_read_only">read-only</string>
     <string name="agent_input_codex_permission_mode_badge_safe_yolo">safe yolo</string>
@@ -657,9 +657,10 @@
     <string name="files_overwrite">Overwrite</string>
 
     <plurals name="diff_show_more_lines">
-        <item quantity="one">Show %1$d more lines</item>
+        <item quantity="one">Show %1$d more line</item>
         <item quantity="other">Show %1$d more lines</item>
     </plurals>
+    <string name="diff_show_more_lines_n0">Show 0 more lines</string>
     <plurals name="diff_tap_to_expand">
         <item quantity="one">%1$d changed lines — tap to expand</item>
         <item quantity="other">%1$d changed lines — tap to expand</item>
@@ -1069,4 +1070,12 @@
     <string name="new_work_bot_note">A bot is like a colleague: one lasting conversation with a folder of its own. Tell it what to do in your first message.</string>
     <string name="new_work_task_failed">The task could not be started. %1$s Your text and attachments are still here.</string>
     <string name="new_work_bot_failed">The bot could not be started. %1$s Your text and attachments are still here.</string>
+
+    <string name="computer_step_desktop_button">Continue mobile onboarding</string>
+    <string name="computer_step_switch">Switch to %1$s at the top, then click the rainbow %2$s button.</string>
+
+    <string name="cloud_invites_revoke">Revoke</string>
+    <string name="cloud_invites_revoke_title">Revoke this invite?</string>
+    <string name="cloud_invites_revoke_message">The invitation for %1$s will no longer work. You can send a new invitation later.</string>
+    <string name="cloud_invites_revoke_link_message">This invitation link will no longer work. You can create a new link later.</string>
 </resources>

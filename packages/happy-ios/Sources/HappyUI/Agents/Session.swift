@@ -112,6 +112,12 @@ final class Session {
     private var connectionFollowing: Task<Void, Never>?
     /// What home lists for this computer (`SidebarRows`), as it last came.
     private(set) var home = HomeSnapshot()
+    /// The name this server's Chief of Staff goes by, said wherever the
+    /// screens would say "Chief of Staff": the bootstrap's, else the one
+    /// last heard here (`ChiefOfStaffName`), else the generic words.
+    var chiefName: String {
+        home.chiefOfStaffName ?? ChiefOfStaffName.kept(for: accountID) ?? Strings.CloudOnboarding.chiefOfStaff
+    }
     private var homeWatchers: [UUID: (HomeSnapshot) -> Void] = [:]
     private var connectionStatus: ConnectionStatus = .connecting
     /// Whether the phone has a way out at all (`NetworkPath`).
@@ -169,6 +175,7 @@ final class Session {
     /// caches.
     static func forget(_ accountID: String) {
         MediaLibrary.forget(namespace: "agent/\(accountID)")
+        ChiefOfStaffName.forget(accountID)
         // Its folder can hold a large media cache: deleted off the main thread.
         guard let session = sessions.removeValue(forKey: accountID) else {
             Task.detached(priority: .utility) { OfflineFile.remove(accountID) }
@@ -329,7 +336,7 @@ final class Session {
     private func followCloud() {
         let store = store
         cloudFollowing = Task { [weak self] in
-            let events = await store.events(matching: Onboarding.refreshEvents + Permissions.refreshEvents + ["surface.", "vault.settings.updated"], onResume: true)
+            let events = await store.events(matching: Onboarding.refreshEvents + Permissions.refreshEvents + ["surface.", "vault.settings.updated", NotificationConsent.event], onResume: true)
             self?.read([.onboarding, .permissions, .vaults])
             for await event in events {
                 guard !Task.isCancelled, let self else { return }
@@ -341,6 +348,10 @@ final class Session {
                 if Onboarding.refreshEvents.contains(where: { type == $0 || ($0.hasSuffix(".") && type.hasPrefix($0)) }) { parts.insert(.onboarding) }
                 if Permissions.refreshEvents.contains(where: { type == $0 || ($0.hasSuffix(".") && type.hasPrefix($0)) }) { parts.insert(.permissions) }
                 if type.hasPrefix("surface.") || type == "vault.settings.updated" { parts.insert(.vaults) }
+                if type == NotificationConsent.event, registersForPush {
+                    let consent = envelope["payload"]?["consent"]?.stringValue.flatMap(NotificationConsent.init(rawValue:))
+                    NotificationConsentFollow.follow(connection: accountID, client: client, consent: consent)
+                }
                 read(parts)
             }
         }
@@ -410,26 +421,23 @@ final class Session {
     private func reconnected() {
         renewPush()
         guard isCloud else { return }
+        // Consent given on another device: this phone asks iOS now that it shows.
+        if registersForPush { NotificationConsentFollow.follow(connection: accountID, client: client) }
         // Back in the foreground, too: a sign-in on another phone moves
-        // onboarding (`mobileApp`) without an event.
+        // onboarding (`mobileApp`, `notifications`) without an event.
         read([.onboarding, .permissions, .vaults])
     }
 
     /// This phone's push registration on the server, where it takes one
     /// (`CloudPush`): renewed quietly where notifications are allowed, and
-    /// for a pairing only once its computer has said whose it is. On
-    /// a Happy Cloud server a new one completes onboarding's `mobileApp`
-    /// gate, which is read again for it.
+    /// for a pairing only once its computer has said whose it is. It never
+    /// completes onboarding's `notifications` step: only that step's card does.
     private func renewPush() {
         guard registersForPush, let push = SettingsHooks.cloudPush else { return }
         let client = client
         let connection = accountID
         let cloud = isCloud
-        Task { [weak self] in
-            guard (try? await push.register(connection: connection, client: client, ask: false, cloud: cloud)) == .registered,
-                  let self, onboarding.flow.onboarding?.gate("mobileApp")?.isPending == true else { return }
-            read([.onboarding])
-        }
+        Task { _ = try? await push.register(connection: connection, client: client, ask: false, cloud: cloud) }
     }
 
     private func read(_ parts: Set<CloudPart>) {
@@ -573,6 +581,7 @@ final class Session {
     func receive(home snapshot: HomeSnapshot) {
         if snapshot.live, !home.live { images.retryFailed(); reconnected() }
         home = snapshot
+        ChiefOfStaffName.keep(snapshot.chiefOfStaffName, for: accountID)
         madeProfile?.placeholderSeed = personSeed
         diagnose(snapshot)
         updateHeaderState()

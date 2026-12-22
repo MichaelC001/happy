@@ -3,8 +3,7 @@ import HappyCore
 extension Strings {
     /// Signing a computer in from this phone (`ComputerSignInViewController`)
     /// and onboarding's Continue on your computer
-    /// (`OnboardingComputerViewController`). English only, as the first
-    /// screen's are.
+    /// (`OnboardingComputerViewController`).
     enum ComputerSignIn {
         static var title: String { L.native_computerSignIn_title }
         static var body: String { L.native_computerSignIn_body }
@@ -65,17 +64,23 @@ extension Strings {
         static func stepBody(_ server: String) -> String { L.native_computerSignIn_stepBody(server: server) }
         /// With nothing linked for AI: the computer sets it up.
         static func stepBodyRequired(_ server: String) -> String { L.native_computerSignIn_stepBodyRequired(server: "\(stepBody(server))") }
-        /// The three steps under the line, naming desktop's controls as it
-        /// labels them (its welcome's Happy Cloud toggle and rainbow
-        /// Continue mobile onboarding) and this step's own rainbow Scan QR
-        /// code; each of `stepControls` is drawn bold where it appears.
+        // Highlight the same captions we insert into the instructions.
+        private static let cloud = "Happy Cloud"
         static var steps: [String] { [
             L.native_computerSignIn_text,
-            L.native_computerSignIn_text_2,
-            L.native_computerSignIn_text_3,
+            L.computerStep_switch(cloud: cloud, desktopButton: L.computerStep_desktopButton),
+            L.native_computerSignIn_text_3(scan: scan),
         ] }
-        static var stepControls: [String] { ["Happy Cloud", L.native_computerSignIn_stepControls, L.native_computerSignIn_stepControls_2] }
-        static var scan: String { L.native_computerSignIn_scan }
+        static var stepControls: [String] { [cloud, L.computerStep_desktopButton, scan] }
+        /// The chat's computer step: a handoff to the computer (Steve, 2026-12-21), the mirror of
+        /// Happy Desktop's Continue on the phone.
+        static var handoffCardTitle: String { L.native_computerHandoff_cardTitle }
+        static var handoffCardBody: String { L.native_computerHandoff_cardBody }
+        static var handoffContinue: String { L.native_computerHandoff_continue }
+        static var handoffTitle: String { L.native_computerHandoff_screenTitle }
+        static var handoffWaitingTitle: String { L.native_computerHandoff_waitingTitle }
+        static var handoffWaitingBody: String { L.native_computerHandoff_waitingBody }
+        static var scan: String { Strings.Onboarding.scanButton }
         static var notASignInCode: String { L.native_computerSignIn_notASignInCode }
     }
 }

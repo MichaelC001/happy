@@ -3,8 +3,9 @@ package com.slopus.happy.agent
 import com.slopus.happy.onboarding.CloudOnboarding
 import com.slopus.happy.onboarding.OnboardingApi
 import com.slopus.happy.onboarding.OnboardingDriver
+import com.slopus.happy.onboarding.notificationConsent
 import com.slopus.happy.onboarding.withComputerStep
-import com.slopus.happy.onboarding.withNotificationsDecided
+import com.slopus.happy.onboarding.withNotificationsInChat
 import com.slopus.happy.artifacts.ArtifactClient
 import com.slopus.happy.connection.AgentConnectionException
 import com.slopus.happy.connection.AgentConnections
@@ -133,8 +134,8 @@ class AgentSession internal constructor(
     private val onboardingCache: com.slopus.happy.onboarding.CloudOnboardingMarks? = null,
     /** Onboarding completed here: the agent the server landed the person in, null for home. */
     private val onboardingCompleted: (landing: String?) -> Unit = {},
-    /** Whether the phone's notification permission is decided: onboarding's Turn on notifications has nothing to ask. */
-    private val notificationsDecided: () -> Boolean = { false },
+    /** The person's notification consent as each onboarding read says it ([com.slopus.happy.push.NotificationConsents]). */
+    private val notificationConsent: (com.slopus.happy.onboarding.NotificationConsent?) -> Unit = {},
     /** A new message queued by the person on this device, once per send. */
     internal val onUserMessage: () -> Unit = {},
     /**
@@ -538,6 +539,10 @@ class AgentSession internal constructor(
     private val sidebarLayoutAvailability = keptCapability(SIDEBAR_LAYOUT_AVAILABLE)
     val sidebarLayoutAvailable: StateFlow<Boolean> get() = sidebarLayoutAvailability.available
 
+    /** Whether the server splits and separates two sidebar items: bootstrap health's `capabilities.sidebarSplits`. */
+    private val sidebarSplitsAvailability = keptCapability(SIDEBAR_SPLITS_AVAILABLE)
+    val sidebarSplitsAvailable: StateFlow<Boolean> get() = sidebarSplitsAvailability.available
+
     /** The person's new sidebar, its spaces, pins and recents, followed while health says `sidebarLayout`; kept on the phone. */
     val sidebarLayout = com.slopus.happy.sidebar.SidebarLayoutStore(
         { method, path, body -> client.decode<JsonObject>(method, path, body) }, events, scope,
@@ -774,6 +779,8 @@ class AgentSession internal constructor(
                     val answer = onboardingClient(grant).decode<JsonObject>("GET", "/v0/onboarding")
                     CloudOnboarding.parse(answer).also {
                         if (grant == connections.grant(connectionId) && key != null) onboardingCache?.keepOnboarding(key, answer)
+                        // Read on each `onboarding.updated` (a consent change publishes one) and as the app comes back.
+                        notificationConsent(it.notificationConsent)
                     }
                 },
                 // Never from a phone that waits for the computer's setup ([awaitComputerSetup]): the computer completes it.
@@ -787,12 +794,11 @@ class AgentSession internal constructor(
                 },
                 events = events, active = active, scope = scope, open = opened,
                 mark = { onboardingCache?.computerStep(onboardingKey) },
-                notificationsDecided = notificationsDecided,
                 paymentsEnabled = { ClusterPayments(onboardingClient(connections.grant(connectionId))).account().enabled },
                 generation = { connections.grant(connectionId) },
                 received = ::cloudSetupSaid,
                 waiting = ::awaitsSetup,
-                initial = onboardingKey?.let { onboardingCache?.onboarding(it)?.withNotificationsDecided(notificationsDecided())?.withComputerStep(onboardingCache.computerStep(it)) },
+                initial = onboardingKey?.let { onboardingCache?.onboarding(it)?.withNotificationsInChat()?.withComputerStep(onboardingCache.computerStep(it)) },
                 // A walk is kept across launches, so the next one covers home before the gates are read.
                 keepWalking = { walks -> onboardingKey?.let { onboardingCache?.keepWalking(it, walks) } },
             )
@@ -967,6 +973,15 @@ class AgentSession internal constructor(
         .distinctUntilChanged { a, b -> a === b }
         .flowOn(Dispatchers.Default)
         .stateIn(scope, SharingStarted.Eagerly, AgentFeed.derive(catalogState.value))
+
+    /**
+     * The Chief of Staff's name as this server calls it ([AgentFeed.chiefOfStaffName]), live: bootstrap's,
+     * a rename by its `bot.updated`, and the kept catalog's before either; null for the generic words.
+     */
+    val chiefOfStaffName: StateFlow<String?> = feed
+        .map { it.chiefOfStaffName() }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, feed.value.chiefOfStaffName())
 
     /**
      * Desktop's Hide projects for this person, live: an edit on the desktop
@@ -1847,6 +1862,7 @@ class AgentSession internal constructor(
         val capabilities = bootstrap.health?.get("capabilities") as? JsonObject
         hideSubtasksAvailability.noteHealth(capabilities?.get("hideSubtasksSetting") == JsonPrimitive(true))
         sidebarLayoutAvailability.noteHealth(capabilities?.get("sidebarLayout") == JsonPrimitive(true))
+        sidebarSplitsAvailability.noteHealth(capabilities?.get("sidebarSplits") == JsonPrimitive(true))
         homeCardsAvailability.noteHealth(capabilities?.get("homeCards") == JsonPrimitive(true))
         widgetsAvailability.noteHealth(capabilities?.get(com.slopus.happy.widgets.WidgetStore.CAPABILITY) == JsonPrimitive(true))
         handbookAvailability.noteHealth(capabilities?.get("handbook") == JsonPrimitive(true))
@@ -2310,6 +2326,7 @@ class AgentSession internal constructor(
         const val HOME_CARDS_AVAILABLE = "home-cards-available"
         const val HIDE_SUBTASKS_AVAILABLE = "hide-subtasks-available"
         const val SIDEBAR_LAYOUT_AVAILABLE = "sidebar-layout-available"
+        const val SIDEBAR_SPLITS_AVAILABLE = "sidebar-splits-available"
         const val WIDGETS_AVAILABLE = "widgets-available"
         const val HANDBOOK_AVAILABLE = "handbook-available"
         const val VAULTS_AVAILABLE = "vaults-available"

@@ -79,19 +79,19 @@
     <string name="time_just_now">à l’instant</string>
     <plurals name="time_minutes_ago">
         <item quantity="one">il y a %1$d minute</item>
-        <item quantity="many">il y a %1$d minutes</item>
+        <item quantity="many">il y a %1$d de minutes</item>
         <item quantity="other">il y a %1$d minutes</item>
     </plurals>
     <string name="time_minutes_ago_n0">il y a 0 minute</string>
     <plurals name="time_hours_ago">
         <item quantity="one">il y a %1$d heure</item>
-        <item quantity="many">il y a %1$d heures</item>
+        <item quantity="many">il y a %1$d d’heures</item>
         <item quantity="other">il y a %1$d heures</item>
     </plurals>
     <string name="time_hours_ago_n0">il y a 0 heure</string>
     <plurals name="time_days_ago">
         <item quantity="one">il y a %1$d jour</item>
-        <item quantity="many">il y a %1$d jours</item>
+        <item quantity="many">il y a %1$d de jours</item>
         <item quantity="other">il y a %1$d jours</item>
     </plurals>
     <string name="time_days_ago_n0">il y a 0 jour</string>
@@ -108,7 +108,7 @@
     <string name="settings_machines">Machines</string>
     <plurals name="settings_show_offline_machines">
         <item quantity="one">Afficher %1$d machine hors ligne</item>
-        <item quantity="many">Afficher %1$d machines hors ligne</item>
+        <item quantity="many">Afficher %1$d de machines hors ligne</item>
         <item quantity="other">Afficher %1$d machines hors ligne</item>
     </plurals>
     <string name="settings_show_offline_machines_n0">Afficher 0 machine hors ligne</string>
@@ -204,7 +204,7 @@
     <string name="sessions_filter_appearance_settings">Paramètres d’apparence</string>
     <plurals name="sessions_filter_worktree_tabs">
         <item quantity="one">%1$d onglet</item>
-        <item quantity="many">%1$d onglets</item>
+        <item quantity="many">%1$d d’onglets</item>
         <item quantity="other">%1$d onglets</item>
     </plurals>
     <string name="sessions_filter_worktree_tabs_n0">0 onglet</string>
@@ -232,7 +232,7 @@
     <string name="image_upload_limit_title">Limite d’images atteinte</string>
     <plurals name="image_upload_limit_message">
         <item quantity="one">Vous pouvez joindre jusqu’à %1$d image par message.</item>
-        <item quantity="many">Vous pouvez joindre jusqu’à %1$d images par message.</item>
+        <item quantity="many">Vous pouvez joindre jusqu’à %1$d d’images par message.</item>
         <item quantity="other">Vous pouvez joindre jusqu’à %1$d images par message.</item>
     </plurals>
     <string name="image_upload_limit_message_n0">Vous pouvez joindre jusqu’à 0 image par message.</string>
@@ -243,7 +243,7 @@
     <string name="image_upload_upload_failed_title">Échec de l’envoi</string>
     <plurals name="image_upload_upload_failed_message">
         <item quantity="one">%1$d image n’a pas pu être importée et n’a pas été envoyée.</item>
-        <item quantity="many">%1$d images n’ont pas pu être importées et n’ont pas été envoyées.</item>
+        <item quantity="many">%1$d d’images n’ont pas pu être importées et n’ont pas été envoyées.</item>
         <item quantity="other">%1$d images n’ont pas pu être importées et n’ont pas été envoyées.</item>
     </plurals>
     <string name="image_upload_upload_failed_message_n0">0 image n’a pas pu être importée et n’a pas été envoyée.</string>
@@ -287,7 +287,7 @@
     <string name="errors_validation_error" tools:ignore="PluralsCandidate">%1$s doit être compris entre %2$d et %3$d</string>
     <plurals name="errors_retry_in">
         <item quantity="one">Nouvel essai dans %1$d seconde</item>
-        <item quantity="many">Nouvel essai dans %1$d secondes</item>
+        <item quantity="many">Nouvel essai dans %1$d de secondes</item>
         <item quantity="other">Nouvel essai dans %1$d secondes</item>
     </plurals>
     <string name="errors_retry_in_n0">Nouvel essai dans 0 seconde</string>
@@ -311,7 +311,7 @@
     <string name="session_history_yesterday">Hier</string>
     <plurals name="session_history_days_ago">
         <item quantity="one">il y a %1$d jour</item>
-        <item quantity="many">il y a %1$d jours</item>
+        <item quantity="many">il y a %1$d de jours</item>
         <item quantity="other">il y a %1$d jours</item>
     </plurals>
     <string name="session_history_days_ago_n0">il y a 0 jour</string>
@@ -354,8 +354,8 @@
     <string name="server_not_valid_happy_server">Ce n’est pas un serveur Happy valide</string>
     <string name="server_change_server">Changer de serveur</string>
     <string name="server_continue_with_server">Continuer avec ce serveur ?</string>
-    <string name="server_reset_to_default">Rétablir par défaut</string>
-    <string name="server_reset_server_default">Rétablir le serveur par défaut ?</string>
+    <string name="server_reset_to_default">Rétablir le serveur par défaut</string>
+    <string name="server_reset_server_default">Voulez-vous revenir au serveur par défaut\u202F?</string>
     <string name="server_validating">Vérification…</string>
     <string name="server_validating_server">Vérification du serveur…</string>
     <string name="server_server_returned_error">Le serveur a renvoyé une erreur</string>
@@ -450,14 +450,14 @@
     <string name="components_agent_goal_bar_edit_goal">Modifier l’objectif</string>
 
     <string name="agent_input_permission_mode_title">MODE D’AUTORISATION</string>
-    <string name="agent_input_permission_mode_auto">demande en cas de doute</string>
-    <string name="agent_input_permission_mode_default">réglage du harnais</string>
-    <string name="agent_input_permission_mode_agy_default">sandbox agy</string>
-    <string name="agent_input_permission_mode_openclaw_inert">non appliqué</string>
-    <string name="agent_input_permission_mode_accept_edits">modifie sans demander</string>
-    <string name="agent_input_permission_mode_plan">planifie d’abord</string>
+    <string name="agent_input_permission_mode_auto">Demande en cas de doute</string>
+    <string name="agent_input_permission_mode_default">Utilise les réglages du moteur</string>
+    <string name="agent_input_permission_mode_agy_default">Environnement isolé d’agy</string>
+    <string name="agent_input_permission_mode_openclaw_inert">Ne s’applique pas</string>
+    <string name="agent_input_permission_mode_accept_edits">Modifie sans demander</string>
+    <string name="agent_input_permission_mode_plan">Planifie d’abord</string>
     <string name="agent_input_permission_mode_dont_ask">ne pas demander</string>
-    <string name="agent_input_permission_mode_bypass_permissions">ne demande jamais</string>
+    <string name="agent_input_permission_mode_bypass_permissions">Ne demande jamais d’autorisation</string>
     <string name="agent_input_permission_mode_badge_accept_all_edits">accepte les modifications</string>
     <string name="agent_input_permission_mode_badge_bypass_all_permissions">yolo</string>
     <string name="agent_input_permission_mode_badge_plan_mode">mode plan</string>
@@ -473,11 +473,11 @@
     <string name="agent_input_codex_permission_mode_read_only">lecture seule</string>
     <string name="agent_input_codex_permission_mode_safe_yolo">yolo sécurisé</string>
     <string name="agent_input_codex_permission_mode_yolo">yolo</string>
-    <string name="agent_input_codex_permission_mode_default_description">réglage de Codex</string>
-    <string name="agent_input_codex_permission_mode_auto_description">demande en cas de doute</string>
-    <string name="agent_input_codex_permission_mode_read_only_description">aucune écriture</string>
-    <string name="agent_input_codex_permission_mode_safe_yolo_description">en sandbox, peut élever ses droits</string>
-    <string name="agent_input_codex_permission_mode_yolo_description">accès complet</string>
+    <string name="agent_input_codex_permission_mode_default_description">Utilise vos réglages Codex</string>
+    <string name="agent_input_codex_permission_mode_auto_description">Demande en cas de doute</string>
+    <string name="agent_input_codex_permission_mode_read_only_description">Ne peut pas écrire dans les fichiers</string>
+    <string name="agent_input_codex_permission_mode_safe_yolo_description">S’exécute dans un environnement isolé et peut demander plus de droits</string>
+    <string name="agent_input_codex_permission_mode_yolo_description">Accès complet</string>
     <string name="agent_input_codex_permission_mode_badge_read_only">lecture seule</string>
     <string name="agent_input_codex_permission_mode_badge_safe_yolo">yolo sécurisé</string>
     <string name="agent_input_codex_permission_mode_badge_yolo">yolo</string>
@@ -490,9 +490,9 @@
     <string name="agent_input_codex_model_gpt5_medium">GPT-5 Medium</string>
     <string name="agent_input_codex_model_gpt5_high">GPT-5 High</string>
     <string name="agent_input_gemini_permission_mode_title">MODE D’AUTORISATION GEMINI</string>
-    <string name="agent_input_gemini_permission_mode_default">demande avant chaque outil</string>
+    <string name="agent_input_gemini_permission_mode_default">Demande l’autorisation avant d’utiliser chaque outil</string>
     <string name="agent_input_gemini_permission_mode_auto_edit">accepte les modifications de fichiers</string>
-    <string name="agent_input_gemini_permission_mode_yolo">ne demande jamais, accès complet</string>
+    <string name="agent_input_gemini_permission_mode_yolo">Accès complet sans demander d’autorisation</string>
     <string name="agent_input_gemini_permission_mode_plan">lecture seule, planifie d’abord</string>
     <string name="agent_input_gemini_permission_mode_badge_auto_edit">modif. auto</string>
     <string name="agent_input_gemini_permission_mode_badge_yolo">yolo</string>
@@ -657,7 +657,7 @@
     <string name="files_deleted">Supprimé</string>
     <plurals name="files_changed_files">
         <item quantity="one">%1$d fichier modifié</item>
-        <item quantity="many">%1$d fichiers modifiés</item>
+        <item quantity="many">%1$d de fichiers modifiés</item>
         <item quantity="other">%1$d fichiers modifiés</item>
     </plurals>
     <string name="files_changed_files_n0">0 fichier modifié</string>
@@ -674,10 +674,11 @@
     <string name="files_overwrite">Écraser</string>
 
     <plurals name="diff_show_more_lines">
-        <item quantity="one">Afficher %1$d lignes de plus</item>
-        <item quantity="many">Afficher %1$d lignes de plus</item>
+        <item quantity="one">Afficher %1$d ligne de plus</item>
+        <item quantity="many">Afficher %1$d de lignes de plus</item>
         <item quantity="other">Afficher %1$d lignes de plus</item>
     </plurals>
+    <string name="diff_show_more_lines_n0">Afficher 0 ligne de plus</string>
     <plurals name="diff_tap_to_expand">
         <item quantity="one">%1$d lignes modifiées — touchez pour développer</item>
         <item quantity="many">%1$d lignes modifiées — touchez pour développer</item>
@@ -688,7 +689,7 @@
     <string name="diff_image_after">Après</string>
     <plurals name="diff_unchanged_lines">
         <item quantity="one">%1$d ligne inchangée</item>
-        <item quantity="many">%1$d lignes inchangées</item>
+        <item quantity="many">%1$d de lignes inchangées</item>
         <item quantity="other">%1$d lignes inchangées</item>
     </plurals>
     <string name="diff_unchanged_lines_n0">0 ligne inchangée</string>
@@ -715,7 +716,7 @@
     <string name="settings_voice__language__title">Langues</string>
     <plurals name="settings_voice_language_footer">
         <item quantity="one">%1$d langue disponible</item>
-        <item quantity="many">%1$d langues disponibles</item>
+        <item quantity="many">%1$d de langues disponibles</item>
         <item quantity="other">%1$d langues disponibles</item>
     </plurals>
     <string name="settings_voice_language_footer_n0">0 langue disponible</string>
@@ -768,7 +769,7 @@
     <string name="settings_account_danger_zone">Zone dangereuse</string>
     <string name="settings_account_logout">Se déconnecter</string>
     <string name="settings_account_logout_subtitle">Se déconnecter et effacer les données locales</string>
-    <string name="settings_account_logout_confirm">Voulez-vous vraiment vous déconnecter ? Vérifiez d’abord que vous avez sauvegardé votre clé secrète !</string>
+    <string name="settings_account_logout_confirm">Voulez-vous vous déconnecter\u202F? Vérifiez d’abord que vous avez sauvegardé votre clé secrète.</string>
 
     <string name="settings_language_title">Langue</string>
     <string name="settings_language_description">Choisissez la langue de l’interface de l’app. Ce réglage est synchronisé sur tous vos appareils.</string>
@@ -973,7 +974,7 @@
     <string name="message_unknown_time">heure inconnue</string>
     <string name="message_media_position">%1$d sur %2$d</string>
 
-    <string name="codex_permissions_yes_for_session">Oui, et ne plus demander pendant la session</string>
+    <string name="codex_permissions_yes_for_session">Oui, ne plus demander pendant cette session</string>
     <string name="codex_permissions_stop_and_explain">Arrêter et expliquer quoi faire</string>
 
     <string name="claude_permissions_yes_allow_all_edits">Oui, autoriser toutes les modifications pendant cette session</string>
@@ -1091,4 +1092,12 @@
     <string name="new_work_bot_note">Un bot est comme un collègue : une conversation durable avec son propre dossier. Dites-lui quoi faire dans votre premier message.</string>
     <string name="new_work_task_failed">Impossible de démarrer la tâche. %1$s Votre texte et vos pièces jointes sont toujours là.</string>
     <string name="new_work_bot_failed">Impossible de démarrer le bot. %1$s Votre texte et vos pièces jointes sont toujours là.</string>
+
+    <string name="computer_step_desktop_button">Continuer la prise en main sur mobile</string>
+    <string name="computer_step_switch">En haut, passez à %1$s, puis cliquez sur le bouton arc-en-ciel «\u00A0%2$s\u00A0».</string>
+
+    <string name="cloud_invites_revoke">Révoquer</string>
+    <string name="cloud_invites_revoke_title">Révoquer cette invitation\u00A0?</string>
+    <string name="cloud_invites_revoke_message">L’invitation destinée à %1$s ne sera plus valable. Vous pourrez en envoyer une autre plus tard.</string>
+    <string name="cloud_invites_revoke_link_message">Ce lien d’invitation ne fonctionnera plus. Vous pourrez en créer un autre plus tard.</string>
 </resources>

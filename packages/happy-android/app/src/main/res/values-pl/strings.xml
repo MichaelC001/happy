@@ -460,13 +460,13 @@
 
     <string name="agent_input_permission_mode_title">TRYB UPRAWNIEŃ</string>
     <string name="agent_input_permission_mode_auto">decyduje samodzielnie, pyta w razie wątpliwości</string>
-    <string name="agent_input_permission_mode_default">Domyślny</string>
-    <string name="agent_input_permission_mode_agy_default">piaskownica agy, bez pytań</string>
+    <string name="agent_input_permission_mode_default">Korzysta z ustawień środowiska</string>
+    <string name="agent_input_permission_mode_agy_default">Piaskownica agy</string>
     <string name="agent_input_permission_mode_openclaw_inert">nieużywane przez openclaw</string>
-    <string name="agent_input_permission_mode_accept_edits">Akceptuj edycje</string>
-    <string name="agent_input_permission_mode_plan">Tryb planowania</string>
+    <string name="agent_input_permission_mode_accept_edits">Edytuje pliki bez pytania</string>
+    <string name="agent_input_permission_mode_plan">Najpierw przygotowuje plan</string>
     <string name="agent_input_permission_mode_dont_ask">Nie pytaj</string>
-    <string name="agent_input_permission_mode_bypass_permissions">Tryb YOLO</string>
+    <string name="agent_input_permission_mode_bypass_permissions">Nigdy nie prosi o zgodę</string>
     <string name="agent_input_permission_mode_badge_accept_all_edits">Akceptuj wszystkie edycje</string>
     <string name="agent_input_permission_mode_badge_bypass_all_permissions">Omiń wszystkie uprawnienia</string>
     <string name="agent_input_permission_mode_badge_plan_mode">Tryb planowania</string>
@@ -478,14 +478,14 @@
     <string name="agent_input_model_configure_in_cli">Skonfiguruj modele w ustawieniach CLI</string>
     <string name="agent_input_effort_title">WYSIŁEK</string>
     <string name="agent_input_codex_permission_mode_title">TRYB UPRAWNIEŃ CODEX</string>
-    <string name="agent_input_codex_permission_mode_default">Ustawienia CLI</string>
+    <string name="agent_input_codex_permission_mode_default">Domyślne uprawnienia</string>
     <string name="agent_input_codex_permission_mode_read_only">Tylko do odczytu</string>
     <string name="agent_input_codex_permission_mode_safe_yolo">Safe YOLO</string>
     <string name="agent_input_codex_permission_mode_yolo">YOLO</string>
-    <string name="agent_input_codex_permission_mode_default_description">pytaj przed niezaufanymi poleceniami</string>
+    <string name="agent_input_codex_permission_mode_default_description">Korzysta z Twoich ustawień Codex</string>
     <string name="agent_input_codex_permission_mode_auto_description">decyduje samodzielnie, pyta w razie wątpliwości</string>
     <string name="agent_input_codex_permission_mode_read_only_description">bez zapisu</string>
-    <string name="agent_input_codex_permission_mode_safe_yolo_description">bez pytań, piaskownica obszaru roboczego</string>
+    <string name="agent_input_codex_permission_mode_safe_yolo_description">Działa w piaskownicy i może poprosić o dodatkowe uprawnienia</string>
     <string name="agent_input_codex_permission_mode_yolo_description">bez pytań, pełny dostęp</string>
     <string name="agent_input_codex_permission_mode_badge_read_only">Tylko do odczytu</string>
     <string name="agent_input_codex_permission_mode_badge_safe_yolo">Safe YOLO</string>
@@ -499,10 +499,10 @@
     <string name="agent_input_codex_model_gpt5_medium">GPT-5 Medium</string>
     <string name="agent_input_codex_model_gpt5_high">GPT-5 High</string>
     <string name="agent_input_gemini_permission_mode_title">TRYB UPRAWNIEŃ GEMINI</string>
-    <string name="agent_input_gemini_permission_mode_default">Domyślny</string>
-    <string name="agent_input_gemini_permission_mode_auto_edit">Auto edycja</string>
-    <string name="agent_input_gemini_permission_mode_yolo">YOLO</string>
-    <string name="agent_input_gemini_permission_mode_plan">Planowanie</string>
+    <string name="agent_input_gemini_permission_mode_default">Pyta przed każdym użyciem narzędzia</string>
+    <string name="agent_input_gemini_permission_mode_auto_edit">Automatycznie akceptuje zmiany w plikach</string>
+    <string name="agent_input_gemini_permission_mode_yolo">Pełny dostęp bez pytania o zgodę</string>
+    <string name="agent_input_gemini_permission_mode_plan">Tylko odczyt, najpierw plan</string>
     <string name="agent_input_gemini_permission_mode_badge_auto_edit">Auto edycja</string>
     <string name="agent_input_gemini_permission_mode_badge_yolo">YOLO</string>
     <string name="agent_input_gemini_permission_mode_badge_plan">Planowanie</string>
@@ -691,11 +691,12 @@
     <string name="files_overwrite">Nadpisz</string>
 
     <plurals name="diff_show_more_lines">
-        <item quantity="one">Pokaż jeszcze %1$d wierszy</item>
-        <item quantity="few">Pokaż jeszcze %1$d wierszy</item>
+        <item quantity="one">Pokaż jeszcze %1$d wiersz</item>
+        <item quantity="few">Pokaż jeszcze %1$d wiersze</item>
         <item quantity="many">Pokaż jeszcze %1$d wierszy</item>
         <item quantity="other">Pokaż jeszcze %1$d wierszy</item>
     </plurals>
+    <string name="diff_show_more_lines_n0">Pokaż jeszcze 0 wierszy</string>
     <plurals name="diff_tap_to_expand">
         <item quantity="one">%1$d zmienionych wierszy — dotknij, aby rozwinąć</item>
         <item quantity="few">%1$d zmienionych wierszy — dotknij, aby rozwinąć</item>
@@ -951,7 +952,7 @@
 
     <string name="machine_launch_new_session_in_directory">Uruchom nową sesję w katalogu</string>
     <string name="machine_offline_unable_to_spawn">Launcher wyłączony, gdy maszyna jest offline</string>
-    <string name="machine_offline_help">• Upewnij się, że komputer jest online\n• Uruchom `happy daemon status`, aby zdiagnozować\n• Czy używasz najnowszej wersji CLI? Zaktualizuj poleceniem `npm install -g happy@latest`</string>
+    <string name="machine_offline_help">• Uruchom na komputerze polecenie `happy daemon start`\n• Upewnij się, że komputer jest online\n• Aby zdiagnozować problem, uruchom `happy daemon status`\n• Czy używasz najnowszej wersji CLI? Zaktualizuj ją poleceniem `npm install -g happy@latest`</string>
     <string name="machine_daemon">Daemon</string>
     <string name="machine_status">Status</string>
     <string name="machine_stop_daemon">Zatrzymaj daemon</string>
@@ -994,12 +995,12 @@
     <string name="message_unknown_time">nieznany czas</string>
     <string name="message_media_position">%1$d z %2$d</string>
 
-    <string name="codex_permissions_yes_for_session">Tak, i nie pytaj dla tej sesji</string>
+    <string name="codex_permissions_yes_for_session">Tak, nie pytaj ponownie w tej sesji</string>
     <string name="codex_permissions_stop_and_explain">Zatrzymaj i wyjaśnij, co zrobić</string>
 
     <string name="claude_permissions_yes_allow_all_edits">Tak, zezwól na wszystkie edycje podczas tej sesji</string>
     <string name="claude_permissions_yes_allow_everything">Tak, zezwól na wszystko podczas tej sesji</string>
-    <string name="claude_permissions_yes_for_tool">Tak, nie pytaj ponownie dla tego narzędzia</string>
+    <string name="claude_permissions_yes_for_tool">Tak, nie pytaj więcej o zgodę na użycie tego narzędzia</string>
     <string name="claude_permissions_no_tell_claude">Nie, przekaż opinię</string>
 
     <string name="text_selection_select_text">Wybierz zakres tekstu</string>
@@ -1113,4 +1114,12 @@
     <string name="new_work_bot_note">Bot jest jak współpracownik: jedna trwała rozmowa z własnym folderem. Powiedz mu, co ma robić, w pierwszej wiadomości.</string>
     <string name="new_work_task_failed">Nie udało się rozpocząć zadania. %1$s Twój tekst i załączniki wciąż tu są.</string>
     <string name="new_work_bot_failed">Nie udało się uruchomić bota. %1$s Twój tekst i załączniki wciąż tu są.</string>
+
+    <string name="computer_step_desktop_button">Kontynuuj konfigurację na telefonie</string>
+    <string name="computer_step_switch">U góry przełącz się na %1$s, a następnie kliknij tęczowy przycisk „%2$s”.</string>
+
+    <string name="cloud_invites_revoke">Unieważnij</string>
+    <string name="cloud_invites_revoke_title">Unieważnić to zaproszenie?</string>
+    <string name="cloud_invites_revoke_message">Zaproszenie dla %1$s straci ważność. Później możesz wysłać nowe zaproszenie.</string>
+    <string name="cloud_invites_revoke_link_message">Ten link z zaproszeniem przestanie działać. Później możesz utworzyć nowy link.</string>
 </resources>

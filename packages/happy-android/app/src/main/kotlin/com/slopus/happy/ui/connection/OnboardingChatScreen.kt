@@ -3,42 +3,20 @@
 package com.slopus.happy.ui.connection
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -46,32 +24,23 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -79,6 +48,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -118,15 +88,25 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.slopus.happy.R
+import com.slopus.happy.analytics.Analytics
+import com.slopus.happy.analytics.ChatStep
+import com.slopus.happy.analytics.Control
+import com.slopus.happy.analytics.OnboardingChatMetrics
+import com.slopus.happy.analytics.OnboardingSurface
+import com.slopus.happy.analytics.ProviderKind
 import com.slopus.happy.chat.markdown.MarkdownBlock
 import com.slopus.happy.chat.markdown.MarkdownSpan
 import com.slopus.happy.chat.markdown.parseMarkdown
 import com.slopus.happy.connection.ChatAvatar
 import com.slopus.happy.connection.ChatInput
+import com.slopus.happy.connection.ChatMessage
 import com.slopus.happy.connection.ChatOption
 import com.slopus.happy.connection.ChatRole
 import com.slopus.happy.connection.ChatStatus
@@ -138,7 +118,6 @@ import com.slopus.happy.ui.components.Ionicon
 import com.slopus.happy.ui.components.PortraitOnPhone
 import com.slopus.happy.ui.components.RoundButton
 import com.slopus.happy.ui.components.rememberReduceMotion
-import com.slopus.happy.ui.start.GrainGradient
 import com.slopus.happy.ui.start.StartSpec
 import com.slopus.happy.ui.theme.HappyTheme
 import com.slopus.happy.ui.theme.happyTextStyle
@@ -213,36 +192,64 @@ internal fun OnboardingChatPage(
     steps: SetupStepHost? = null,
     /** The chat's first read is on screen, with whose face it has: the page's arrival, told once. */
     onRead: @Composable (ChatAvatar?) -> Unit = {},
+    /** Where the sign-in this chat is part of began, for analytics. */
+    surface: OnboardingSurface = OnboardingSurface.FirstLaunch,
 ) {
     val context = LocalContext.current.applicationContext
     val model = viewModel(key = "onboarding-chat-${server.id}") {
-        OnboardingChatModel(api, server.id, PrefsPendingAnswers(context.getSharedPreferences(PrefsPendingAnswers.PREFS, android.content.Context.MODE_PRIVATE)))
+        OnboardingChatModel(api, server.id, PrefsPendingAnswers(context.getSharedPreferences(PrefsPendingAnswers.PREFS, android.content.Context.MODE_PRIVATE)), metrics = OnboardingChatMetrics())
     }
+    model.metrics?.surface = { surface }
     LifecycleResumeEffect(model) {
         model.show()
         onPauseOrDispose { model.hide() }
     }
+    // Gone from a page still in front, the chat was left: opened again, it is told anew. Covered by another page,
+    // recreated or in the background, it wasn't.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val activity = LocalActivity.current
+    DisposableEffect(model) {
+        onDispose { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && activity?.isChangingConfigurations != true) model.metrics?.left() }
+    }
+    if (steps != null) LaunchedEffect(model, steps) { steps.answeredHere.collect { model.metrics?.stepAnswered(it.item, it.done, it.at) } }
     // A step's gate turned, as the server said: the chat reads again at once, and its own item for the step comes.
     if (steps != null) LaunchedEffect(model, steps) { steps.eachGateChange(model::gateChanged) }
     val state by model.state.collectAsStateWithLifecycle()
+    // Another device may finish from any turn, including while Complete is on screen.
+    state.completedServer?.let { named -> LaunchedEffect(model, named) { onCompleted(named) } }
     if (state.items.isNotEmpty()) onRead(state.avatar)
+    // The chat's own media is read as the chat is, at its own route.
+    val media = remember(api, server.id) { ChatMedia(load = { image -> image.media?.let { api.media(server.id, it) } }) }
     OnboardingChatScreen(
         state = state,
         onSend = model::send,
+        onInstalled = model::installed,
+        onSkip = model::skip,
         onPick = { model.pick(it.id, it.label) },
+        onPickAll = model::pickAll,
+        media = media,
         onComplete = { model.complete(onCompleted) },
-        onRetry = { model.retry(onCompleted) },
-        onBack = onBack,
+        onRetry = {
+            // Before the first read the chat hasn't arrived: no place to tell it on.
+            if (state.items.isNotEmpty()) Analytics.control(Control.Retry, step = state.awaitedStep?.let { ChatStep.of(it.step) })
+            model.retry(onCompleted)
+        },
+        onBack = {
+            if (canGoBack && state.items.isNotEmpty()) Analytics.control(Control.Back)
+            onBack()
+        },
         canGoBack = canGoBack,
         steps = steps,
+        metrics = model.metrics,
     )
 }
 
 /**
  * The onboarding chat, full screen, as the next step of Happy Cloud's
  * sign-up: the first screen's Grain Gradient behind everything and one
- * column, Happy Cloud's (at most 440, 20 in), growing from the bottom over
- * the input (a short transcript sits on its foot) and fading 24 at its top.
+ * column, Happy Cloud's (at most 440, 20 in), laid out from the top as
+ * iOS's is ([SteadyChatPage]): its first row, the agent's dots before the
+ * first read included, reads from 30% down, and every batch after it does too.
  * No title and no ⋮ (Steve); back, the Cloud steps' round glass control,
  * only where the account has other servers ([canGoBack]), and otherwise
  * system back stays on the chat.
@@ -254,10 +261,10 @@ internal fun OnboardingChatPage(
  * colour. Bubbles are radius 22, padded 16 by 11, at most 86% of the
  * column; 4 apart in a run, 14 between turns.
  *
- * Under the transcript, floating over its foot, is exactly what the chat's
- * input says: none, nothing; text, a 52 glass capsule with its placeholder
- * and a 40 ink circle with ↑ inside its end; options, stacked 56 glass rows
- * (radius 20) 10 apart, each its label in 17 semibold with a chevron.
+ * What the chat's input says: none, nothing; text, a 52 glass capsule on
+ * the floor with its placeholder and a 40 ink circle with ↑ inside its end;
+ * options, 56 glass rows (radius 20) 10 apart under the agent's words, each
+ * its label in 17 semibold with a chevron.
  * Completable has no input: the steps' primary pill, Complete, at least 280
  * wide and centred, under the last agent message. A problem that needs the
  * person is a glass capsule under it. The answer on its way shows at 70%
@@ -271,39 +278,26 @@ internal fun OnboardingChatPage(
  * - The person's bubble springs up from the input (from 48 lower and 85%,
  *   its bottom end the origin).
  * - Options and Complete fade and slide in a beat after the message.
- * - The list is laid out from the bottom (reverse), so a growing message or
- *   a new row pushes the older ones up, each sliding to its place
- *   ([animateItem]); the input's own height is the transcript's bottom
- *   padding, animated with it, so the input coming and going slides the
- *   transcript rather than jumping it.
+ * - The column is laid out from the top, so what comes in under a row never
+ *   moves it; the scroll only glides down to the next batch.
  * - Everything sits over the keyboard's inset frame by frame
  *   ([WindowInsets.ime]).
- * - A downward drag on the transcript takes the keyboard down under the
- *   finger where the transcript has nothing older to show ([imeNestedScroll]),
- *   else puts it away as the drag starts; a tap on it puts it away too.
+ * - A downward drag on the transcript puts the keyboard away as it starts,
+ *   and a tap on it does too; no drag brings the keyboard up.
  *
- * What a server with setup steps adds (docs/onboarding-chat.md), all of it
- * absent from one before them, whose chat is as above:
+ * What a server with setup steps adds (docs/onboarding-chat.md):
  * - A face ([ChatAvatar]): a 28 disc beside the first bubble of each of the
  *   agent's turns, 8 from it, every agent row starting 36 in so the bubbles
  *   line up. It is part of the row that types, and comes with a fade once
  *   the transcript rests, so it is never seen anywhere but its place.
- * - The computer's step has no card: its message's bubble holds main's
- *   "Continue on your computer" steps under the agent's words, numbered 1.
- *   2. 3. as that screen draws them ([ComputerStepList]) in the message's
- *   own 16/23, a paragraph's gap (18) under the words, and 8 under the bubble stands that screen's rainbow Scan QR code
- *   pill with a quiet Later ([ComputerStepFoot]), 50 tall, turning in place
- *   into what it waits on and what the step came to.
+ * - The computer's step is a handoff offer: its card's Continue on desktop
+ *   opens the steps over the chat ([ComputerHandoffPage]), which waits there
+ *   once the phone approved the computer until onboarding is over.
  * - A setup step's card ([SetupStepCardView]) under the message that offers
  *   it, a run's gap under, for good: it turns into what the step came to in
  *   place, the same size in every state. The server's own item for the step
  *   is never a bubble; what the agent says after it starts a new turn.
- * - Its page is [SteadyChatPage] (Kirill's review of iOS build 199): what the agent offers (options, the looks) is a
- *   row of the transcript under its words, on its side, as the cards are, never a tray at the screen's foot; only the
- *   field is docked, on the floor, where the input takes words (a text input, options or a card with `text_open`, or
- *   a wait on nothing this phone can answer that has stalled), the transcript fading out over its top. Each new batch
- *   of the agent's reads from 30% down the column, with the room under it that takes; the column is laid out from the
- *   top and its room never shrinks, so nothing jumps, and the scroll only glides.
+ * - Words beside options or a card (`text_open`), and the field offered on a wait that stalled ([SteadyChatPage]).
  * - A card first shown for a step already over is one line, what it came to ([SetupStepResultLine]).
  * - The theme input ([ChatThemePicker]) inline where options go: a tap tries a
  *   look, the whole page cross-fading to it in 450 ms; its pill keeps it
@@ -321,6 +315,13 @@ internal fun OnboardingChatScreen(
     /** The account has other servers to go back to: a round glass back at the top. Without, there is no way back (Steve). */
     canGoBack: Boolean = false,
     steps: SetupStepHost? = null,
+    /** Several options ticked together, by id in the options' order: a `multiple` input's Continue. */
+    onPickAll: (List<String>) -> Unit = {},
+    /** Where the chat's pictures, recordings and documents are read; null: public addresses only. */
+    media: ChatMedia? = null,
+    onInstalled: (SetupStepCard) -> Unit = {},
+    onSkip: (SetupStepCard) -> Unit = {},
+    metrics: OnboardingChatMetrics? = null,
 ) {
     // Every Happy Cloud step holds a phone upright.
     PortraitOnPhone()
@@ -329,30 +330,112 @@ internal fun OnboardingChatScreen(
     val draft = rememberSaveable { mutableStateOf("") }
     // Rows there when the transcript first had any don't enter: only what comes while it is watched does.
     val seen = remember { HashSet<String>() }
-    val room = remember { ChatRoom() }
     val live by (steps?.live ?: NoSteps.live).collectAsStateWithLifecycle()
     val acts by (steps?.acts ?: NoSteps.acts).collectAsStateWithLifecycle()
     val trouble by (steps?.trouble ?: NoSteps.acts).collectAsStateWithLifecycle()
     val look by (steps?.look ?: NoSteps.look).collectAsStateWithLifecycle()
-    val cards = remember(state.items, live, acts, trouble) { setupCards(state.items, live, acts, trouble) }
+    val cards = remember(state.items, live, acts, trouble, state.awaiting) { setupCards(state.items, live, acts, trouble, state.awaiting) }
     val steadyRoom = remember { SteadyRoom() }
     if (steps != null && (cards.isNotEmpty() || state.input is ChatInput.Theme)) LaunchedEffect(steps) { steps.wake() }
-    // The AI step offered and still open: the person's own computers are looked on for sign-ins to import, as Desktop does.
-    if (steps != null && cards.values.any { it.kind == SetupStepCard.Kind.Inference && it.open }) LaunchedEffect(steps) { steps.lookForSignIns() }
-    // A look tried or picked: the whole page, as it was, fades to the page in the new look.
-    ThemeFade {
-        if (state.steady) {
-            SteadyChatPage(state, cards, look, draft, seen, steadyRoom, onSend, onPick, onComplete, onRetry, onBack, canGoBack, steps)
-        } else {
-            ChatPage(state, cards, look, draft, seen, room, onSend, onPick, onComplete, onRetry, onBack, canGoBack, steps)
+    // The card the agent waits on, its step done here: answered with it (`installed`), as the server never answers a
+    // card from its gates. Not the computer's or the app's, which the device's presence answers, nor notifications,
+    // which Android's decision answers ([com.slopus.happy.push.NotificationConsentPromptEffect]).
+    val awaitedCard = state.awaiting?.let(cards::get)?.takeIf { it.step == state.awaitedStep?.step }
+    // After [OnboardingChatPage]'s arrival, in the order they are told; only what is on screen in front.
+    if (metrics != null) {
+        val front = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
+        LaunchedEffect(metrics, state, awaitedCard, front) { if (front) metrics.showing(state, awaitedCard, steps?.troubleCause) }
+    }
+    if (steps != null && awaitedCard != null && awaitedCard.phase is SetupStepCard.Phase.Done &&
+        state.pending == null && state.problem == null &&
+        awaitedCard.kind !in setOf(SetupStepCard.Kind.Computer, SetupStepCard.Kind.MobileApp, SetupStepCard.Kind.Notifications, SetupStepCard.Kind.Other)
+    ) LaunchedEffect(steps, awaitedCard.item) { onInstalled(awaitedCard) }
+    if (steps != null && acts && awaitedCard?.kind == SetupStepCard.Kind.Notifications) {
+        LaunchedEffect(steps, awaitedCard.item) { steps.notificationCard(awaitedCard.item) }
+    }
+    // Only the active AI card follows the person's computers. Imports require a separate tap.
+    if (steps != null && awaitedCard?.kind == SetupStepCard.Kind.Inference && awaitedCard.open) {
+        DisposableEffect(steps, awaitedCard.item) {
+            steps.lookForSignIns()
+            onDispose { steps.stopLookingForSignIns() }
         }
+    }
+    val chatMedia = media ?: remember { ChatMedia(load = { null }) }
+    val pictureLabel = stringResource(R.string.conversation_picture)
+    val videoLabel = stringResource(R.string.artifact_video)
+    chatMedia.entries = remember(state.items) { chatViewerEntries(state.items, pictureLabel, videoLabel) }
+    // The computer step handed off: its page over the chat until onboarding is over there, or the person skips it.
+    val handoff = rememberSaveable { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalChatMedia provides chatMedia, LocalComputerHandoff provides handoff) {
+        // A look tried or picked: the whole page, as it was, fades to the page in the new look.
+        ThemeFade {
+            // One page for every chat, as iOS has: laid out from the top, its first row reading from a third down, so the
+            // dots before the first read and the words after it stand in one place (Kirill, 2026-12-21).
+            SteadyChatPage(state, cards, look, draft, seen, steadyRoom, onSend, onPick, onPickAll, onSkip, onComplete, onRetry, onBack, canGoBack, steps)
+        }
+        // The chat's pictures and recordings whole, and a document in the app's preview, over the page.
+        ChatViewerHost(chatMedia)
+        ChatDocumentHost(chatMedia)
+        ComputerHandoffHost(handoff, cards, state, steps, onSkip, onComplete)
     }
 }
 
-/** What the page before the setup steps knows of its own sizes: one for the chat, so the page a look fades in ([ThemeFade]) starts where the one it fades from stands. */
-private class ChatRoom {
-    /** The whole input, as it animates: the transcript's bottom padding. */
-    var input by mutableIntStateOf(0)
+/**
+ * The handed-off computer step's page ([ComputerHandoffPage]) while its card is live: Scan is the card's own action,
+ * Skip closes it and answers the card as skipped, and once the phone approved the computer it waits there for
+ * onboarding to finish, then completes the chat as Complete does.
+ */
+@Composable
+private fun ComputerHandoffHost(
+    handoff: androidx.compose.runtime.MutableState<String?>,
+    cards: Map<String, SetupStepCard>,
+    state: OnboardingChatState,
+    steps: SetupStepHost?,
+    onSkip: (SetupStepCard) -> Unit,
+    onComplete: () -> Unit,
+) {
+    val card = handoff.value?.let(cards::get) ?: return
+    val continuing = card.phase == SetupStepCard.Phase.Waiting || card.phase is SetupStepCard.Phase.Done
+    val active = state.awaiting == card.item && state.awaitedStep?.step == "computer" && state.pending == null
+    if (state.status == ChatStatus.Completed || !continuing && !active || card.phase == SetupStepCard.Phase.Skipped || card.phase == SetupStepCard.Phase.Continued) {
+        LaunchedEffect(card.item) { handoff.value = null }
+        return
+    }
+    if (continuing && state.status == ChatStatus.Completable) LaunchedEffect(card.item) {
+        handoff.value = null
+        onComplete()
+    }
+    ComputerHandoffPage(
+        card,
+        onScan = {
+            if (active) {
+                chatControl(Control.ChatStepStart, card)
+                steps?.perform(SetupStepAction.Primary, card)
+            }
+        },
+        onSkip = {
+            handoff.value = null
+            // An answer where it can be one, never also a control; else it only closes the page.
+            if (active) onSkip(card) else chatControl(Control.Close, card)
+        },
+        onClose = {
+            chatControl(Control.Close, card)
+            handoff.value = null
+        },
+    )
+}
+
+/** A button of the chat, on [card]'s setup step where it is on one: `control_used` with its `step`. */
+internal fun chatControl(control: Control, card: SetupStepCard? = null, providerKind: ProviderKind? = null) =
+    Analytics.control(control, providerKind = providerKind, step = card?.let { ChatStep.of(it.step) }, leaves = false)
+
+/** [action] on [card] as its `control_used`; Skip is an answer ([OnboardingChatMetrics]) and Continue on desktop its own. */
+private fun cardControl(action: SetupStepAction, card: SetupStepCard) = when (action) {
+    SetupStepAction.Primary -> if (!card.acts && card.trouble) chatControl(Control.Retry, card)
+    else chatControl(Control.ChatStepStart, card, card.focusedFound?.let { com.slopus.happy.analytics.providerKind(it.provider) })
+    SetupStepAction.More -> chatControl(Control.More, card)
+    SetupStepAction.Cancel -> chatControl(Control.ChatStepCancel, card)
+    SetupStepAction.Skip -> Unit
 }
 
 /** No host: no step is known, nothing acts, and the look is the system's. */
@@ -376,159 +459,8 @@ private fun ThemeFade(content: @Composable () -> Unit) {
     }
 }
 
-/** The page itself, in one look, on a server before the setup steps ([SteadyChatPage] for one with them). */
-@Composable
-private fun ChatPage(
-    state: OnboardingChatState,
-    cards: Map<String, SetupStepCard>,
-    look: String,
-    draftState: androidx.compose.runtime.MutableState<String>,
-    seen: HashSet<String>,
-    room: ChatRoom,
-    onSend: (String) -> Unit,
-    onPick: (ChatOption) -> Unit,
-    onComplete: () -> Unit,
-    onRetry: () -> Unit,
-    onBack: () -> Unit,
-    canGoBack: Boolean,
-    steps: SetupStepHost?,
-) {
-    val dark = HappyTheme.colors.dark
-    val ink = if (dark) StartSpec.darkText else StartSpec.lightText
-    val list = rememberLazyListState()
-    var draft by draftState
-    val context = LocalContext.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focus = LocalFocusManager.current
-    val dismiss = {
-        keyboard?.hide()
-        focus.clearFocus()
-    }
-    // A finger moving down over a transcript that still has older messages to show scrolls it and puts the
-    // keyboard away as the drag starts; with nothing older, what is left of the drag goes to the keyboard,
-    // which follows the finger ([imeNestedScroll], API 30+).
-    val dragDismiss = remember(list) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 0f && list.canScrollForward) dismiss()
-                return Offset.Zero
-            }
-        }
-    }
-    val rows = chatRows(state, cards)
-    // Newest first, for the list laid out from the bottom.
-    val newestFirst = rows.asReversed()
-    if (seen.isEmpty() && rows.isNotEmpty()) rows.mapTo(seen) { it.key }
-    val density = LocalDensity.current
-    val gutter = if (state.avatar != null) SetupStepCardSpec.face + SetupStepCardSpec.faceGap else 0.dp
-    // Under the list: the input's own height, which slides the transcript.
-    val under = room.input
-    Box(Modifier.fillMaxSize()) {
-        GrainGradient(
-            palette = if (dark) StartSpec.darkPalette else StartSpec.lightPalette,
-            modifier = Modifier.fillMaxSize(),
-            maxRate = OnboardingChatSpec.SKY_RATE,
-            held = { list.isScrollInProgress },
-        )
-        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime))) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val column = minOf(maxWidth, OnboardingChatSpec.columnMaxWidth) - OnboardingChatSpec.inset * 2
-                val bubbleMax = column * OnboardingChatSpec.WIDTH
-                // The agent's bubbles keep the person's width where the face leaves room for it.
-                val agentMax = minOf(bubbleMax, column - gutter)
-                // Under the bar, never behind it: the transcript fades out at its top edge, as a Cloud step's words do.
-                val bar = if (canGoBack) CloudSpec.barHeight else 0.dp
-                LazyColumn(
-                    state = list,
-                    reverseLayout = true,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = bar)
-                        .topFade(OnboardingChatSpec.fade)
-                        .imeNestedScroll()
-                        .nestedScroll(dragDismiss)
-                        .pointerInput(Unit) { detectTapGestures { dismiss() } }
-                        .testTag(OnboardingChatTags.LIST),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = with(density) { under.toDp() } + OnboardingChatSpec.floor),
-                ) {
-                    // The foot: always the first item, so a new row goes in above it, in view, the older ones sliding up for
-                    // it, while a reader scrolled up stays where they are. No scroll call moves the list for a new row.
-                    item(key = "foot") { Spacer(Modifier.fillMaxWidth()) }
-                    items(newestFirst, key = { it.key }) { row ->
-                        val entering = row.key !in seen
-                        SideEffect { seen += row.key }
-                        Column_(
-                            Modifier
-                                .animateItem(
-                                    // The bubbles bring their own entrances; the rest fade in a beat after the message.
-                                    fadeInSpec = if (row is ChatRow.User || row is ChatRow.Agent) null else tween(260, delayMillis = 180),
-                                    placementSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold),
-                                    fadeOutSpec = tween(160),
-                                )
-                                .padding(top = row.gap),
-                        ) {
-                            ChatRowContent(row, state, gutter, agentMax, bubbleMax, ink, entering, emptySet(), seen, moving = { false }, steps = steps, onComplete = onComplete, onRetry = onRetry)
-                        }
-                    }
-                }
-            }
-            // The input floats over the transcript's foot; its height, as it animates, is the transcript's bottom padding.
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { room.input = it.height }) {
-                val enter = fadeIn(tween(240, delayMillis = 200)) + slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 3 }
-                val exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 4 }
-                val resize = SizeTransform(clip = false) { _, _ -> spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow) }
-                AnimatedContent(
-                    targetState = state.shownInput.takeUnless { it is ChatInput.Step } ?: ChatInput.None,
-                    transitionSpec = {
-                        ((if (targetState == ChatInput.None) EnterTransition.None else enter) togetherWith (if (initialState == ChatInput.None) ExitTransition.None else exit)) using resize
-                    },
-                    contentAlignment = Alignment.BottomCenter,
-                    label = "input",
-                ) { input ->
-                    when (input) {
-                        is ChatInput.Text -> Column_(Modifier.padding(bottom = OnboardingChatSpec.floor)) {
-                            TextInput(
-                                draft = draft,
-                                placeholder = input.placeholder ?: stringResource(R.string.cloud_chat_placeholder),
-                                ink = ink,
-                                onDraft = { draft = it },
-                                onSend = {
-                                    onSend(draft)
-                                    draft = ""
-                                },
-                            )
-                        }
-                        is ChatInput.Options -> Column_(Modifier.padding(bottom = OnboardingChatSpec.floor)) {
-                            Column(Modifier.fillMaxWidth().testTag(OnboardingChatTags.OPTIONS), verticalArrangement = Arrangement.spacedBy(OnboardingChatSpec.optionGap)) {
-                                input.options.forEach { option -> OptionRow(option.label, ink) { onPick(option) } }
-                            }
-                        }
-                        is ChatInput.Theme -> Column_(Modifier.padding(bottom = OnboardingChatSpec.floor)) {
-                            ChatThemePicker(
-                                looks = input.looks,
-                                tried = look,
-                                ink = ink,
-                                onTry = { steps?.show(it) },
-                                onPick = {
-                                    steps?.keep(it)
-                                    onPick(ChatOption(it.id, context.getString(R.string.cloud_chat_theme_picked, it.label)))
-                                },
-                            )
-                        }
-                        else -> Spacer(Modifier.fillMaxWidth())
-                    }
-                }
-            }
-        }
-        // No title and no ⋮ (Steve): only back, and only with somewhere to go back to.
-        if (canGoBack) {
-            Box(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) { CloudBar(ink = ink, onBack = onBack, end = null) }
-        }
-    }
-}
-
 /**
- * One row's content, on either page: the agent's bubble (its face beside the first of a turn, coming in once [moving]
+ * One row's content: the agent's bubble (its face beside the first of a turn, coming in once [moving]
  * is over), a step's card, the person's bubble ([after]: how long it waits, unseen, for what was offered to fade),
  * Complete, a problem or Reconnecting. A card first shown for a step already over is one line, what it came to:
  * never a whole card for something done.
@@ -550,25 +482,50 @@ internal fun ChatRowContent(
     onComplete: () -> Unit,
     onRetry: () -> Unit,
     after: Int = 0,
+    onSkip: (SetupStepCard) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val handoff = LocalComputerHandoff.current
     when (row) {
         is ChatRow.Agent -> AgentSide(state.avatar.takeIf { row.face }, gutter, comes = entering, moving = moving) {
             AgentBubble(
-                row.text, agentMax, ink, onLink = { com.slopus.happy.ui.gates.openUrl(context, it) }, fromDots = remember { row.key in dotted },
+                row.text, agentMax, ink, onLink = { chatControl(Control.ChatOpenLink); com.slopus.happy.ui.gates.openUrl(context, it) }, fromDots = remember { row.key in dotted },
                 // The computer's step: how it is done, in the message itself.
-                under = if (row.computer) ({ ComputerStepList(ink) }) else null,
+                under = null,
             )
         }
+        is ChatRow.Attachments -> AgentSide(null, gutter) { ChatAttachments(row.item, row.attachments, agentMax, ink) }
         is ChatRow.Card -> AgentSide(null, gutter) {
             // Over already when it first showed: one line, what it came to. One seen open stays a card, on either look's page.
             if (row.card.open) opened += row.key
             val compact = row.key !in opened
+            val active = row.card.item == state.awaiting && row.card.step == state.awaitedStep?.step && state.pending == null
             when {
                 compact -> SetupStepResultLine(row.card, ink)
-                // The computer's step has no card: its scan button stands under its message, across the agent's side.
-                row.card.kind == SetupStepCard.Kind.Computer -> ComputerStepFoot(row.card, ink, onAction = { steps?.perform(it, row.card) })
-                else -> SetupStepCardView(row.card, ink, onAction = { steps?.perform(it, row.card) }, onImport = { steps?.import(it) })
+                // The computer's step is a handoff offer: Continue on desktop opens its page over the chat ([ComputerHandoffPage]).
+                else -> SetupStepCardView(
+                    row.card, ink,
+                    onAction = {
+                        if (active) when {
+                            it == SetupStepAction.Primary && row.card.kind == SetupStepCard.Kind.Computer && handoff != null -> {
+                                chatControl(Control.ChatHandoffOpen, row.card)
+                                handoff.value = row.card.item
+                            }
+                            it == SetupStepAction.Skip -> onSkip(row.card)
+                            else -> {
+                                cardControl(it, row.card)
+                                steps?.perform(it, row.card)
+                            }
+                        }
+                    },
+                    onImport = { found ->
+                        if (active) {
+                            val again = found.state is FoundSignIn.State.Failed
+                            chatControl(if (again) Control.Retry else Control.ChatImportFound, row.card, com.slopus.happy.analytics.providerKind(found.provider))
+                            steps?.import(found)
+                        }
+                    },
+                )
             }
         }
         // Where something was offered it waits for that to fade: never drawn over the options or the field.
@@ -576,7 +533,10 @@ internal fun ChatRowContent(
         ChatRow.Complete -> Box(Modifier.fillMaxWidth().padding(top = 6.dp).rising(entering, delayMillis = 180), contentAlignment = Alignment.Center) {
             RoundButton(
                 title = stringResource(R.string.cloud_chat_complete),
-                onClick = onComplete,
+                onClick = {
+                    chatControl(Control.ChatComplete)
+                    onComplete()
+                },
                 modifier = Modifier.widthIn(min = StartSpec.connectMinWidth).width(IntrinsicSize.Max).testTag(OnboardingChatTags.COMPLETE),
                 loading = state.completing,
             )
@@ -589,7 +549,7 @@ internal fun ChatRowContent(
             textAlign = TextAlign.End,
             modifier = Modifier.fillMaxWidth(),
         )
-        // Drawn by the page that has it inline ([SteadyChatPage]).
+        // Drawn by the page ([SteadyChatPage]).
         is ChatRow.Choice -> Unit
     }
 }
@@ -646,12 +606,18 @@ internal sealed interface ChatRow {
     /** A setup step's card, under the message that offers it; the computer's step, its scan button there ([ComputerStepFoot]). */
     data class Card(val card: SetupStepCard) : ChatRow {
         override val key = "card-${card.item}"
-        override val gap = if (card.kind == SetupStepCard.Kind.Computer) OnboardingChatSpec.gapButton else OnboardingChatSpec.gapRun
+        override val gap = OnboardingChatSpec.gapRun
     }
 
     data class User(override val key: String, val text: String, val sending: Boolean, override val gap: Dp) : ChatRow
 
-    /** What the agent offers to pick (options, the looks), inline under its words on its side: steady chats only. */
+    /** An agent item's pictures, recordings, links and files, under its words on its side ([ChatAttachments]). */
+    data class Attachments(val item: String, val attachments: List<com.slopus.happy.connection.ChatAttachment>) : ChatRow {
+        override val key = "attachments-$item"
+        override val gap = OnboardingChatSpec.gapRun
+    }
+
+    /** What the agent offers to pick (options, the looks), inline under its words on its side. */
     data class Choice(val input: ChatInput, val replyTo: String?) : ChatRow {
         override val key = "choice-$replyTo"
         override val gap = OnboardingChatSpec.gapButton
@@ -695,14 +661,15 @@ internal fun chatRows(state: OnboardingChatState, cards: Map<String, SetupStepCa
     }
     for (item in state.items) {
         // The server's own word of a step: its card says it, and the agent's next message is a new turn.
-        if (item.role == ChatRole.User && item.step != null) {
+        if (item.role == ChatRole.User && (item.step != null || item.hidden)) {
             turn = false
             continue
         }
         when (item.role) {
             ChatRole.Agent -> {
                 val card = cards[item.id]
-                rows += agent(item.text).let { if (card?.kind == SetupStepCard.Kind.Computer) it.copy(computer = true) else it }
+                rows += agent(item.text)
+                if (item.attachments.isNotEmpty()) rows += ChatRow.Attachments(item.id, item.attachments)
                 card?.let { rows += ChatRow.Card(it) }
             }
             ChatRole.User -> {
@@ -711,14 +678,17 @@ internal fun chatRows(state: OnboardingChatState, cards: Map<String, SetupStepCa
             }
         }
     }
+    // A card's Skip is said by its card, never a bubble.
     state.pending?.let { pending ->
-        rows += ChatRow.User("user-$users", pending.label, sending = true, gap = gap(ChatRole.User))
+        if (pending.message !is ChatMessage.Step && (pending.message as? ChatMessage.Option)?.id != SKIP_STEP) {
+            rows += ChatRow.User("user-$users", pending.label, sending = true, gap = gap(ChatRole.User))
+        }
         if (state.reconnecting) rows += ChatRow.Reconnecting
     }
     if (state.pending != null) turn = false
-    // A steady chat offers its options and looks inline, under the agent's words.
-    if (state.steady) state.shownChoice.takeIf { it != ChatInput.None }?.let { rows += ChatRow.Choice(it, state.awaiting) }
-    if (state.status == ChatStatus.Working && state.problem != ChatProblem.Read) rows += agent(null)
+    // The options and looks are offered inline, under the agent's words.
+    state.shownChoice.takeIf { it != ChatInput.None }?.let { rows += ChatRow.Choice(it, state.awaiting) }
+    if (state.typing && state.problem != ChatProblem.Read) rows += agent(null)
     if (state.status == ChatStatus.Completable && state.pending == null) {
         rows += ChatRow.Complete
         if (state.completing && state.reconnecting) rows += ChatRow.Reconnecting
@@ -946,20 +916,30 @@ internal fun TextInput(draft: String, placeholder: String, ink: Color, onDraft: 
     }
 }
 
-/** One option: a Cloud step's glass row, its label and a chevron. */
+/**
+ * One option: a Cloud step's glass row, its label and a chevron. With several to pick ([ticked] not null) a circle
+ * in the chevron's place, filled in the ink with a check while ticked, and a tap ticks or unticks it.
+ */
 @Composable
-internal fun OptionRow(label: String, ink: Color, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun OptionRow(label: String, ink: Color, enabled: Boolean = true, ticked: Boolean? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(min = OnboardingChatSpec.option)
             .glass(RoundedCornerShape(CloudSpec.rowRadius))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(
+                if (ticked == null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                else Modifier.toggleable(value = ticked, enabled = enabled, role = Role.Checkbox) { onClick() },
+            )
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, style = OnboardingChatSpec.option_, color = ink, modifier = Modifier.weight(1f))
-        Icon(Ionicon.ChevronForward, 18.dp, ink.copy(alpha = 0.45f))
+        when (ticked) {
+            null -> Icon(Ionicon.ChevronForward, 18.dp, ink.copy(alpha = 0.45f))
+            true -> Box(Modifier.size(ChatMediaSpec.tick).clip(CircleShape).background(ink), contentAlignment = Alignment.Center) { Icon(Ionicon.Checkmark, 14.dp, inverse(ink)) }
+            false -> Box(Modifier.size(ChatMediaSpec.tick).border(1.5.dp, ink.copy(alpha = 0.35f), CircleShape))
+        }
     }
 }
 
@@ -968,6 +948,7 @@ internal fun OptionRow(label: String, ink: Color, enabled: Boolean = true, onCli
 private fun ProblemCapsule(problem: ChatProblem, ink: Color, onRetry: () -> Unit) {
     val words = stringResource(
         when (problem) {
+            ChatProblem.Step -> R.string.forms_send_failed
             ChatProblem.Read -> R.string.cloud_chat_read_failed
             ChatProblem.Complete -> R.string.cloud_chat_complete_failed
             ChatProblem.Limited -> R.string.cloud_chat_limited
@@ -976,7 +957,7 @@ private fun ProblemCapsule(problem: ChatProblem, ink: Color, onRetry: () -> Unit
             ChatProblem.TooLong -> R.string.cloud_chat_too_long
         },
     )
-    val retries = problem == ChatProblem.Read || problem == ChatProblem.Complete
+    val retries = problem == ChatProblem.Step || problem == ChatProblem.Read || problem == ChatProblem.Complete
     Box(Modifier.fillMaxWidth().testTag(OnboardingChatTags.PROBLEM), contentAlignment = Alignment.Center) {
         Row(
             Modifier

@@ -463,10 +463,10 @@
     <string name="agent_input_permission_mode_default">как в harness</string>
     <string name="agent_input_permission_mode_agy_default">песочница agy</string>
     <string name="agent_input_permission_mode_openclaw_inert">не применяется</string>
-    <string name="agent_input_permission_mode_accept_edits">правки без вопросов</string>
+    <string name="agent_input_permission_mode_accept_edits">Редактирует файлы без подтверждения</string>
     <string name="agent_input_permission_mode_plan">сначала план</string>
     <string name="agent_input_permission_mode_dont_ask">не спрашивать</string>
-    <string name="agent_input_permission_mode_bypass_permissions">никогда не спрашивает</string>
+    <string name="agent_input_permission_mode_bypass_permissions">Никогда не запрашивает разрешения</string>
     <string name="agent_input_permission_mode_badge_accept_all_edits">Принимать все правки</string>
     <string name="agent_input_permission_mode_badge_bypass_all_permissions">Обход всех разрешений</string>
     <string name="agent_input_permission_mode_badge_plan_mode">Режим планирования</string>
@@ -482,10 +482,10 @@
     <string name="agent_input_codex_permission_mode_read_only">только чтение</string>
     <string name="agent_input_codex_permission_mode_safe_yolo">Safe YOLO</string>
     <string name="agent_input_codex_permission_mode_yolo">YOLO</string>
-    <string name="agent_input_codex_permission_mode_default_description">настройка Codex</string>
+    <string name="agent_input_codex_permission_mode_default_description">Использует ваши настройки Codex</string>
     <string name="agent_input_codex_permission_mode_auto_description">спрашивает при сомнении</string>
     <string name="agent_input_codex_permission_mode_read_only_description">без записи</string>
-    <string name="agent_input_codex_permission_mode_safe_yolo_description">в песочнице, может повышать права</string>
+    <string name="agent_input_codex_permission_mode_safe_yolo_description">Работает в песочнице и может запросить дополнительные права</string>
     <string name="agent_input_codex_permission_mode_yolo_description">без запросов, полный доступ</string>
     <string name="agent_input_codex_permission_mode_badge_read_only">Только чтение</string>
     <string name="agent_input_codex_permission_mode_badge_safe_yolo">Safe YOLO</string>
@@ -696,6 +696,7 @@
         <item quantity="many">Показать ещё %1$d строк</item>
         <item quantity="other">Показать ещё %1$d строк</item>
     </plurals>
+    <string name="diff_show_more_lines_n0">Показать ещё 0 строк</string>
     <plurals name="diff_tap_to_expand">
         <item quantity="one">%1$d изменённая строка — нажмите, чтобы развернуть</item>
         <item quantity="few">%1$d изменённые строки — нажмите, чтобы развернуть</item>
@@ -994,12 +995,12 @@
     <string name="message_unknown_time">неизвестное время</string>
     <string name="message_media_position">%1$d из %2$d</string>
 
-    <string name="codex_permissions_yes_for_session">Да, и не спрашивать для этой сессии</string>
+    <string name="codex_permissions_yes_for_session">Да, больше не спрашивать в этой сессии</string>
     <string name="codex_permissions_stop_and_explain">Остановить и объяснить, что делать</string>
 
     <string name="claude_permissions_yes_allow_all_edits">Да, разрешить все правки в этой сессии</string>
     <string name="claude_permissions_yes_allow_everything">Да, разрешить всё в этой сессии</string>
-    <string name="claude_permissions_yes_for_tool">Да, больше не спрашивать для этого инструмента</string>
+    <string name="claude_permissions_yes_for_tool">Да, больше не запрашивать разрешение для этого инструмента</string>
     <string name="claude_permissions_no_tell_claude">Нет, дать обратную связь</string>
 
     <string name="text_selection_select_text">Выделить диапазон текста</string>
@@ -1113,4 +1114,12 @@
     <string name="new_work_bot_note">Бот — как коллега: один долгий разговор со своей папкой. Скажите ему, что делать, в первом сообщении.</string>
     <string name="new_work_task_failed">Не удалось запустить задачу. %1$s Ваш текст и вложения на месте.</string>
     <string name="new_work_bot_failed">Не удалось запустить бота. %1$s Ваш текст и вложения на месте.</string>
+
+    <string name="computer_step_desktop_button">Продолжить настройку на телефоне</string>
+    <string name="computer_step_switch">Вверху переключитесь на %1$s, затем нажмите радужную кнопку «%2$s».</string>
+
+    <string name="cloud_invites_revoke">Отозвать</string>
+    <string name="cloud_invites_revoke_title">Отозвать это приглашение?</string>
+    <string name="cloud_invites_revoke_message">Приглашение для %1$s перестанет действовать. Позже можно будет отправить новое приглашение.</string>
+    <string name="cloud_invites_revoke_link_message">Эта ссылка-приглашение перестанет действовать. Позже можно будет создать новую ссылку.</string>
 </resources>

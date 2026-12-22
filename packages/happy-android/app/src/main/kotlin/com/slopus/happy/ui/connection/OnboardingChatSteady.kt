@@ -16,15 +16,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeNestedScroll
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -69,8 +72,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
 /**
- * The chat of a server with setup steps (Kirill, iOS build 199's review): one column, everything the agent says or
- * offers inline in it, top to bottom, and only the field docked under it.
+ * The onboarding chat's page, every server's, as iOS's (Kirill, iOS build 199's review): one column, everything the
+ * agent says or offers inline in it, top to bottom, and only the field docked under it.
  *
  * - What the agent offers (options, the looks) is a row of the transcript under its words, on the agent's side: the
  *   same leading edge as its bubbles after the face, the same trailing edge as the person's bubbles. So are the cards.
@@ -78,10 +81,16 @@ import kotlinx.coroutines.flow.collectLatest
  * - A batch of the agent's (its dots, the words they grow into, a card, what it offers) is brought to read from
  *   [AnchorSpec.SHARE] of the way down the visible column, so what it offers sits near the middle; where the batch is
  *   longer than what is left under that, its foot is brought into view instead, its top never above the column's.
- *   The column gets the room under it that this needs, however little is said.
+ *   The column gets the room under it that this needs, however little is said, and room over its first row
+ *   ([SteadyRoom.lead]), so the agent's first dots, and the words they grow into, come in where every batch does.
  * - Nothing jumps: the column is laid out from the top, so what comes in under a row never moves it; the scroll only
  *   ever glides, and only down the transcript (the words going up); the room under the transcript never shrinks, so
  *   nothing that leaves pulls what is above it down. A reader who scrolled is left where they are until the next batch.
+ * - A drag never brings the keyboard up: no [androidx.compose.foundation.layout.imeNestedScroll], which on a column laid
+ *   out from the top opened it on any drag up at the transcript's foot, field or none, and the column jumped with it
+ *   (Steve's recording, 2026-12-20). A drag down puts it away.
+ * - The transcript scrolls to the screen's top edge, under the bar's back button and the status bar, and fades out there
+ *   (Kirill, 2026-12-21); at rest it reads from under them, and the visible column is what is below them.
  * - The field sits on the floor with the keyboard, the transcript fading out over its top ([fadedEdges], the Cloud
  *   steps' own edge), never cut off under it. With the keyboard the transcript's foot stays where it was on screen.
  */
@@ -95,6 +104,8 @@ internal fun SteadyChatPage(
     room: SteadyRoom,
     onSend: (String) -> Unit,
     onPick: (ChatOption) -> Unit,
+    onPickAll: (List<String>) -> Unit,
+    onSkip: (SetupStepCard) -> Unit,
     onComplete: () -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit,
@@ -165,13 +176,17 @@ internal fun SteadyChatPage(
             maxRate = OnboardingChatSpec.SKY_RATE,
             held = { scroll.isScrollInProgress },
         )
-        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime))) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
+        val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+            val whole = maxHeight
+            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(insets.only(WindowInsetsSides.Top))) {
                 val column = minOf(maxWidth, OnboardingChatSpec.columnMaxWidth) - OnboardingChatSpec.inset * 2
                 val bubbleMax = column * OnboardingChatSpec.WIDTH
                 val agentMax = minOf(bubbleMax, column - gutter)
                 val bar = if (canGoBack) CloudSpec.barHeight else 0.dp
-                val viewport = with(density) { (maxHeight - bar).roundToPx() }
+                // What the transcript scrolls under: the status bar (less what a call's bar took of it) and the chat's own bar.
+                val over = whole - maxHeight + bar
+                val viewport = with(density) { whole.roundToPx() - over.roundToPx() }
                 // The keyboard (or anything) changing the column's height keeps the transcript's foot where it was.
                 LaunchedEffect(viewport) {
                     val was = room.viewport
@@ -182,9 +197,7 @@ internal fun SteadyChatPage(
                     // On the agent's side: from its bubbles' leading edge to the person's trailing one.
                     ChatAgentSide(gutter) {
                         when (val input = row.input) {
-                            is ChatInput.Options -> Column(Modifier.fillMaxWidth().testTag(OnboardingChatTags.OPTIONS), verticalArrangement = Arrangement.spacedBy(OnboardingChatSpec.optionGap)) {
-                                input.options.forEach { option -> OptionRow(option.label, ink, enabled = live) { onPick(option) } }
-                            }
+                            is ChatInput.Options -> ChatOptions(input, row.replyTo, ink, live, onPick = { if (live) onPick(it) }, onPickAll = { if (live) onPickAll(it) })
                             is ChatInput.Theme -> ChatThemePicker(
                                 looks = input.looks,
                                 tried = look,
@@ -210,7 +223,7 @@ internal fun SteadyChatPage(
                             is ChatRow.Choice -> Choice(row, live = true)
                             else -> ChatRowContent(
                                 row, state, gutter, agentMax, bubbleMax, ink, entering, dotted, room.opened, moving = { scroll.isScrollInProgress },
-                                steps = steps, onComplete = onComplete, onRetry = onRetry, after = OnboardingChatSpec.LANE_OUT,
+                                steps = steps, onComplete = onComplete, onRetry = onRetry, after = OnboardingChatSpec.LANE_OUT, onSkip = onSkip,
                             )
                         }
                     }
@@ -222,14 +235,16 @@ internal fun SteadyChatPage(
                 val under = with(density) { OnboardingChatSpec.floor.roundToPx() } + if (fieldShown) room.field else 0
                 Box(
                     Modifier
-                        .fillMaxSize()
-                        .padding(top = bar)
+                        .fillMaxWidth()
+                        // Up past the insets' padding, to the screen's top edge.
+                        .wrapContentHeight(Alignment.Bottom, unbounded = true)
+                        .height(whole)
                         .fadedEdges(scroll, bottomInset = { if (fieldShown) room.field.toFloat() else 0f })
-                        .imeNestedScroll()
                         .nestedScroll(dragDismiss)
                         .pointerInput(Unit) { detectTapGestures { dismiss() } }
                         .testTag(OnboardingChatTags.LIST)
-                        .verticalScroll(scroll),
+                        .verticalScroll(scroll)
+                        .padding(top = over),
                 ) {
                     AnchoredTranscript(
                         keys = keys,
@@ -277,7 +292,7 @@ internal fun SteadyChatPage(
             }
         }
         if (canGoBack) {
-            Box(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) { CloudBar(ink = ink, onBack = onBack, end = null) }
+            Box(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) { CloudBar(ink = ink, onBack = onBack, opaque = true, end = null) }
         }
     }
 }
@@ -303,6 +318,11 @@ internal class SteadyRoom {
     var placed = false
     /** The transcript's height, which never shrinks, and the width it was for. */
     var height = 0
+    /**
+     * The room over the first row, so it reads from [AnchorSpec.SHARE] down: measured once for a width, so the keyboard
+     * never moves it (iOS's `OnboardingChatLayout.lead`); -1 until measured.
+     */
+    var lead = -1
     var width = 0
     var viewport = 0
     var scrolled = 0
@@ -317,7 +337,7 @@ internal class SteadyRoom {
 }
 
 /**
- * The rows top to bottom from [top], one node each named by [keys] (the leaving offer, [GHOST], placed where
+ * The rows top to bottom from [top] and the lead over them ([SteadyRoom.lead]), one node each named by [keys] (the leaving offer, [GHOST], placed where
  * [ghostOf] last stood and taking no room). The column is never shorter than it was, than its rows and [under], nor
  * than lets [batch] read from [AnchorSpec.SHARE] down a [viewport]; the scroll target for that is [SteadyRoom.anchor].
  */
@@ -337,9 +357,11 @@ private fun AnchoredTranscript(
         if (room.width != constraints.maxWidth) {
             room.width = constraints.maxWidth
             room.height = 0
+            room.lead = -1
         }
+        if (room.lead < 0 && viewport > 0) room.lead = maxOf(0, (viewport * AnchorSpec.SHARE).roundToInt() - top)
         val tops = HashMap<String, Int>(keys.size)
-        var y = top
+        var y = top + maxOf(0, room.lead)
         placeables.forEachIndexed { index, placeable ->
             val key = keys.getOrNull(index) ?: return@forEachIndexed
             if (key == GHOST) return@forEachIndexed

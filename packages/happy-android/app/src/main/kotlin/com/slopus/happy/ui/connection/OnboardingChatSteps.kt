@@ -3,9 +3,12 @@ package com.slopus.happy.ui.connection
 import com.slopus.happy.connection.ChatItem
 import com.slopus.happy.connection.ChatLook
 import com.slopus.happy.connection.ChatRole
+import com.slopus.happy.connection.StepCopy
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
 
 /*
  * The onboarding chat's setup steps (happy-cluster docs/onboarding-chat.md,
@@ -35,8 +38,10 @@ data class SetupStepCard(
     val linking: Boolean = false,
     /** The AI step: what a look at the person's own computers found to import, each with its Import. */
     val found: List<FoundSignIn> = emptyList(),
+    /** The agent's own words for it (`offers_copy`), each over the app's own. */
+    val custom: StepCopy? = null,
 ) {
-    enum class Kind { Computer, Inference, GitHub, GitLab, Plugins, Teammates, Profile, MobileApp, Card, Credit, Other }
+    enum class Kind { Computer, Inference, GitHub, GitLab, Plugins, Teammates, Profile, MobileApp, Notifications, Card, Credit, Other }
 
     /** Where the step stands. Every phase draws in the same frame. */
     sealed interface Phase {
@@ -70,6 +75,7 @@ data class SetupStepCard(
             step == "teammates" -> Kind.Teammates
             step == "profile" -> Kind.Profile
             step == "mobileApp" -> Kind.MobileApp
+            step == "notifications" -> Kind.Notifications
             step == "paymentMethod" -> Kind.Card
             step == "payment" -> Kind.Credit
             else -> Kind.Other
@@ -168,11 +174,22 @@ enum class SetupStepAction {
  * (what the phone knows) and shows the result. No card changes size for
  * any of it.
  */
-fun setupCards(items: List<ChatItem>, live: Map<String, SetupStepLive> = emptyMap(), acts: Boolean = true, trouble: Boolean = false): Map<String, SetupStepCard> {
+fun setupCards(
+    items: List<ChatItem>,
+    live: Map<String, SetupStepLive> = emptyMap(),
+    acts: Boolean = true,
+    trouble: Boolean = false,
+    /** The item the agent waits on ([OnboardingChatState.awaiting]). */
+    awaiting: String? = null,
+): Map<String, SetupStepCard> {
     val cards = LinkedHashMap<String, SetupStepCard>()
     items.forEachIndexed { index, item ->
         val step = item.offersStep?.takeIf { item.role == ChatRole.Agent } ?: return@forEachIndexed
-        val known = item.offersFocus?.let { live["$step:$it"] } ?: live[step]
+        val heard = item.offersFocus?.let { live["$step:$it"] } ?: live[step]
+        // The step offered again after it was skipped (the AI step, notifications): the server opens its gate again as
+        // it serves this card, so a skip still heard belongs to the earlier card, not this one.
+        val again = item.id == awaiting && items.subList(0, index).any { it.role == ChatRole.Agent && it.offersStep == step }
+        val known = heard?.takeUnless { again && it.phase == SetupStepCard.Phase.Skipped }
         // What comes first after it: the step's result, or the step offered again.
         val next = items.subList(index + 1, items.size).firstOrNull {
             (it.role == ChatRole.User && it.step?.id == step) || (it.role == ChatRole.Agent && it.offersStep == step)
@@ -182,10 +199,18 @@ fun setupCards(items: List<ChatItem>, live: Map<String, SetupStepLive> = emptyMa
             next.role == ChatRole.Agent -> SetupStepCard.Phase.Continued
             next.step?.skipped == true -> SetupStepCard.Phase.Skipped
             else -> SetupStepCard.Phase.Done(next.text)
+        }.let {
+            // This phone is the app the mobileApp step asks for: done here, whatever the server has heard yet.
+            if (step == "mobileApp" && (it == SetupStepCard.Phase.Pending || it == SetupStepCard.Phase.Working || it == SetupStepCard.Phase.Waiting)) SetupStepCard.Phase.Done() else it
+        }.let {
+            // Only one card or form is live, the one the agent waits on: a later one of any step or kind supersedes
+            // this, which goes on below (Steve, 2026-12-21).
+            val superseded = awaiting != null && awaiting != item.id && items.subList(index + 1, items.size).any { later -> later.id == awaiting }
+            if (superseded && (it == SetupStepCard.Phase.Pending || it == SetupStepCard.Phase.Working)) SetupStepCard.Phase.Continued else it
         }
         val card = SetupStepCard(
             item.id, step, item.offersFocus, phase, known?.required ?: false, acts, trouble = trouble && !acts,
-            subject = known?.subject, linking = known?.linking ?: false, found = known?.found.orEmpty(),
+            subject = known?.subject, linking = known?.linking ?: false, found = known?.found.orEmpty(), custom = item.offersCopy,
         )
         // The focused provider's finds first; the others stay below.
         cards[item.id] = card.aiFocus?.let { focus -> card.copy(found = card.found.sortedBy { if (it.service == AI_FOCUSES[focus]) 0 else 1 }) } ?: card
@@ -236,6 +261,15 @@ interface SetupStepHost {
     /** Getting ready failed (and is tried again by itself): the cards say so and offer [retry]. */
     val trouble: StateFlow<Boolean> get() = NoTrouble
 
+    /** Why getting ready last failed, where something said; for analytics alone. */
+    val troubleCause: Throwable? get() = null
+
+    /**
+     * The step cards this phone answered itself, outside the chat (the notifications step, once Android decided), by
+     * agent item; for analytics alone.
+     */
+    val answeredHere: Flow<StepAnsweredHere> get() = emptyFlow()
+
     /** Try getting ready again now. */
     fun retry() {}
 
@@ -253,6 +287,11 @@ interface SetupStepHost {
     /** The AI step's card is offered: the person's own computers are looked on for sign-ins to import, once. */
     fun lookForSignIns() {}
 
+    fun stopLookingForSignIns() {}
+
+    /** A new notification card while Android has already decided. */
+    fun notificationCard(item: String) {}
+
     /** Imports [found] from its computer. */
     fun import(found: FoundSignIn) {}
 
@@ -263,7 +302,13 @@ interface SetupStepHost {
     fun keep(look: ChatLook)
 }
 
+/** The card of [item] answered by the phone itself at [at] (since boot): [done], or skipped. */
+data class StepAnsweredHere(val item: String, val done: Boolean, val at: Long)
+
 private val NoTrouble: StateFlow<Boolean> = MutableStateFlow(false)
 
 /** A host with no server to say anything of the steps. */
 private val NothingSettled: StateFlow<Map<String, Boolean>> = MutableStateFlow(emptyMap())
+
+/** The option a setup step's card answers its item with when skipped: the chat records the skip and says so in the card. */
+const val SKIP_STEP = "skip"

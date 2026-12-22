@@ -47,6 +47,13 @@ extension Strings {
         static func signedInAs(_ email: String) -> String { L.native_cloudConnect_signedInAs(email: email) }
         static var signedIn: String { L.native_cloudConnect_signedIn }
         static var useAnotherAccount: String { L.native_cloudConnect_useAnotherAccount }
+        /// Your servers: the account's private server, its alone, without a
+        /// name of its own; and under its name, in place of its generated
+        /// `@handle`.
+        static var privateServerTitle: String { L.native_cloudConnect_privateServerTitle }
+        static var privateServerSubtitle: String { L.native_cloudConnect_privateServerSubtitle }
+        /// A server whose onboarding is still open, to VoiceOver: its button says Continue.
+        static func continueSetup(_ name: String) -> String { L.native_cloudConnect_continueSetup(name: name) }
         static var join: String { L.native_cloudConnect_join }
         static var joined: String { L.native_cloudConnect_joined }
         /// The bar's +, to VoiceOver.
@@ -152,4 +159,11 @@ extension Strings {
         /// Said once the person has landed: the picture never holds them up.
         static var photoFailed: String { L.native_cloudConnect_photoFailed }
     }
+}
+
+extension CloudServer {
+    /// The server's name as the app says it: its display name, and a
+    /// private server's generated host label never ("Personal" without
+    /// one). The steps and the server list say the same.
+    var shownTitle: String { isPrivate == true ? ownDisplayName ?? Strings.CloudConnect.privateServerTitle : title }
 }

@@ -66,6 +66,12 @@ sealed interface AgentFeedRow {
         override val key get() = "widget-${widget.id}"
     }
 
+    /** Split tabs in the new sidebar (`split:<id>`): two entries' rows as one row of two halves, each opening its own. Home lists none on its own. */
+    data class Split(val id: String, val leading: AgentFeedRow, val trailing: AgentFeedRow) : AgentFeedRow {
+        override val key get() = "split-$id"
+        val halves: List<AgentFeedRow> get() = listOf(leading, trailing)
+    }
+
     /** The person's inbox (§12), first among home's places: how many of its entries are unread. */
     data class Inbox(val unread: Int) : AgentFeedRow {
         override val key get() = "inbox"
@@ -280,6 +286,8 @@ data class AgentFeed(
     val rows: List<AgentFeedRow> = emptyList(),
     /** Enables remote Space search results even when no Space is open. */
     val spaces: Boolean = false,
+    /** The Chief of Staff's name as the server calls it ([AgentCatalog.chiefOfStaffName]), for when its row isn't here. */
+    val chiefOfStaff: String? = null,
 ) {
     val conversations: List<AgentFeedRow.Conversation> get() = rows.filterIsInstance<AgentFeedRow.Conversation>()
 
@@ -578,7 +586,7 @@ data class AgentFeed(
                     folderActivity(projectAt)
                 }
             }
-            return AgentFeed(loaded = true, rows = rows, spaces = spaces)
+            return AgentFeed(loaded = true, rows = rows, spaces = spaces, chiefOfStaff = catalog.chiefOfStaffName())
         }
 
         /**
@@ -619,7 +627,11 @@ fun AgentFeed.withoutEmptyBots(): AgentFeed {
 fun AgentFeed.botName(agentId: String): String? =
     rows.firstNotNullOfOrNull { row -> (row as? AgentFeedRow.Conversation)?.takeIf { it.botId != null && it.agentId == agentId }?.title?.takeIf { it.isNotBlank() } }
 
-/** The Chief of Staff's name as the computer calls it: the `chief_of_staff` bot's ([AgentFeedRow.Conversation.happy]); null until listed or unnamed. */
+/**
+ * The Chief of Staff's name as the computer calls it: the `chief_of_staff` bot's row's ([AgentFeedRow.Conversation.happy]),
+ * a rename on its way too, else the server's ([AgentFeed.chiefOfStaff]); null until known, for the generic words.
+ */
 fun AgentFeed.chiefOfStaffName(): String? =
     rows.firstNotNullOfOrNull { row -> (row as? AgentFeedRow.Conversation)?.takeIf { it.happy }?.title?.takeIf { it.isNotBlank() } }
+        ?: chiefOfStaff
 

@@ -445,10 +445,10 @@
     <string name="agent_input_permission_mode_default">Harness-Einstellung</string>
     <string name="agent_input_permission_mode_agy_default">agy-Sandbox</string>
     <string name="agent_input_permission_mode_openclaw_inert">nicht angewendet</string>
-    <string name="agent_input_permission_mode_accept_edits">Änderungen ohne Nachfrage</string>
+    <string name="agent_input_permission_mode_accept_edits">Bearbeitet Dateien ohne Nachfrage</string>
     <string name="agent_input_permission_mode_plan">erst planen</string>
     <string name="agent_input_permission_mode_dont_ask">nicht fragen</string>
-    <string name="agent_input_permission_mode_bypass_permissions">fragt nie</string>
+    <string name="agent_input_permission_mode_bypass_permissions">Fragt nie nach einer Genehmigung</string>
     <string name="agent_input_permission_mode_badge_accept_all_edits">alle Änderungen annehmen</string>
     <string name="agent_input_permission_mode_badge_bypass_all_permissions">yolo</string>
     <string name="agent_input_permission_mode_badge_plan_mode">Planmodus</string>
@@ -464,10 +464,10 @@
     <string name="agent_input_codex_permission_mode_read_only">nur lesen</string>
     <string name="agent_input_codex_permission_mode_safe_yolo">safe yolo</string>
     <string name="agent_input_codex_permission_mode_yolo">yolo</string>
-    <string name="agent_input_codex_permission_mode_default_description">Codex-Einstellung</string>
+    <string name="agent_input_codex_permission_mode_default_description">Verwendet deine Codex-Einstellungen</string>
     <string name="agent_input_codex_permission_mode_auto_description">fragt im Zweifel</string>
     <string name="agent_input_codex_permission_mode_read_only_description">kein Schreiben</string>
-    <string name="agent_input_codex_permission_mode_safe_yolo_description">Sandbox, kann eskalieren</string>
+    <string name="agent_input_codex_permission_mode_safe_yolo_description">Läuft in einer Sandbox und kann weitere Zugriffsrechte anfordern</string>
     <string name="agent_input_codex_permission_mode_yolo_description">voller Zugriff</string>
     <string name="agent_input_codex_permission_mode_badge_read_only">nur lesen</string>
     <string name="agent_input_codex_permission_mode_badge_safe_yolo">safe yolo</string>
@@ -657,9 +657,10 @@
     <string name="files_overwrite">Überschreiben</string>
 
     <plurals name="diff_show_more_lines">
-        <item quantity="one">%1$d weitere Zeilen anzeigen</item>
+        <item quantity="one">%1$d weitere Zeile anzeigen</item>
         <item quantity="other">%1$d weitere Zeilen anzeigen</item>
     </plurals>
+    <string name="diff_show_more_lines_n0">0 weitere Zeilen anzeigen</string>
     <plurals name="diff_tap_to_expand">
         <item quantity="one">%1$d geänderte Zeilen – zum Aufklappen tippen</item>
         <item quantity="other">%1$d geänderte Zeilen – zum Aufklappen tippen</item>
@@ -1069,4 +1070,12 @@
     <string name="new_work_bot_note">Ein Bot ist wie ein Teammitglied: eine dauerhafte Unterhaltung mit einem eigenen Ordner. Sag ihm in deiner ersten Nachricht, was zu tun ist.</string>
     <string name="new_work_task_failed">Die Aufgabe konnte nicht gestartet werden. %1$s Dein Text und deine Anhänge sind noch da.</string>
     <string name="new_work_bot_failed">Der Bot konnte nicht gestartet werden. %1$s Dein Text und deine Anhänge sind noch da.</string>
+
+    <string name="computer_step_desktop_button">Mobile Einrichtung fortsetzen</string>
+    <string name="computer_step_switch">Wechsle oben zu %1$s und klicke dann auf die regenbogenfarbene Schaltfläche „%2$s“.</string>
+
+    <string name="cloud_invites_revoke">Widerrufen</string>
+    <string name="cloud_invites_revoke_title">Diese Einladung widerrufen?</string>
+    <string name="cloud_invites_revoke_message">Die Einladung für %1$s wird ungültig. Du kannst später eine neue Einladung senden.</string>
+    <string name="cloud_invites_revoke_link_message">Dieser Einladungslink wird ungültig. Du kannst später einen neuen Link erstellen.</string>
 </resources>

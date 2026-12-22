@@ -212,7 +212,7 @@ class OnboardingChatOpenTextTest {
         /** The setup step [step] is done: the server's own item says what it came to. */
         fun finishStep(step: String, words: String) = goOn { ChatItem("i$it", ChatRole.User, words, null, TIME, step = ChatStepResult(step, skipped = false)) }
 
-        override suspend fun create(): CloudServer = SERVER
+        override suspend fun create(idempotencyKey: String): CloudServer = SERVER
 
         override suspend fun read(server: String, after: String?, wait: Int): OnboardingChat {
             // A read's own trip: an answer's response is home before the read that shows the same item.
@@ -226,12 +226,14 @@ class OnboardingChatOpenTextTest {
             val now = said.value
             if (now.working || now.items.last { it.role == ChatRole.Agent }.id != replyTo) throw CloudException(CloudException.Reason.Failed)
             val text = when (message) {
+                is ChatMessage.Step -> error("This fixture has no installable step")
                 is ChatMessage.Text -> message.text
                 is ChatMessage.Option -> when (val input = turns[now.turn].input) {
                     is ChatInput.Options -> input.options.first { it.id == message.id }.label
                     is ChatInput.Theme -> "Picked the ${input.looks.first { it.id == message.id }.label} theme"
                     else -> throw CloudException(CloudException.Reason.Failed)
                 }
+                is ChatMessage.Options -> (turns[now.turn].input as ChatInput.Options).options.filter { it.id in message.ids }.joinToString(", ") { it.label }
             }
             lateinit var user: ChatItem
             goOn { index -> ChatItem("i$index", ChatRole.User, text, (message as? ChatMessage.Option)?.id, TIME, replyTo).also { user = it } }

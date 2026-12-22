@@ -487,10 +487,10 @@
     "agentInput.permissionMode.default": "harness setting",
     "agentInput.permissionMode.agyDefault": "agy sandbox",
     "agentInput.permissionMode.openclawInert": "not applied",
-    "agentInput.permissionMode.acceptEdits": "edits, no asking",
+    "agentInput.permissionMode.acceptEdits": "Edits without asking",
     "agentInput.permissionMode.plan": "plan first",
     "agentInput.permissionMode.dontAsk": "don't ask",
-    "agentInput.permissionMode.bypassPermissions": "never asks",
+    "agentInput.permissionMode.bypassPermissions": "Never asks for approval",
     "agentInput.permissionMode.badgeAcceptAllEdits": "accept all edits",
     "agentInput.permissionMode.badgeBypassAllPermissions": "yolo",
     "agentInput.permissionMode.badgePlanMode": "plan mode",
@@ -506,10 +506,10 @@
     "agentInput.codexPermissionMode.readOnly": "read-only",
     "agentInput.codexPermissionMode.safeYolo": "safe yolo",
     "agentInput.codexPermissionMode.yolo": "yolo",
-    "agentInput.codexPermissionMode.defaultDescription": "codex setting",
+    "agentInput.codexPermissionMode.defaultDescription": "Uses your Codex settings",
     "agentInput.codexPermissionMode.autoDescription": "asks when unsure",
     "agentInput.codexPermissionMode.readOnlyDescription": "no writes",
-    "agentInput.codexPermissionMode.safeYoloDescription": "sandboxed, can escalate",
+    "agentInput.codexPermissionMode.safeYoloDescription": "Runs in a sandbox and can request more access",
     "agentInput.codexPermissionMode.yoloDescription": "full access",
     "agentInput.codexPermissionMode.badgeReadOnly": "read-only",
     "agentInput.codexPermissionMode.badgeSafeYolo": "safe yolo",
@@ -744,7 +744,12 @@
     "files.reload": "Reload",
     "files.overwrite": "Overwrite",
     "diff.showMoreLines": {
-      "t": "Show ${count} more lines"
+      "p": "count",
+      "k": "plural",
+      "c": {
+        "one": "Show ${count} more line",
+        "other": "Show ${count} more lines"
+      }
     },
     "diff.tapToExpand": {
       "t": "${count} changed lines — tap to expand"
@@ -1180,6 +1185,16 @@
     },
     "newWork.botFailed": {
       "t": "The bot could not be started. ${reason} Your text and attachments are still here."
-    }
+    },
+    "computerStep.desktopButton": "Continue mobile onboarding",
+    "computerStep.switch": {
+      "t": "Switch to ${cloud} at the top, then click the rainbow ${desktopButton} button."
+    },
+    "cloudInvites.revoke": "Revoke",
+    "cloudInvites.revokeTitle": "Revoke this invite?",
+    "cloudInvites.revokeMessage": {
+      "t": "The invitation for ${email} will no longer work. You can send a new invitation later."
+    },
+    "cloudInvites.revokeLinkMessage": "This invitation link will no longer work. You can create a new link later."
   }
 }

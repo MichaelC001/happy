@@ -17,6 +17,9 @@ extension Strings {
             var secondary: String?
             /// What the secondary asks for.
             var secondaryAction: SetupStepAction
+            /// A second quiet word after the secondary while the step is open (Skip beside the AI step's
+            /// Other); it always skips. Nil: none.
+            var tertiary: String? = nil
             /// Under the title.
             var status: String
             /// The foot once the step is over.
@@ -68,8 +71,7 @@ extension Strings {
         /// The AI step's name for what it imported before the chat says more.
         static func importedResult(_ found: OnboardingGate.Found) -> String { L.native_setupSteps_importedResult + Self.found(found) }
 
-        /// The phone's own step done: the app is here, notifications on.
-        static var onThisPhone: String { L.native_setupSteps_onThisPhone }
+        static var appOnThisPhone: String { L.native_setupSteps_appOnThisPhone }
         /// The person's name saved.
         static func named(_ name: String) -> String { L.native_setupSteps_named(name: name) }
         /// Their name, asked over the chat.
@@ -80,19 +82,21 @@ extension Strings {
         static var nameFailed: String { L.native_setupSteps_nameFailed }
 
         static func words(_ card: SetupStepCard) -> Words {
-            let name: String, body: String, primary: String, busy: String, waiting: String, skippedResult: String
-            var other: (String, SetupStepAction)? = card.required ? nil : (skip, .skip)
+            var name: String, body: String, primary: String, busy: String, waiting: String, skippedResult: String
+            var also: String?
+            // Every card can be skipped, required or not, so its controls are the same from its first draw
+            // to its last: nothing waits on the server's gates to appear or go (Steve, 2026-12-21).
+            var other: (String, SetupStepAction)? = (skip, .skip)
             switch card.kind {
             case .computer:
-                // Its instructions are the agent's message's own (`ComputerSignIn.steps`): no title or
-                // body of its own, only its actions and what it came to.
-                name = ""
-                body = ""
-                primary = ComputerSignIn.scan
+                // A handoff to the computer: Continue on desktop opens the screen that says what to do there
+                // (`ComputerHandoffViewController`), as Happy Desktop's Continue on the phone does.
+                name = ComputerSignIn.handoffCardTitle
+                body = ComputerSignIn.handoffCardBody
+                primary = ComputerSignIn.handoffContinue
                 busy = L.native_setupSteps_words
                 waiting = L.native_setupSteps_words_2
                 skippedResult = skipped
-                if !card.required { other = (later, .skip) }
             case .inference:
                 name = L.native_setupSteps_words_3
                 // The provider the person named leads (Import where its sign-in was found, else
@@ -112,6 +116,7 @@ extension Strings {
                 }
                 skippedResult = L.native_setupSteps_words_9
                 other = (L.native_setupSteps_words_10, .more)
+                also = skip
             case .github:
                 name = "GitHub"
                 body = L.native_setupSteps_words_11
@@ -148,9 +153,17 @@ extension Strings {
                 waiting = L.native_setupSteps_words_37
                 skippedResult = L.native_setupSteps_words_38
             case .mobileApp:
-                // The app is on this phone already: what is left is its notifications.
+                // The app is on this phone, so the step is done here (`ClientStepHost`): what it came to, in its foot.
+                name = L.native_cloudOnboarding_step_mobileApp
+                body = ""
+                primary = ""
+                busy = ""
+                waiting = ""
+                skippedResult = L.native_setupSteps_words_55
+            case .notifications:
                 name = L.native_setupSteps_words_39
-                body = L.native_setupSteps_words_40
+                // The same words on every platform's card (Steve, 2026-12-21).
+                body = L.native_cloudOnboarding_notificationsBody
                 primary = L.native_setupSteps_words_41
                 busy = L.native_setupSteps_words_42
                 waiting = L.native_setupSteps_words_43
@@ -177,23 +190,39 @@ extension Strings {
                 waiting = L.native_setupSteps_words_54
                 skippedResult = L.native_setupSteps_words_55
             }
+            // The agent's own words over the app's, each where it wrote one (`offers_copy`). Never an amount:
+            // Add credit's price stays the server's, beside the agent's words for it.
+            var finished = done
+            if let custom = card.custom {
+                name = custom.title ?? name
+                body = custom.body ?? body
+                if !primary.isEmpty, let label = custom.primaryLabel {
+                    primary = card.kind == .payment ? card.price.map { label + " · " + CloudOnboarding.amountText($0) } ?? label : label
+                }
+                skippedResult = custom.skippedText ?? skippedResult
+                finished = custom.doneText ?? done
+                if let label = custom.skipLabel {
+                    if other?.1 == .skip { other = (label, .skip) }
+                    if also != nil { also = label }
+                }
+            }
             switch card.phase {
             case .pending:
                 return Words(title: name, body: body, primary: primary, busy: busy, secondary: other?.0, secondaryAction: other?.1 ?? .skip,
-                             status: card.required ? required : optional, result: "")
+                             tertiary: also, status: optional, result: "")
             case .waiting:
                 // Their part is done: the foot says what it waits on (only the computer's step waits, and it has no status line).
                 return Words(title: name, body: body, primary: primary, busy: busy, secondary: nil, secondaryAction: .skip, status: "", result: card.note ?? waiting + "…")
             case .working:
                 return Words(title: name, body: body, primary: primary, busy: busy, secondary: cancel, secondaryAction: .cancel, status: waiting, result: "")
             case .done(let label):
-                return Words(title: name, body: body, primary: primary, busy: busy, secondary: nil, secondaryAction: .skip, status: done, result: label.isEmpty ? done : label)
+                return Words(title: name, body: body, primary: primary, busy: busy, secondary: nil, secondaryAction: .skip, status: done, result: label.isEmpty ? finished : label)
             case .skipped:
                 return Words(title: name, body: body, primary: primary, busy: busy, secondary: nil, secondaryAction: .skip, status: skipped, result: skippedResult)
             case .continued:
                 // The earlier of two cards for one step: what it is, and where it went on.
                 return Words(title: name, body: body, primary: primary, busy: busy, secondary: nil, secondaryAction: .skip,
-                             status: card.required ? required : optional, result: continued)
+                             status: optional, result: continued)
             }
         }
     }

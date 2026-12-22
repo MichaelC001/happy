@@ -1101,11 +1101,15 @@ private fun YourServers(
                     when {
                         failure != null -> Unit
                         servers == null -> CircularProgressIndicator(color = ink, strokeWidth = 3.dp, modifier = Modifier.size(CloudServersSpec.loading))
-                        // One list, those in the app already first; one sign-in at a time on the phone, the others waiting for it.
+                        // One list, as iOS's: those needing onboarding first, then the account's private server, then those in
+                        // the app already; one sign-in at a time on the phone, the others waiting for it.
                         else -> Column(column, verticalArrangement = Arrangement.spacedBy(CloudServersSpec.rowGap)) {
-                            val (inApp, joinable) = servers.partition { it.origin in here }
-                            inApp.forEach { server -> ServerRow(server, joins[server.id] == CloudJoin.Joining, !opening, image, ink) { onOpenServer(server) } }
-                            joinable.forEach { server -> ServerRow(server, joins[server.id] == CloudJoin.Joining, !opening, image, ink) { onJoinServer(server) } }
+                            servers.sortedWith(compareBy({ !it.onboardingChatOpen }, { !it.isPrivate }, { it.origin !in here })).forEach { server ->
+                                val inApp = server.origin in here
+                                ServerRow(server, joins[server.id] == CloudJoin.Joining, !opening, image, ink) {
+                                    if (inApp) onOpenServer(server) else onJoinServer(server)
+                                }
+                            }
                         }
                     }
                 }
@@ -1252,13 +1256,13 @@ internal fun GetHelpMenu(ink: Color) {
  * [end]'s controls; Material's 64 tall, 16 in from the edges.
  */
 @Composable
-internal fun CloudBar(ink: Color, onBack: (() -> Unit)?, leadingClose: CloudAction? = null, end: (@Composable RowScope.() -> Unit)?) {
+internal fun CloudBar(ink: Color, onBack: (() -> Unit)?, leadingClose: CloudAction? = null, opaque: Boolean = false, end: (@Composable RowScope.() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().height(CloudServersSpec.barHeight).padding(horizontal = CloudServersSpec.barInset).testTag(HeaderTags.BAR),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingClose != null || onBack != null) {
-            Box(Modifier.glass(CircleShape)) {
+            Box(Modifier.glass(CircleShape, opaque)) {
                 if (leadingClose != null) {
                     // A close of its own name records itself; an unnamed one is the generic close.
                     val close = if (leadingClose.control != null) leadingClose.onClick else ({ com.slopus.happy.analytics.Analytics.control(com.slopus.happy.analytics.Control.Close); leadingClose.onClick() })
@@ -1294,12 +1298,12 @@ internal fun CloudBarMenu(menu: List<CloudAction>, ink: Color) {
     }
 }
 
-/** iOS's glass under a bar control: the theme's surface see-through, with a light edge. */
+/** iOS's glass under a bar control: the theme's surface see-through, with a light edge; [opaque] where words scroll under it. */
 @Composable
-internal fun Modifier.glass(shape: Shape): Modifier {
+internal fun Modifier.glass(shape: Shape, opaque: Boolean = false): Modifier {
     val colors = HappyTheme.colors
     return clip(shape)
-        .background(colors.surface.copy(alpha = CloudServersSpec.BAR_ALPHA))
+        .background(if (opaque) colors.surface else colors.surface.copy(alpha = CloudServersSpec.BAR_ALPHA))
         .border(hairline(), Color.White.copy(alpha = if (colors.dark) 0.12f else 0.6f), shape)
 }
 
@@ -1773,7 +1777,7 @@ internal fun ServerRow(
     image: suspend (String) -> ByteArray?,
     ink: Color,
     /** What a tap does, as TalkBack says it; null where the screen's own words say it (choosing one). */
-    clickLabel: String? = stringResource(R.string.cloud_server_open_label, server.title),
+    clickLabel: String? = stringResource(if (server.onboardingChatOpen) R.string.cloud_server_continue_label else R.string.cloud_server_open_label, rowTitle(server)),
     onOpen: () -> Unit,
 ) {
     val quiet = ink.copy(alpha = StartSpec.SECONDARY_ALPHA)
@@ -1799,11 +1803,24 @@ internal fun ServerRow(
         ServerAvatar(server, image, CloudServersSpec.rowPicture)
         Spacer(Modifier.width(CloudServersSpec.rowTextGap))
         Column(Modifier.weight(1f)) {
-            Text(server.title, style = CloudServersSpec.name, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("@${server.name}", style = CloudServersSpec.handle, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val title = rowTitle(server)
+            // As iOS's: a private server's generated handle means nothing to its person.
+            val subtitle = when {
+                server.onboardingChatOpen -> stringResource(R.string.cloud_server_onboarding_subtitle)
+                server.isPrivate -> stringResource(R.string.cloud_server_private_subtitle)
+                else -> "@${server.name}"
+            }
+            Text(title, style = CloudServersSpec.name, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = CloudServersSpec.handle, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(CloudServersSpec.rowTextGap))
-        Box(Modifier.width(CloudServersSpec.rowTrailing).testTag(CloudTags.join(server.name)), contentAlignment = Alignment.Center) {
+        // As iOS's: picking a server whose onboarding is open continues it, and its button says so.
+        if (server.onboardingChatOpen) {
+            RoundButton(
+                stringResource(R.string.common_continue), onOpen, Modifier.width(IntrinsicSize.Max).testTag(CloudTags.join(server.name)),
+                size = RoundButtonSize.Small, enabled = enabled || opening, loading = opening && spinning,
+            )
+        } else Box(Modifier.width(CloudServersSpec.rowTrailing).testTag(CloudTags.join(server.name)), contentAlignment = Alignment.Center) {
             if (opening && spinning) {
                 CircularProgressIndicator(color = quiet, strokeWidth = 2.dp, modifier = Modifier.requiredSize(CloudServersSpec.rowSpinner).testTag(CloudTags.BUSY))
             } else {
@@ -1811,6 +1828,13 @@ internal fun ServerRow(
             }
         }
     }
+}
+
+/** A server's name in [ServerRow], as iOS's: an open onboarding chat has no real name yet, a private server without one is Personal. */
+@Composable
+private fun rowTitle(server: CloudServer): String = when {
+    server.onboardingChatOpen -> stringResource(R.string.cloud_server_onboarding_title)
+    else -> server.shownTitle(stringResource(R.string.cloud_server_private_title))
 }
 
 /**

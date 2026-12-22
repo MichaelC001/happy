@@ -83,7 +83,7 @@ class OnboardingChatGateChangeTest {
         private val done = ChatItem("u1", ChatRole.User, "Paired Sam's MacBook Pro", null, "t", "a1", step = ChatStepResult("computer", skipped = false))
         private val next = ChatItem("a2", ChatRole.Agent, "Paired. What should your agents start on?", null, "t")
 
-        override suspend fun create(): CloudServer = SERVER
+        override suspend fun create(idempotencyKey: String): CloudServer = SERVER
 
         override suspend fun read(server: String, after: String?, wait: Int): OnboardingChat {
             reads += after to wait
@@ -119,6 +119,28 @@ class OnboardingChatGateChangeTest {
     private fun event(type: String) = AgentEvent(null, type, JsonObject(emptyMap()))
 
     private suspend fun until(what: () -> Boolean) = withTimeout(5_000) { while (!what()) delay(10) }
+
+    @Test fun aDelayedSkipDoesNotAnswerTheNextCard() = runBlocking {
+        val sent = CopyOnWriteArrayList<String>()
+        val api = object : OnboardingChatApi by WaitingChat() {
+            override suspend fun send(server: String, replyTo: String, message: ChatMessage): ChatAnswer {
+                sent += replyTo
+                awaitCancellation()
+            }
+            override suspend fun read(server: String, after: String?, wait: Int): OnboardingChat {
+                if (after != null) awaitCancellation()
+                return OnboardingChat(ChatStatus.Waiting, emptyList(), ChatInput.Step("computer"), SERVER, "c2", "a2")
+            }
+        }
+        val model = OnboardingChatModel(api, SERVER.id, answers)
+        val old = SetupStepCard("a1", "computer")
+        val delayed = { model.skip(old) }
+        launch(main) { model.show() }.join()
+        until { model.state.value.awaiting == "a2" }
+        launch(main) { delayed(); model.skip(SetupStepCard("a2", "plugins")) }.join()
+        launch(main) { model.hide() }.join()
+        assertEquals(emptyList<String>(), sent.toList())
+    }
 
     @Test fun theLinkRunsForTheOpenConnectionAndForOneWhoseChatIsOnScreen() {
         // As ever: the open connection, in front.

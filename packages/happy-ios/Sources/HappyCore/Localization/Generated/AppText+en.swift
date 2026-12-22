@@ -25,11 +25,11 @@ extension EnglishText {
     public var agentInput_codexPermissionMode_badgeSafeYolo: String { "safe yolo" }
     public var agentInput_codexPermissionMode_badgeYolo: String { "yolo" }
     public var agentInput_codexPermissionMode_default: String { "default permissions" }
-    public var agentInput_codexPermissionMode_defaultDescription: String { "codex setting" }
+    public var agentInput_codexPermissionMode_defaultDescription: String { "Uses your Codex settings" }
     public var agentInput_codexPermissionMode_readOnly: String { "read-only" }
     public var agentInput_codexPermissionMode_readOnlyDescription: String { "no writes" }
     public var agentInput_codexPermissionMode_safeYolo: String { "safe yolo" }
-    public var agentInput_codexPermissionMode_safeYoloDescription: String { "sandboxed, can escalate" }
+    public var agentInput_codexPermissionMode_safeYoloDescription: String { "Runs in a sandbox and can request more access" }
     public var agentInput_codexPermissionMode_title: String { "CODEX PERMISSION MODE" }
     public var agentInput_codexPermissionMode_yolo: String { "yolo" }
     public var agentInput_codexPermissionMode_yoloDescription: String { "full access" }
@@ -54,13 +54,13 @@ extension EnglishText {
     public var agentInput_model_configureInCli: String { "Configure models in CLI settings" }
     public var agentInput_model_title: String { "MODEL" }
     public var agentInput_noMachinesAvailable: String { "No machines" }
-    public var agentInput_permissionMode_acceptEdits: String { "edits, no asking" }
+    public var agentInput_permissionMode_acceptEdits: String { "Edits without asking" }
     public var agentInput_permissionMode_agyDefault: String { "agy sandbox" }
     public var agentInput_permissionMode_auto: String { "asks when unsure" }
     public var agentInput_permissionMode_badgeAcceptAllEdits: String { "accept all edits" }
     public var agentInput_permissionMode_badgeBypassAllPermissions: String { "yolo" }
     public var agentInput_permissionMode_badgePlanMode: String { "plan mode" }
-    public var agentInput_permissionMode_bypassPermissions: String { "never asks" }
+    public var agentInput_permissionMode_bypassPermissions: String { "Never asks for approval" }
     public var agentInput_permissionMode_default: String { "harness setting" }
     public var agentInput_permissionMode_dontAsk: String { "don't ask" }
     public var agentInput_permissionMode_openclawInert: String { "not applied" }
@@ -121,6 +121,12 @@ extension EnglishText {
     public var claude_permissions_yesAllowAllEdits: String { "Yes, allow all edits during this session" }
     public var claude_permissions_yesAllowEverything: String { "Yes, allow everything during this session" }
     public var claude_permissions_yesForTool: String { "Yes, don't ask again for this tool" }
+    public var cloudInvites_revoke: String { "Revoke" }
+    public var cloudInvites_revokeLinkMessage: String { "This invitation link will no longer work. You can create a new link later." }
+    public func cloudInvites_revokeMessage(email: String) -> String {
+        "The invitation for \(email) will no longer work. You can send a new invitation later."
+    }
+    public var cloudInvites_revokeTitle: String { "Revoke this invite?" }
     public var cloudSettings_loadFailed: String { "Couldn’t load this list" }
     public var cloudSettings_noSecrets: String { "No secrets to show" }
     public var cloudSettings_ownerAgent: String { "Agent" }
@@ -177,6 +183,10 @@ extension EnglishText {
     public var components_emptyMainScreen_runIt: String { "Run it" }
     public var components_emptyMainScreen_scanQrCode: String { "Scan the QR code" }
     public var components_emptyMainScreen_terminalAlternative: String { "Prefer the terminal? Set up Happy CLI" }
+    public var computerStep_desktopButton: String { "Continue mobile onboarding" }
+    public func computerStep_switch(cloud: String, desktopButton: String) -> String {
+        "Switch to \(cloud) at the top, then click the rainbow \(desktopButton) button."
+    }
     public var connect_enterSecretKey: String { "Please enter a secret key" }
     public var connect_enterUrlManually: String { "Enter URL manually" }
     public var connect_invalidSecretKey: String { "Invalid secret key. Please check and try again." }
@@ -190,7 +200,7 @@ extension EnglishText {
     public var diff_imageBefore: String { "Before" }
     public var diff_noChanges: String { "No changes" }
     public func diff_showMoreLines(count: Int) -> String {
-        "Show \(count) more lines"
+        Plural.shared(.oneOther, count, one: "Show \(count) more line", other: "Show \(count) more lines")
     }
     public func diff_tapToExpand(count: Int) -> String {
         "\(count) changed lines — tap to expand"
@@ -1108,8 +1118,12 @@ extension EnglishText {
     public var native_automations_title: String { "Automations" }
     public var native_automations_loading: String { "Loading automations…" }
     public var native_automations_empty: String { "No automations yet" }
-    public var native_automations_emptyDetail: String { "An automation is an agent that keeps working on its own, on a schedule or as things happen. Ask the Chief of Staff to set one up." }
-    public var native_automations_ask: String { "Ask the Chief of Staff" }
+    public func native_automations_emptyDetail(name: String) -> String {
+        "An automation is an agent that keeps working on its own, on a schedule or as things happen. Ask \(name) to set one up."
+    }
+    public func native_automations_ask(name: String) -> String {
+        "Ask \(name)"
+    }
     public var native_automations_ongoing: String { "Ongoing" }
     public var native_automations_blocked: String { "Blocked" }
     public var native_automations_paused: String { "Paused" }
@@ -1357,11 +1371,11 @@ extension EnglishText {
     public var native_genuiForm_check: String { "Check the marked fields" }
     public var native_genuiForm_required: String { "Required" }
     public var native_genuiForm_mustAccept: String { "Turn this on to go on" }
-    public func native_genuiForm_tooShort(count: String) -> String {
-        "At least \(count) characters"
+    public func native_genuiForm_tooShort(count: Int) -> String {
+        Plural.english(count, one: "At least \(TextNumber.format(count, "en")) character", other: "At least \(TextNumber.format(count, "en")) characters")
     }
-    public func native_genuiForm_tooLong(count: String) -> String {
-        "At most \(count) characters"
+    public func native_genuiForm_tooLong(count: Int) -> String {
+        Plural.english(count, one: "At most \(TextNumber.format(count, "en")) character", other: "At most \(TextNumber.format(count, "en")) characters")
     }
     public var native_genuiForm_email: String { "Enter an email address" }
     public var native_genuiForm_url: String { "Enter a web address" }
@@ -1740,7 +1754,9 @@ extension EnglishText {
     public var native_agents_readOnlyConversation: String { "You can read this conversation, but you don’t have permission to send messages." }
     public var native_agents_taskArchivedLocked: String { "This task is archived. Only its owner or a team owner can bring it back." }
     public var native_agents_taskBeingArchived: String { "Being archived…" }
-    public var native_agents_botRefusal: String { "The Chief of Staff can’t be archived, deleted or made a non-admin. You can still rename it or change its picture." }
+    public func native_agents_botRefusal(name: String) -> String {
+        "\(name) can’t be archived, deleted or made a non-admin. You can still rename it or change its picture."
+    }
     public var native_agents_botRefusal_2: String { "This is the last admin bot, so it has to stay an admin. Make another bot an admin first." }
     public var native_agents_archiveSubtask: String { "Archive subtask" }
     public var native_agents_deleteSection: String { "Delete section" }
@@ -1894,7 +1910,6 @@ extension EnglishText {
     public var native_agents_nothingFound: String { "Nothing found" }
     public var native_agents_qrCode: String { "QR Code" }
     public var native_agents_qrText: String { "Scan a Happy Agent pairing code, or a Happy CLI code from the terminal or another device." }
-    public var native_agents_scanQRCode: String { "Scan QR Code" }
     public var native_agents_enterLink: String { "Enter link manually" }
     public var native_agents_model: String { "Model" }
     public var native_agents_permission: String { "Permission" }
@@ -2184,7 +2199,7 @@ extension EnglishText {
     public func native_agentVoice_minutes(minutes: Int) -> String {
         "\(TextNumber.format(minutes, "en")) min"
     }
-    public var native_agentVoice_back: String { "More from" }
+    public var native_agentVoice_back: String { "More minutes available" }
     public var native_agentVoice_about: String { "Voice uses ElevenLabs to help you talk to your agents. The microphone is on only during a call." }
     public func native_agentVoice_subscribe(voiceHours: String) -> String {
         "Get \(voiceHours) hrs of voice"
@@ -2591,6 +2606,11 @@ extension EnglishText {
         "Signed in as \(email)"
     }
     public var native_cloudConnect_signedIn: String { "Signed in to Happy Cloud" }
+    public var native_cloudConnect_privateServerTitle: String { "Personal" }
+    public var native_cloudConnect_privateServerSubtitle: String { "Private · only you" }
+    public func native_cloudConnect_continueSetup(name: String) -> String {
+        "Continue setting up \(name)"
+    }
     public var native_cloudConnect_useAnotherAccount: String { "Use another account" }
     public var native_cloudConnect_join: String { "Join" }
     public var native_cloudConnect_joined: String { "Joined" }
@@ -2698,9 +2718,10 @@ extension EnglishText {
     public func native_cloudOnboardingChat_useTheme(name: String) -> String {
         "Use \(name)"
     }
+    public var native_cloudOnboardingChat_continueAction: String { "Continue" }
     public var native_cloudOnboardingChat_tryAgain: String { "Try again" }
     public var native_cloudOnboardingChat_listedTitle: String { "New server" }
-    public var native_cloudOnboardingChat_listedSubtitle: String { "Finish setting it up" }
+    public var native_cloudOnboardingChat_listedSubtitle: String { "Needs onboarding" }
     public var native_cloudOnboardingChat_reconnecting: String { "Reconnecting…" }
     public var native_cloudOnboardingChat_notJoined: String { "Couldn’t connect to your server for this step. Trying again…" }
     public var native_cloudOnboardingChat_stalled: String { "This is taking longer than it should." }
@@ -2853,13 +2874,17 @@ extension EnglishText {
     public var native_cloudOnboarding_openSettings: String { "Open Settings" }
     public var native_cloudOnboarding_notificationsUnsupported: String { "This build of Happy can’t get this server’s notifications. Get Happy from the App Store." }
     public var native_cloudOnboarding_notificationsFailed: String { "Couldn’t turn on notifications. Try again." }
-    public var native_cloudOnboarding_chiefTitle: String { "Meet your Chief of Staff" }
+    public func native_cloudOnboarding_chiefTitle(name: String) -> String {
+        "Meet \(name)"
+    }
     public var native_cloudOnboarding_chiefBody: String { "Your personal agent." }
     public var native_cloudOnboarding_chiefPoints: String { "Gets to know you and how you work" }
     public var native_cloudOnboarding_chiefPoints_2: String { "Sets up repos, computers and tools" }
     public var native_cloudOnboarding_chiefPoints_3: String { "Hands bigger jobs to other agents" }
     public var native_cloudOnboarding_chiefStart: String { "Start" }
-    public var native_cloudOnboarding_chiefStartFailed: String { "Couldn’t start your Chief of Staff. Try again." }
+    public func native_cloudOnboarding_chiefStartFailed(name: String) -> String {
+        "Couldn’t start \(name). Try again."
+    }
     public var native_cloudOnboarding_cardTitle: String { "Add a card" }
     public var native_cloudOnboarding_cardBody: String { "With a card on file, adding credit later takes one step. You won’t be charged now." }
     public var native_cloudOnboarding_text: String { "AI for your agents" }
@@ -2878,10 +2903,10 @@ extension EnglishText {
         Plural.english(days, one: ", valid for \(TextNumber.format(days, "en")) day", other: ", valid for \(TextNumber.format(days, "en")) days")
     }
     public func native_cloudOnboarding_cardBonus(amount: String) -> String {
-        "Get \(amount) free credit"
+        "Get \(amount) in free credit"
     }
     public func native_cloudOnboarding_cardBonus_2(valid: String) -> String {
-        "Add a card to claim\(valid). You won’t be charged now."
+        "Add a card to claim your credit\(valid). You won’t be charged now."
     }
     public var native_cloudOnboarding_addCard: String { "Add card" }
     public var native_cloudOnboarding_cardWaiting: String { "Finish in your browser. This page moves on by itself." }
@@ -2919,6 +2944,7 @@ extension EnglishText {
     public var native_cloudOnboarding_step_computer: String { "Computer" }
     public var native_cloudOnboarding_step_teammates: String { "Team" }
     public var native_cloudOnboarding_step_mobileApp: String { "Phone" }
+    public var native_cloudOnboarding_step_notifications: String { "Notifications" }
     public var native_cloudOnboarding_step_paymentMethod: String { "Payment" }
     public var native_cloudOnboarding_step_payment: String { "Credit" }
     public var native_cloudOnboarding_step_setup: String { "Setup" }
@@ -3046,7 +3072,7 @@ extension EnglishText {
     }
     public var native_computerSignIn_failed_alreadyApproved: String { "This computer was already signed in by another device." }
     public func native_computerSignIn_failed_forbidden(server: String) -> String {
-        "Your account on \(server) isn’t allowed to sign in computers. Ask an owner of the server."
+        "Your account on \(server) can’t authorize a computer to sign in. Ask a server owner for help."
     }
     public var native_computerSignIn_failed_ineligible: String { "This phone’s sign-in came from another device, so it can’t sign in other devices. Sign in on your computer directly." }
     public var native_computerSignIn_stepTitle: String { "Continue on your computer" }
@@ -3058,11 +3084,9 @@ extension EnglishText {
         "\(server) You’ll set up AI on your computer."
     }
     public var native_computerSignIn_text: String { "Download Happy from happy.engineering on your computer and open it." }
-    public var native_computerSignIn_text_2: String { "Switch to Happy Cloud at the top, then click the rainbow Continue mobile onboarding button." }
-    public var native_computerSignIn_text_3: String { "Tap the rainbow Scan QR code button below and scan the code your computer shows." }
-    public var native_computerSignIn_stepControls: String { "Continue mobile onboarding" }
-    public var native_computerSignIn_stepControls_2: String { "Scan QR code" }
-    public var native_computerSignIn_scan: String { "Scan QR code" }
+    public func native_computerSignIn_text_3(scan: String) -> String {
+        "Tap the rainbow \(scan) button below and scan the code your computer shows."
+    }
     public var native_computerSignIn_notASignInCode: String { "That isn’t your computer’s sign-in code. Scan the QR code Happy shows on your computer." }
     public var native_compute_platforms: String { "Windows (PowerShell)" }
     public var native_connection_title: String { "Connection" }
@@ -3192,7 +3216,7 @@ extension EnglishText {
     public var native_detail_activityStatus_5: String { "working" }
     public var native_detail_terminalRunning: String { "running" }
     public func native_detail_tokenCount(count: String) -> String {
-        "\(count) tokens"
+        "Tokens: \(count)"
     }
     public var native_devices_title: String { "Devices" }
     public var native_devices_footer: String { "Every device signed in to your Happy account, the most recently used first." }
@@ -3674,7 +3698,6 @@ extension EnglishText {
     public func native_invites_pendingCount(count: Int) -> String {
         "\(TextNumber.format(count, "en")) pending"
     }
-    public var native_invites_revokeAction: String { "Revoke" }
     public var native_invites_pending: String { "Pending" }
     public var native_invites_past: String { "Past" }
     public var native_invites_none: String { "No invites yet" }
@@ -3684,10 +3707,6 @@ extension EnglishText {
     public var native_invites_inviteLink: String { "Invite link" }
     public var native_invites_resend: String { "Resend Email" }
     public var native_invites_revoke: String { "Revoke Invite" }
-    public var native_invites_revokeTitle: String { "Revoke this invite?" }
-    public func native_invites_revokeMessage(email: String) -> String {
-        "\(email) stops working. You can invite them again later."
-    }
     public var native_invites_notSent: String { "Not sent" }
     public var native_invites_notRevoked: String { "Not revoked" }
     public var native_invites_noEmail: String { "This server can’t send email yet. Share an invite link instead." }
@@ -3898,11 +3917,8 @@ extension EnglishText {
     public var native_monitor_noMatches: String { "No matching processes" }
     public var native_monitor_noProcesses: String { "No processes reported" }
     public var native_monitor_lastSample: String { "Last sample" }
-    public func native_monitor_processes_2(total: String) -> String {
-        "\(total) processes"
-    }
-    public func native_monitor_processes_3(processes: String, count: String) -> String {
-        "\(processes) · \(count) threads"
+    public func native_monitor_processes_2(total: Int) -> String {
+        Plural.english(total, one: "\(TextNumber.format(total, "en")) process", other: "\(TextNumber.format(total, "en")) processes")
     }
     public var native_monitor_column_name: String { "Name" }
     public var native_monitor_column_user: String { "User" }
@@ -3915,8 +3931,8 @@ extension EnglishText {
     public func native_monitor_shown(count: Int, total: Int) -> String {
         "\(TextNumber.format(count, "en")) of \(TextNumber.format(total, "en")) sampled · Top CPU and memory consumers · CPU is a share of the whole machine · Order updates every 5s"
     }
-    public func native_monitor_activity(value: String) -> String {
-        "\(value) seconds of activity"
+    public func native_monitor_activity(value: Int) -> String {
+        Plural.english(value, one: "\(TextNumber.format(value, "en")) second of activity", other: "\(TextNumber.format(value, "en")) seconds of activity")
     }
     public var native_monitor_activity_2: String { "Collecting activity history" }
     public var native_monitor_sampled: String { "Waiting for the first sample" }
@@ -3957,7 +3973,7 @@ extension EnglishText {
     public var native_offer_failedTitle: String { "Purchase failed" }
     public var native_offer_failedMessage: String { "The App Store couldn’t complete it. Please try again." }
     public var native_offer_unconfirmedTitle: String { "Purchase received" }
-    public var native_offer_unconfirmedMessage: String { "We couldn’t confirm it yet. It’s tried again next time you open Happy." }
+    public var native_offer_unconfirmedMessage: String { "We couldn’t confirm your purchase yet. We’ll check again the next time you open Happy." }
     public var native_offer_restoredTitle: String { "Purchases restored" }
     public var native_offer_nothingTitle: String { "Nothing to restore" }
     public var native_offer_nothingMessage: String { "No subscription was found for this Apple Account." }
@@ -4467,7 +4483,7 @@ extension EnglishText {
     public var native_plugins_connected: String { "Connected" }
     public var native_plugins_howToGet: String { "How to get it" }
     public func native_plugins_groupsOn(on: Int, total: Int) -> String {
-        "\(TextNumber.format(on, "en")) of \(TextNumber.format(total, "en")) groups on"
+        "Groups enabled: \(TextNumber.format(on, "en")) of \(TextNumber.format(total, "en"))"
     }
     public var native_plugins_groupsFailed: String { "Couldn’t change what agents may do" }
     public var native_plugins_groupsNeedSetup: String { "Connect first, then choose what agents may do." }
@@ -4887,7 +4903,7 @@ extension EnglishText {
         "Sign out of \(name)? Its data is removed from this phone. Make sure you have backed up its secret key!"
     }
     public func native_accountSwitcher_signOutMadeForComputer(name: String) -> String {
-        "Sign out of \(name)? Its key is only on this phone, so once you sign out no phone can open this account again."
+        "Sign out of \(name)? This phone holds the only account key. If you sign out, you won’t be able to open this account again on any phone."
     }
     public var native_accountSwitcher_switchFailed: String { "Couldn’t switch accounts. Try again." }
     public var native_accountSwitcher_signOutFailed: String { "Couldn’t sign out of that account. Try again." }
@@ -4939,6 +4955,8 @@ extension EnglishText {
     public var native_setupSteps_checking: String { "Checking " }
     public var native_setupSteps_importedResult: String { "Imported " }
     public var native_setupSteps_onThisPhone: String { "Notifications on for this iPhone" }
+    public var native_setupSteps_appOnThisPhone: String { "Happy is on this iPhone" }
+    public var native_setupSteps_notificationsBody: String { "Turn on notifications to know when an agent finishes or needs you." }
     public func native_setupSteps_named(name: String) -> String {
         "Saved your name, \(name)"
     }
@@ -4996,8 +5014,7 @@ extension EnglishText {
     public var native_setupSteps_words_37: String { "Saving" }
     public var native_setupSteps_words_38: String { "Add it later in Settings." }
     public var native_setupSteps_words_39: String { "Notifications" }
-    public var native_setupSteps_words_40: String { "Happy is on this iPhone. Turn on notifications to know when an agent finishes or needs you." }
-    public var native_setupSteps_words_41: String { "Turn on notifications" }
+    public var native_setupSteps_words_41: String { "Turn on mobile notifications" }
     public var native_setupSteps_words_42: String { "Turning on" }
     public var native_setupSteps_words_43: String { "Turning on" }
     public var native_setupSteps_words_44: String { "Turn them on later in Settings." }
@@ -5677,7 +5694,6 @@ extension EnglishText {
         "Space · Open v\(TextNumber.format(number, "en"))"
     }
     public var native_cloudConnect_inviteEmailMismatchUnknown: String { "This invite was sent to another email address. Sign in with that email to join." }
-    public var native_invites_revokeLinkMessage: String { "The link stops working. You can invite them again later." }
     public func native_teams_peopleCount(count: Int) -> String {
         Plural.english(count, one: "\(TextNumber.format(count, "en")) person", other: "\(TextNumber.format(count, "en")) people")
     }
@@ -5865,18 +5881,14 @@ extension EnglishText {
     public var native_agentDefaults_auto: String { "Auto" }
     public var native_agentDefaults_asksWhenUnsure: String { "asks when unsure" }
     public var native_agentDefaults_edits: String { "Edits" }
-    public var native_agentDefaults_editsNoAsking: String { "edits, no asking" }
     public var native_agentDefaults_plan: String { "Plan" }
     public var native_agentDefaults_planFirst: String { "plan first" }
-    public var native_agentDefaults_neverAsks: String { "never asks" }
     public var native_agentDefaults_default: String { "Default" }
     public var native_agentDefaults_harnessSetting: String { "harness setting" }
     public var native_agentDefaults_workspace: String { "Workspace" }
-    public var native_agentDefaults_sandboxedCanEscalate: String { "sandboxed, can escalate" }
     public var native_agentDefaults_read: String { "Read" }
     public var native_agentDefaults_noWrites: String { "no writes" }
     public var native_agentDefaults_fullAccess: String { "full access" }
-    public var native_agentDefaults_codexSetting: String { "codex setting" }
     public var native_agentDefaults_notApplied: String { "not applied" }
     public var native_agentDefaults_agySandbox: String { "agy sandbox" }
     public var native_agentDefaults_mostCapable: String { "most capable" }
@@ -6363,6 +6375,7 @@ extension EnglishText {
         "Happy (for \(names)) is thinking…"
     }
     public var native_sidebarArrangement_pinAsAvatar: String { "Pin as large avatar" }
+    public var native_sidebarArrangement_separate: String { "Separate tabs" }
     public var native_sidebarArrangement_addAvatars: String { "Add large bot avatars" }
     public var native_newTab_start: String { "Start" }
     public var native_newTab_thread: String { "Thread" }
@@ -6399,11 +6412,17 @@ extension EnglishText {
     public var native_newTab_notAvailable: String { "Not available on this server" }
     public var native_newTab_picturesInThreads: String { "Pictures go in a thread for now. Remove them to send here, or pick Thread." }
     public var native_newTab_sendFailed: String { "Couldn’t send" }
-    public var native_botAsks_picture: String { "Ask Chief of Staff for a new picture" }
-    public var native_botAsks_rename: String { "Ask Chief of Staff to rename" }
+    public func native_botAsks_picture(name: String) -> String {
+        "Ask \(name) for a new picture"
+    }
+    public func native_botAsks_rename(name: String) -> String {
+        "Ask \(name) to rename"
+    }
     public var native_widgets_title: String { "Widgets" }
     public var native_widgets_create: String { "Create a widget" }
-    public var native_widgets_createDetail: String { "Ask your Chief of Staff to make a widget: a live card for anything you want to keep an eye on" }
+    public func native_widgets_createDetail(name: String) -> String {
+        "Ask \(name) to make a widget: a live card for anything you want to keep an eye on"
+    }
     public var native_widgets_addToSidebar: String { "Add to sidebar" }
     public var native_widgets_removeFromSidebar: String { "Remove from sidebar" }
     public var native_widgets_delete: String { "Delete" }
@@ -6480,4 +6499,10 @@ extension EnglishText {
     public var native_newTab_handbookDetail: String { "Read how work is done here" }
     public var native_newTab_memoryDetail: String { "See what your team remembers" }
     public var native_newTab_filesDetail: String { "Browse your team’s vaults" }
+    public var native_computerHandoff_cardTitle: String { "Get Happy on your computer" }
+    public var native_computerHandoff_cardBody: String { "Let agents work on your files and apps, right from your computer." }
+    public var native_computerHandoff_continue: String { "Continue on desktop" }
+    public var native_computerHandoff_screenTitle: String { "Continue on your computer" }
+    public var native_computerHandoff_waitingTitle: String { "Continuing on your computer" }
+    public var native_computerHandoff_waitingBody: String { "Finish setup on your computer. This screen moves on by itself once it's done." }
 }

@@ -56,12 +56,12 @@ final class TranslationCatalogTests: XCTestCase {
                 checked += 1
             }
         }
-        XCTAssertEqual(checked, 11674)
+        XCTAssertEqual(checked, 11700)
     }
 
     func testEveryCatalogHasEnglishsKeys() {
         let english = Set(TranslationCatalog.english.keys)
-        XCTAssertEqual(english.filter { !$0.hasPrefix("native.") }.count, 922)
+        XCTAssertEqual(english.filter { !$0.hasPrefix("native.") }.count, 928)
         for language in AppLanguage.supported.map(\.code) {
             XCTAssertEqual(Set(TranslationCatalog.catalog(for: language).keys), english, language)
         }
@@ -90,6 +90,24 @@ final class TranslationCatalogTests: XCTestCase {
         XCTAssertEqual(TranslationCatalog.catalog(for: "sv").language, "en")
         XCTAssertEqual(TranslationCatalog.catalog(for: "ru")("no.such.key"), "no.such.key")
         XCTAssertTrue(TranslationCatalog.catalog(for: "en") === TranslationCatalog.english, "decoded once")
+    }
+
+    func testCountedMessagesUseTheNumberOfTheThingBeingNamed() {
+        let en = TranslationCatalog.english
+        XCTAssertEqual(en("native.genuiForm.tooLong", ["count": 1]), "At most 1 character")
+        XCTAssertEqual(en("native.monitor.activity", ["value": 1]), "1 second of activity")
+        let ru = TranslationCatalog.catalog(for: "ru")
+        XCTAssertEqual(ru("native.monitor.processes_2", ["total": 21]), "21 процесс")
+        XCTAssertEqual(ru("native.monitor.processes_2", ["total": 22]), "22 процесса")
+        XCTAssertEqual(ru("native.agentVoice.minutesLeft", ["minutes": 21]), "Осталась 21 мин")
+        let pl = TranslationCatalog.catalog(for: "pl")
+        XCTAssertEqual(pl("native.agentVoice.minutesLeft", ["minutes": 21]), "Zostało 21 min")
+        XCTAssertEqual(pl("native.agentVoice.minutesLeft", ["minutes": 22]), "Zostały 22 min")
+        let fr = TranslationCatalog.catalog(for: "fr")
+        XCTAssertEqual(fr("native.compute.agents", ["count": 1, "total": 4]), "Agents : 1 sur 4")
+        XCTAssertTrue(fr("native.monitor.shown", ["count": 1, "total": 4]).hasPrefix("Échantillon : 1 sur 4"))
+        let zh = TranslationCatalog.catalog(for: "zh-Hans")
+        XCTAssertEqual(zh("native.chat.typing", ["names": "李", "names2": "2"]), "李和另外 2 人正在输入…")
     }
 
     func testRussianCountsBeyondItsRule() {

@@ -2,8 +2,14 @@
   "native.automations.title": "Automations",
   "native.automations.loading": "Loading automations…",
   "native.automations.empty": "No automations yet",
-  "native.automations.emptyDetail": "An automation is an agent that keeps working on its own, on a schedule or as things happen. Ask the Chief of Staff to set one up.",
-  "native.automations.ask": "Ask the Chief of Staff",
+  "native.automations.emptyDetail": {
+    "t": "An automation is an agent that keeps working on its own, on a schedule or as things happen. Ask ${name} to set one up.",
+    "note": "Under the empty Automations list. name is the Chief of Staff bot’s own name on this server (such as “Happy”), else the words for “Chief of Staff”. It can’t be inflected; choose a wording that works with any name in its base form."
+  },
+  "native.automations.ask": {
+    "t": "Ask ${name}",
+    "note": "The empty Automations list’s one action: opens the Chief of Staff’s conversation with the ask typed in. name is the Chief of Staff bot’s own name on this server (such as “Happy”), else the words for “Chief of Staff”. It can’t be inflected; choose a wording that works with any name in its base form."
+  },
   "native.automations.ongoing": "Ongoing",
   "native.automations.blocked": "Blocked",
   "native.automations.paused": "Paused",
@@ -287,8 +293,22 @@
   "native.genuiForm.check": "Check the marked fields",
   "native.genuiForm.required": "Required",
   "native.genuiForm.mustAccept": "Turn this on to go on",
-  "native.genuiForm.tooShort": "At least ${count} characters",
-  "native.genuiForm.tooLong": "At most ${count} characters",
+  "native.genuiForm.tooShort": {
+    "params": {
+      "count": "Int"
+    },
+    "plural": "count",
+    "one": "At least ${count} character",
+    "other": "At least ${count} characters"
+  },
+  "native.genuiForm.tooLong": {
+    "params": {
+      "count": "Int"
+    },
+    "plural": "count",
+    "one": "At most ${count} character",
+    "other": "At most ${count} characters"
+  },
   "native.genuiForm.email": "Enter an email address",
   "native.genuiForm.url": "Enter a web address",
   "native.genuiForm.number": "Enter a number",
@@ -685,8 +705,8 @@
     "note": "restore (`TaskAccess.locked`). In the composer's place while a task's agent cleans up before its archive (`TaskAccess.archiving`); it is brought back once that ends."
   },
   "native.agents.botRefusal": {
-    "t": "The Chief of Staff can’t be archived, deleted or made a non-admin. You can still rename it or change its picture.",
-    "note": "A Happy Cloud server's refusals to take a bot away (`409 system_bot_protected`, `409 last_admin_bot`), plainly; nil for any other error."
+    "t": "${name} can’t be archived, deleted or made a non-admin. You can still rename it or change its picture.",
+    "note": "A Happy Cloud server’s refusal to take its Chief of Staff away (`409 system_bot_protected`). name is the Chief of Staff bot’s own name on this server (such as “Happy”), else the words for “Chief of Staff”. It can’t be inflected; choose a wording that works with any name in its base form."
   },
   "native.agents.botRefusal_2": {
     "t": "This is the last admin bot, so it has to stay an admin. Make another bot an admin first.",
@@ -1072,7 +1092,6 @@
   },
   "native.agents.qrCode": "QR Code",
   "native.agents.qrText": "Scan a Happy Agent pairing code, or a Happy CLI code from the terminal or another device.",
-  "native.agents.scanQRCode": "Scan QR Code",
   "native.agents.enterLink": "Enter link manually",
   "native.agents.model": "Model",
   "native.agents.permission": {
@@ -1586,7 +1605,7 @@
       "minutes": "Int"
     }
   },
-  "native.agentVoice.back": "More from",
+  "native.agentVoice.back": "More minutes available",
   "native.agentVoice.about": "Voice uses ElevenLabs to help you talk to your agents. The microphone is on only during a call.",
   "native.agentVoice.subscribe": "Get ${voiceHours} hrs of voice",
   "native.agentVoice.perMonth": "${price}/month",
@@ -2407,6 +2426,18 @@
     "t": "Signed in to Happy Cloud",
     "note": "The list's way to an invite on the phone: its code scanned, or its link pasted. The ⋯ menu's title over Use another account."
   },
+  "native.cloudConnect.privateServerTitle": {
+    "t": "Personal",
+    "note": "Your servers: the account's private server, its alone, when it has no name of its own."
+  },
+  "native.cloudConnect.privateServerSubtitle": {
+    "t": "Private · only you",
+    "note": "Your servers: under the account's private server's name, in place of its generated @handle."
+  },
+  "native.cloudConnect.continueSetup": {
+    "t": "Continue setting up ${name}",
+    "note": "Your servers: a server whose onboarding is still open, to VoiceOver; its button says Continue."
+  },
   "native.cloudConnect.useAnotherAccount": {
     "t": "Use another account",
     "note": "The list's way to an invite on the phone: its code scanned, or its link pasted. The ⋯ menu's title over Use another account."
@@ -2680,6 +2711,10 @@
     "t": "Use ${name}",
     "note": "The typing indicator, to VoiceOver. The theme picker's pill, naming the look tried."
   },
+  "native.cloudOnboardingChat.continueAction": {
+    "t": "Continue",
+    "note": "Under options that are ticked several at a time: sends those ticked."
+  },
   "native.cloudOnboardingChat.tryAgain": {
     "t": "Try again",
     "note": "The typing indicator, to VoiceOver. The theme picker's pill, naming the look tried."
@@ -2689,7 +2724,7 @@
     "note": "The typing indicator, to VoiceOver. The theme picker's pill, naming the look tried. A server in Your servers whose chat is still open."
   },
   "native.cloudOnboardingChat.listedSubtitle": {
-    "t": "Finish setting it up",
+    "t": "Needs onboarding",
     "note": "The typing indicator, to VoiceOver. The theme picker's pill, naming the look tried. A server in Your servers whose chat is still open."
   },
   "native.cloudOnboardingChat.reconnecting": {
@@ -3003,36 +3038,36 @@
   },
   "native.cloudOnboarding.notificationsFailed": "Couldn’t turn on notifications. Try again.",
   "native.cloudOnboarding.chiefTitle": {
-    "t": "Meet your Chief of Staff",
-    "note": "The walk's last page, for everyone: who the Chief of Staff is. Its Start sends it its first prompt, then opens its conversation. Never the bot's own name (Steve, 2026-12-16)."
+    "t": "Meet ${name}",
+    "note": "The walk's last page, for everyone: who the Chief of Staff is. Its Start sends it its first prompt, then opens its conversation. Onboarding uses the Chief of Staff’s own name (Steve, 2026-12-21). name is the Chief of Staff bot’s own name on this server (such as “Happy”), else the words for “Chief of Staff”. It can’t be inflected; choose a wording that works with any name in its base form."
   },
   "native.cloudOnboarding.chiefBody": {
     "t": "Your personal agent.",
-    "note": "The walk's last page, for everyone: who the Chief of Staff is. Its Start sends it its first prompt, then opens its conversation. Never the bot's own name (Steve, 2026-12-16)."
+    "note": "The walk's last page, for everyone: who the Chief of Staff is. Its Start sends it its first prompt, then opens its conversation. Onboarding uses the Chief of Staff’s own name (Steve, 2026-12-21)."
   },
   "native.cloudOnboarding.chiefPoints": {
     "t": "Gets to know you and how you work",
-    "note": "Its Start sends it its first prompt, then opens its conversation. Never the bot's own name (Steve, 2026-12-16). What it does, a line each, beside its icon (`chiefPointIcons`)."
+    "note": "Its Start sends it its first prompt, then opens its conversation. Onboarding uses the Chief of Staff’s own name (Steve, 2026-12-21). What it does, a line each, beside its icon (`chiefPointIcons`)."
   },
   "native.cloudOnboarding.chiefPoints_2": {
     "t": "Sets up repos, computers and tools",
-    "note": "Its Start sends it its first prompt, then opens its conversation. Never the bot's own name (Steve, 2026-12-16). What it does, a line each, beside its icon (`chiefPointIcons`)."
+    "note": "Its Start sends it its first prompt, then opens its conversation. Onboarding uses the Chief of Staff’s own name (Steve, 2026-12-21). What it does, a line each, beside its icon (`chiefPointIcons`)."
   },
   "native.cloudOnboarding.chiefPoints_3": {
     "t": "Hands bigger jobs to other agents",
-    "note": "Its Start sends it its first prompt, then opens its conversation. Never the bot's own name (Steve, 2026-12-16). What it does, a line each, beside its icon (`chiefPointIcons`)."
+    "note": "Its Start sends it its first prompt, then opens its conversation. Onboarding uses the Chief of Staff’s own name (Steve, 2026-12-21). What it does, a line each, beside its icon (`chiefPointIcons`)."
   },
   "native.cloudOnboarding.chiefStart": {
     "t": "Start",
-    "note": "Its Start sends it its first prompt, then opens its conversation. Never the bot's own name (Steve, 2026-12-16). What it does, a line each, beside its icon (`chiefPointIcons`)."
+    "note": "Its Start sends it its first prompt, then opens its conversation. Onboarding uses the Chief of Staff’s own name (Steve, 2026-12-21). What it does, a line each, beside its icon (`chiefPointIcons`)."
   },
   "native.cloudOnboarding.chiefStartFailed": {
-    "t": "Couldn’t start your Chief of Staff. Try again.",
-    "note": "Its Start sends it its first prompt, then opens its conversation. Never the bot's own name (Steve, 2026-12-16). What it does, a line each, beside its icon (`chiefPointIcons`)."
+    "t": "Couldn’t start ${name}. Try again.",
+    "note": "Its Start sends it its first prompt, then opens its conversation. Onboarding uses the Chief of Staff’s own name (Steve, 2026-12-21). What it does, a line each, beside its icon (`chiefPointIcons`). name is the Chief of Staff bot’s own name on this server (such as “Happy”), else the words for “Chief of Staff”. It can’t be inflected; choose a wording that works with any name in its base form."
   },
   "native.cloudOnboarding.cardTitle": {
     "t": "Add a card",
-    "note": "Never the bot's own name (Steve, 2026-12-16). What it does, a line each, beside its icon (`chiefPointIcons`). Add a card (`paymentMethod`): Stripe's page in the browser."
+    "note": "Onboarding uses the Chief of Staff’s own name (Steve, 2026-12-21). What it does, a line each, beside its icon (`chiefPointIcons`). Add a card (`paymentMethod`): Stripe's page in the browser."
   },
   "native.cloudOnboarding.cardBody": {
     "t": "With a card on file, adding credit later takes one step. You won’t be charged now.",
@@ -3084,11 +3119,11 @@
     "note": "Follows the credit amount: Get $5 free credit, valid for 30 days."
   },
   "native.cloudOnboarding.cardBonus": {
-    "t": "Get ${amount} free credit",
+    "t": "Get ${amount} in free credit",
     "note": "Use the available reward's amount and expiry, not the server headline."
   },
   "native.cloudOnboarding.cardBonus_2": {
-    "t": "Add a card to claim${valid}. You won’t be charged now.",
+    "t": "Add a card to claim your credit${valid}. You won’t be charged now.",
     "note": "Use the available reward's amount and expiry, not the server headline."
   },
   "native.cloudOnboarding.addCard": "Add card",
@@ -3178,6 +3213,10 @@
   },
   "native.cloudOnboarding.step.mobileApp": {
     "t": "Phone",
+    "note": "A gate, as desktop's step bar names it."
+  },
+  "native.cloudOnboarding.step.notifications": {
+    "t": "Notifications",
     "note": "A gate, as desktop's step bar names it."
   },
   "native.cloudOnboarding.step.paymentMethod": {
@@ -3499,7 +3538,7 @@
     "note": "The computer and what it runs, as its request names them."
   },
   "native.computerSignIn.failed.forbidden": {
-    "t": "Your account on ${server} isn’t allowed to sign in computers. Ask an owner of the server.",
+    "t": "Your account on ${server} can’t authorize a computer to sign in. Ask a server owner for help.",
     "note": "The computer and what it runs, as its request names them."
   },
   "native.computerSignIn.failed.ineligible": {
@@ -3523,25 +3562,9 @@
     "t": "Download Happy from happy.engineering on your computer and open it.",
     "note": "labels them (its welcome's Happy Cloud toggle and rainbow Continue mobile onboarding) and this step's own rainbow Scan QR code; each of `stepControls` is drawn bold where it appears."
   },
-  "native.computerSignIn.text_2": {
-    "t": "Switch to Happy Cloud at the top, then click the rainbow Continue mobile onboarding button.",
-    "note": "labels them (its welcome's Happy Cloud toggle and rainbow Continue mobile onboarding) and this step's own rainbow Scan QR code; each of `stepControls` is drawn bold where it appears."
-  },
   "native.computerSignIn.text_3": {
-    "t": "Tap the rainbow Scan QR code button below and scan the code your computer shows.",
-    "note": "labels them (its welcome's Happy Cloud toggle and rainbow Continue mobile onboarding) and this step's own rainbow Scan QR code; each of `stepControls` is drawn bold where it appears."
-  },
-  "native.computerSignIn.stepControls": {
-    "t": "Continue mobile onboarding",
-    "note": "labels them (its welcome's Happy Cloud toggle and rainbow Continue mobile onboarding) and this step's own rainbow Scan QR code; each of `stepControls` is drawn bold where it appears."
-  },
-  "native.computerSignIn.stepControls_2": {
-    "t": "Scan QR code",
-    "note": "labels them (its welcome's Happy Cloud toggle and rainbow Continue mobile onboarding) and this step's own rainbow Scan QR code; each of `stepControls` is drawn bold where it appears."
-  },
-  "native.computerSignIn.scan": {
-    "t": "Scan QR code",
-    "note": "Continue mobile onboarding) and this step's own rainbow Scan QR code; each of `stepControls` is drawn bold where it appears."
+    "t": "Tap the rainbow ${scan} button below and scan the code your computer shows.",
+    "note": "${scan} is the exact localized label on the phone’s QR button. The app highlights it in this instruction."
   },
   "native.computerSignIn.notASignInCode": {
     "t": "That isn’t your computer’s sign-in code. Scan the QR code Happy shows on your computer.",
@@ -3782,8 +3805,8 @@
     "note": "A child's or a terminal's state, as desktop's Activity words it."
   },
   "native.detail.tokenCount": {
-    "t": "${count} tokens",
-    "note": "A child's or a terminal's state, as desktop's Activity words it. \"1.2M tokens\"."
+    "t": "Tokens: ${count}",
+    "note": "The displayed count can be abbreviated, e.g. 1.2M."
   },
   "native.devices.title": "Devices",
   "native.devices.footer": "Every device signed in to your Happy account, the most recently used first.",
@@ -4590,7 +4613,6 @@
       "count": "Int"
     }
   },
-  "native.invites.revokeAction": "Revoke",
   "native.invites.pending": "Pending",
   "native.invites.past": "Past",
   "native.invites.none": "No invites yet",
@@ -4600,11 +4622,6 @@
   "native.invites.inviteLink": "Invite link",
   "native.invites.resend": "Resend Email",
   "native.invites.revoke": "Revoke Invite",
-  "native.invites.revokeTitle": "Revoke this invite?",
-  "native.invites.revokeMessage": {
-    "t": "${email} stops working. You can invite them again later.",
-    "note": "email is the invite’s address; them is gender-neutral (the invited person)."
-  },
   "native.invites.notSent": "Not sent",
   "native.invites.notRevoked": "Not revoked",
   "native.invites.noEmail": "This server can’t send email yet. Share an invite link instead.",
@@ -4925,8 +4942,14 @@
   "native.monitor.noMatches": "No matching processes",
   "native.monitor.noProcesses": "No processes reported",
   "native.monitor.lastSample": "Last sample",
-  "native.monitor.processes_2": "${total} processes",
-  "native.monitor.processes_3": "${processes} · ${count} threads",
+  "native.monitor.processes_2": {
+    "params": {
+      "total": "Int"
+    },
+    "plural": "total",
+    "one": "${total} process",
+    "other": "${total} processes"
+  },
   "native.monitor.column.name": "Name",
   "native.monitor.column.user": "User",
   "native.monitor.column.memory": "Memory",
@@ -4947,7 +4970,14 @@
       "total": "Int"
     }
   },
-  "native.monitor.activity": "${value} seconds of activity",
+  "native.monitor.activity": {
+    "params": {
+      "value": "Int"
+    },
+    "plural": "value",
+    "one": "${value} second of activity",
+    "other": "${value} seconds of activity"
+  },
   "native.monitor.activity_2": "Collecting activity history",
   "native.monitor.sampled": "Waiting for the first sample",
   "native.monitor.sampled_2": "Sampled ${time} · Every ${interval}s",
@@ -5025,7 +5055,7 @@
   "native.offer.failedTitle": "Purchase failed",
   "native.offer.failedMessage": "The App Store couldn’t complete it. Please try again.",
   "native.offer.unconfirmedTitle": "Purchase received",
-  "native.offer.unconfirmedMessage": "We couldn’t confirm it yet. It’s tried again next time you open Happy.",
+  "native.offer.unconfirmedMessage": "We couldn’t confirm your purchase yet. We’ll check again the next time you open Happy.",
   "native.offer.restoredTitle": "Purchases restored",
   "native.offer.nothingTitle": "Nothing to restore",
   "native.offer.nothingMessage": "No subscription was found for this Apple Account.",
@@ -6042,7 +6072,7 @@
   "native.plugins.connected": "Connected",
   "native.plugins.howToGet": "How to get it",
   "native.plugins.groupsOn": {
-    "t": "${on} of ${total} groups on",
+    "t": "Groups enabled: ${on} of ${total}",
     "params": {
       "on": "Int",
       "total": "Int"
@@ -6875,7 +6905,7 @@
     "note": "The account switcher's one way to add an account or a connection: Self Hosted or Happy Cloud, or a scanned code. The bar's switcher, to VoiceOver."
   },
   "native.accountSwitcher.signOutMadeForComputer": {
-    "t": "Sign out of ${name}? Its key is only on this phone, so once you sign out no phone can open this account again.",
+    "t": "Sign out of ${name}? This phone holds the only account key. If you sign out, you won’t be able to open this account again on any phone.",
     "note": "The bar's switcher, to VoiceOver. An account made for a computer has no key to back up: its secret is on this phone only (the computer got its content key)."
   },
   "native.accountSwitcher.switchFailed": {
@@ -7019,6 +7049,14 @@
   "native.setupSteps.onThisPhone": {
     "t": "Notifications on for this iPhone",
     "note": "The AI step while what it imported signs in. The AI step's name for what it imported before the chat says more. The phone's own step done: the app is here, notifications on."
+  },
+  "native.setupSteps.appOnThisPhone": {
+    "t": "Happy is on this iPhone",
+    "note": "The app's own step done on the phone: the app is here."
+  },
+  "native.setupSteps.notificationsBody": {
+    "t": "Turn on notifications to know when an agent finishes or needs you.",
+    "note": "The notifications step's card: what turning them on is for."
   },
   "native.setupSteps.named": {
     "t": "Saved your name, ${name}",
@@ -7204,12 +7242,8 @@
     "t": "Notifications",
     "note": "The phone's own step done: the app is here, notifications on. The person's name saved. Their name, asked over the chat."
   },
-  "native.setupSteps.words_40": {
-    "t": "Happy is on this iPhone. Turn on notifications to know when an agent finishes or needs you.",
-    "note": "The phone's own step done: the app is here, notifications on. The person's name saved. Their name, asked over the chat."
-  },
   "native.setupSteps.words_41": {
-    "t": "Turn on notifications",
+    "t": "Turn on mobile notifications",
     "note": "The phone's own step done: the app is here, notifications on. The person's name saved. Their name, asked over the chat."
   },
   "native.setupSteps.words_42": {
@@ -8362,7 +8396,6 @@
     }
   },
   "native.cloudConnect.inviteEmailMismatchUnknown": "This invite was sent to another email address. Sign in with that email to join.",
-  "native.invites.revokeLinkMessage": "The link stops working. You can invite them again later.",
   "native.teams.peopleCount": {
     "params": {
       "count": "Int"
@@ -8555,18 +8588,14 @@
   "native.agentDefaults.auto": "Auto",
   "native.agentDefaults.asksWhenUnsure": "asks when unsure",
   "native.agentDefaults.edits": "Edits",
-  "native.agentDefaults.editsNoAsking": "edits, no asking",
   "native.agentDefaults.plan": "Plan",
   "native.agentDefaults.planFirst": "plan first",
-  "native.agentDefaults.neverAsks": "never asks",
   "native.agentDefaults.default": "Default",
   "native.agentDefaults.harnessSetting": "harness setting",
   "native.agentDefaults.workspace": "Workspace",
-  "native.agentDefaults.sandboxedCanEscalate": "sandboxed, can escalate",
   "native.agentDefaults.read": "Read",
   "native.agentDefaults.noWrites": "no writes",
   "native.agentDefaults.fullAccess": "full access",
-  "native.agentDefaults.codexSetting": "codex setting",
   "native.agentDefaults.notApplied": "not applied",
   "native.agentDefaults.agySandbox": "agy sandbox",
   "native.agentDefaults.mostCapable": "most capable",
@@ -9156,6 +9185,10 @@
     "t": "Pin as large avatar",
     "note": "Menu item: pin a bot to the sidebar's row of large bot avatars."
   },
+  "native.sidebarArrangement.separate": {
+    "t": "Separate tabs",
+    "note": "Menu item on a sidebar row that joins two items (split tabs, made on desktop): the two stand on their own again. Nothing closes."
+  },
   "native.sidebarArrangement.addAvatars": {
     "t": "Add large bot avatars",
     "note": "Menu item: add a row of large bot avatars to a sidebar space."
@@ -9293,12 +9326,12 @@
     "note": "Error notice."
   },
   "native.botAsks.picture": {
-    "t": "Ask Chief of Staff for a new picture",
-    "note": "Menu item on a bot: ask the Chief of Staff agent to give the bot a new picture. Chief of Staff is an agent's name."
+    "t": "Ask ${name} for a new picture",
+    "note": "Menu item on a bot: ask the Chief of Staff agent to give the bot a new picture. name is the Chief of Staff bot’s own name on this server (such as “Happy”), else the words for “Chief of Staff”. It can’t be inflected; choose a wording that works with any name in its base form."
   },
   "native.botAsks.rename": {
-    "t": "Ask Chief of Staff to rename",
-    "note": "Menu item on a bot: ask the Chief of Staff agent to rename the bot. Chief of Staff is an agent's name."
+    "t": "Ask ${name} to rename",
+    "note": "Menu item on a bot: ask the Chief of Staff agent to rename the bot. name is the Chief of Staff bot’s own name on this server (such as “Happy”), else the words for “Chief of Staff”. It can’t be inflected; choose a wording that works with any name in its base form."
   },
   "native.widgets.title": {
     "t": "Widgets",
@@ -9309,8 +9342,8 @@
     "note": "Button."
   },
   "native.widgets.createDetail": {
-    "t": "Ask your Chief of Staff to make a widget: a live card for anything you want to keep an eye on",
-    "note": "Under “Create a widget”. Chief of Staff is an agent's name."
+    "t": "Ask ${name} to make a widget: a live card for anything you want to keep an eye on",
+    "note": "Under “Create a widget”. name is the Chief of Staff bot’s own name on this server (such as “Happy”), else the words for “Chief of Staff”. It can’t be inflected; choose a wording that works with any name in its base form."
   },
   "native.widgets.addToSidebar": {
     "t": "Add to sidebar",
@@ -9576,5 +9609,11 @@
   "native.newTab.filesDetail": {
     "t": "Browse your team’s vaults",
     "note": "Under the Files card on the New Tab page."
-  }
+  },
+  "native.computerHandoff.cardTitle": "Get Happy on your computer",
+  "native.computerHandoff.cardBody": "Let agents work on your files and apps, right from your computer.",
+  "native.computerHandoff.continue": "Continue on desktop",
+  "native.computerHandoff.screenTitle": "Continue on your computer",
+  "native.computerHandoff.waitingTitle": "Continuing on your computer",
+  "native.computerHandoff.waitingBody": "Finish setup on your computer. This screen moves on by itself once it's done."
 }
