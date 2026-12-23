@@ -112,6 +112,7 @@ public actor Store {
     /// The bots, tasks and Surfaces as the account's bootstrap has them
     /// (`SyncEngine`), which never reads them here: what references name.
     private var bootstrapped: (owners: [JSONValue], surfaces: [AgentWire.Surface])?
+    private var bootstrappedBots: Set<String> = []
     private var agents = Agents()
     /// Artifact titles references asked for, as read; and those being read.
     private var artifactTitles: [String: References.Artifact] = [:]
@@ -132,6 +133,8 @@ public actor Store {
     private var usersMissing: Set<String> = []
     private var usersUnread: Set<String> = []
     private var me: String?
+    /// The channels the person is in, by ID, as named (`setChannels`).
+    private var channelNames: [String: String] = [:]
     private var places = Places()
     private var placesReload: Task<Void, Never>?
     /// Paused since the stream last opened (`externalOpening`).
@@ -239,9 +242,11 @@ public actor Store {
 
     /// The bots, tasks and Surfaces from the account's bootstrap, kept
     /// current by its stream, for references to name and open.
-    public func externalDirectory(owners: [JSONValue], surfaces: [AgentWire.Surface]) {
-        guard bootstrapped?.owners != owners || bootstrapped?.surfaces != surfaces else { return }
+    /// `bots` names the bots' conversations among them.
+    public func externalDirectory(owners: [JSONValue], surfaces: [AgentWire.Surface], bots: Set<String> = []) {
+        guard bootstrapped?.owners != owners || bootstrapped?.surfaces != surfaces || bootstrappedBots != bots else { return }
         bootstrapped = (owners, surfaces)
+        bootstrappedBots = bots
         publish()
     }
 
@@ -975,6 +980,8 @@ public actor Store {
         references.missingUsers = usersMissing
         references.agentsRead = agentsRead
         references.surfaces = Dictionary((bootstrapped?.surfaces ?? surfaces).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        references.channels = channelNames
+        references.bots = snapshot.botAgentIds.union(bootstrappedBots)
         // The conversations whose rows shimmer: links to them do too.
         references.busy = References.busy(in: snapshot.allRows)
         snapshot.references = references
@@ -1282,6 +1289,14 @@ public actor Store {
         guard let intent = titleIntents[spaceId], intent.title == title else { return }
         titleIntents.removeValue(forKey: spaceId)
         spaces[spaceId]?.title = intent.base
+        publish()
+    }
+
+    /// The channels the person is in changed (`SyncEngine`, from the
+    /// messaging list): links to them read as "#" and their names.
+    public func setChannels(_ names: [String: String]) {
+        guard names != channelNames else { return }
+        channelNames = names
         publish()
     }
 
