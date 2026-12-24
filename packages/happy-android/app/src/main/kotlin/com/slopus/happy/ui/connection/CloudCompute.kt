@@ -133,8 +133,10 @@ object ComputeTags {
 
 internal fun NavGraphBuilder.cloudComputeRoutes(graph: AppGraph, nav: NavHostController) {
     page<CloudComputeRoute> { entry ->
-        val connectionId = entry.toRoute<CloudComputeRoute>().connectionId
-        CloudComputePage(graph, connectionId, onOpen = { nav.navigate(CloudComputerRoute(connectionId, it.id)) }) { nav.popBackStack() }
+        com.slopus.happy.ui.shares.SettingsPageShare("computes") {
+            val connectionId = entry.toRoute<CloudComputeRoute>().connectionId
+            CloudComputePage(graph, connectionId, onOpen = { nav.navigate(CloudComputerRoute(connectionId, it.id)) }) { nav.popBackStack() }
+        }
     }
     page<CloudComputerRoute> { entry ->
         val route = entry.toRoute<CloudComputerRoute>()
@@ -408,7 +410,7 @@ private fun Badge(text: String, color: Color) {
         text,
         style = happyTextStyle(fontSize = 12, lineHeight = 16, weight = FontWeight.Medium),
         color = color,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(HappyTheme.colors.surfaceHigh).padding(horizontal = 6.dp, vertical = 2.dp),
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(HappyTheme.colors.surfaceHighest).padding(horizontal = 6.dp, vertical = 2.dp),
     )
 }
 

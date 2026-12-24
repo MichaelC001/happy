@@ -2,6 +2,7 @@
 import HappyAnalytics
 import HappyCore
 import HappyLayout
+import HappyWire
 import UIKit
 
 /// A rich document artifact, open for editing (docs/DOCUMENT-EDITOR.md): drawn
@@ -89,10 +90,16 @@ final class DocumentViewController: UIViewController {
         let more = moreItem
         more.image = UIImage(systemName: "ellipsis")
         let history = UIAction(title: Strings.Documents.history, image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in self?.showHistory() }
-        more.menu = UIMenu(children: !writable ? [history] : [
+        // Share… (Share's sheet) first, its link the artifact's.
+        let share = UIDeferredMenuElement.uncached { [weak self] done in
+            guard let self else { return done([]) }
+            let subject = ShareSubject(.reference(.init(kind: .artifact, id: artifactId)), title: name.isEmpty ? Strings.Documents.untitled : name)
+            done(ShareActions.actions(subject, session: session, from: self))
+        }
+        more.menu = UIMenu(children: [share] + (!writable ? [history] : [
             actions.menu(artifactId) { [weak self] name in self?.renamed(name) },
             history,
-        ])
+        ]))
         more.accessibilityLabel = Strings.Documents.more
         more.accessibilityIdentifier = "document.more"
         peersItem.hidesSharedBackground = true

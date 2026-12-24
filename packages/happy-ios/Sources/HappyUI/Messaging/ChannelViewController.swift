@@ -213,6 +213,11 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         view.accessibilityIdentifier = "channel"
         transcript.accessibilityIdentifier = "channel-list"
         transcript.host = self
+        transcript.replySwipe.targetAt = { [weak self] id in
+            guard let self, presentedViewController == nil, let message = feedState.messages.first(where: { $0.id == id }),
+                  let action = replyAction(message) else { return nil }
+            return .init(own: message.isOwn(session.home.userId), reply: { action.run() })
+        }
         transcript.onReachedOldest = { [weak self] in self?.loadOlder() }
         transcript.onRowShown = { [weak self] _ in self?.wantReceipts() }
         view.addSubview(transcript)
@@ -234,7 +239,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         followReceipts()
         followTyping()
         calls.host = self
-        calls.title = { [weak self] in self?.header.titleView.text ?? "" }
+        calls.title = { [weak self] in self?.title ?? "" }
         calls.onHeader = { [weak self] in self?.showHeader(animated: true) }
         calls.onEntries = { [weak self] in self?.replan() }
         calls.onStrip = { [weak self] in self?.view.setNeedsLayout() }
@@ -397,6 +402,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
             pinned?.stop()
             receipts?.stop()
             typing?.stop()
+            presence?.stop()
             // A window read far back is let go: the channel opens on its newest next time.
             Task { [feed] in await feed.returnToNewest() }
         }
@@ -470,7 +476,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         for message in feedState.messages where message.status == .active && !message.isService && !message.text.isEmpty {
             guard scannedTexts[message.id] != message.text else { continue }
             scannedTexts[message.id] = message.text
-            if session.client.signsIn { links[message.id] = LinkPreview.url(in: message.text) }
+            if session.client.signsIn { links[message.id] = LinkPreview.url(in: message.text, happy: references.happyPreviews) }
             artifacts += references.unread(in: message.text)
             users += references.unknownUsers(in: message.text)
             agents += references.unreadAgents(in: message.text)
@@ -551,28 +557,43 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         let channel = joined.channel
         let name = MessagingRules.title(channel, me: session.home.userId, names: names)
         if title != name { title = name }
-        if header.titleView.text != name { header.titleView.text = name; header.resize() }
         updateHeaderStatus()
         var configuration = card.configuration
         configuration.placeholder = Strings.Messaging.placeholder(channel, title: name)
         card.configuration = configuration
     }
 
+    /// The channel's or DM's Share: a channel is a Surface, so its link
+    /// is `surfaces/<id>`, opening its conversation on every client.
+    private lazy var shareItem: UIBarButtonItem = ShareActions.barItem(identifier: "channel-share", session: session, from: self) { [weak self] in
+        guard let self else { return nil }
+        return ShareSubject(.reference(.init(kind: .surface, id: channelId)), title: title ?? "")
+    }
+
     /// The call button at the bar's right, as an agent conversation's;
     /// compose is home's alone (Steve).
     private func showHeader(animated: Bool) {
-        let items = calls.headerItem().map { HeaderBar.trailing([.call: $0]) } ?? []
+        var trailing: [HeaderBar.Trailing: UIBarButtonItem] = [.share: shareItem]
+        if let call = calls.headerItem() { trailing[.call] = call }
+        let items = HeaderBar.trailing(trailing)
         ConversationHeader.show(true, title: header, items: items, on: navigationItem, animated: animated)
     }
 
     /// The header's grey line, where an agent conversation says what its
     /// agent is at: the link while it is on its way ("connecting…",
-    /// "updating…" until the messages are read), then who is here.
+    /// "updating…" until the messages are read), then who is here: in a DM
+    /// with one other person, whether they are online or when they were
+    /// last, and what they say they are at.
     private func updateHeaderStatus() {
+        followPresence()
+        // Their status's emoji stands after their name, here alone: what
+        // the title is said in elsewhere is the name.
+        let shown = [title, presence?.status?.emoji].compactMap { $0 }.joined(separator: " ")
+        if header.titleView.text != shown { header.titleView.text = shown; header.resize() }
         let state = LinkState.chat(home: linkState, historyRead: feedState.loaded || feedState.failed)
         let spins = Strings.HeaderStatus.spins(state)
         header.status = spins ? Strings.HeaderStatus.text(state)
-            : typing?.words ?? thinking ?? joined.map { Strings.Messaging.headerStatus($0.channel) } ?? Strings.HeaderStatus.text(state)
+            : typing?.words ?? thinking ?? presence?.line ?? joined.map { Strings.Messaging.headerStatus($0.channel) } ?? Strings.HeaderStatus.text(state)
         header.statusSpins = spins
     }
 
@@ -753,6 +774,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     private var pinned: PinnedMessages?
     private var receipts: ReceiptsFollower?
     private var typing: TypingFollower?
+    private var presence: PresenceFollower?
 
     /// Who else is typing, in the header, where the server relays it.
     private func followTyping() {
@@ -761,6 +783,20 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         typing.changed = { [weak self] in self?.updateHeaderStatus() }
         self.typing = typing
         typing.start()
+    }
+
+    /// The one other person a DM is with, where the server says who is
+    /// online: asked for as soon as both are known.
+    private func followPresence() {
+        let partner = joined.flatMap { MessagingRules.partner($0.channel, me: session.home.userId) }
+        guard presence?.userId != partner else { return }
+        presence?.stop()
+        presence = nil
+        guard let partner, PresenceFollower.served(session.home) else { return }
+        let presence = PresenceFollower(session: session, userId: partner)
+        presence.changed = { [weak self] in self?.updateHeaderStatus() }
+        self.presence = presence
+        presence.start()
     }
 
     /// Read receipts, where the server keeps them.
@@ -1095,6 +1131,11 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     // MARK: Replies and forwards
 
     /// The next message answers `message`, kept with the draft.
+    private func replyAction(_ message: MessagingWire.Message) -> MenuItem? {
+        guard message.isAnswerable, joined != nil, session.home.serves("channelReplies") else { return nil }
+        return MenuItem(title: Strings.Messaging.reply, icon: "arrow-undo-outline") { [weak self] in self?.reply(to: message) }
+    }
+
     private func reply(to message: MessagingWire.Message) {
         guard message.id != replyTo?.id else { return card.focus() }
         show(reply: message, forward: nil, animated: true)
@@ -1103,6 +1144,15 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         Task { [feed] in await feed.refer(to: message) }
         card.focus()
         UIAccessibility.post(notification: .layoutChanged, argument: replyBar)
+    }
+
+    /// Send to… chose this channel while it is open: `prefill` goes into
+    /// the composer as it stands, kept as the draft, the keyboard up.
+    func append(_ prefill: ChatPrefill) {
+        let text = prefill.applied(to: card.text).text
+        card.setText(text, selection: NSRange(location: (text as NSString).length, length: 0), animatesHeight: false)
+        updatePrimary()
+        card.focus()
     }
 
     /// The next send forwards `forward`, after what is typed.
@@ -1150,6 +1200,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     /// The files of messages on their way here are read where those are.
     private func readForwardFiles() {
         for forward in feedState.pending.compactMap(\.forward) + [forward].compactMap({ $0 }) where forward.message.channelId != channelId {
+            guard case .channel = forward.source else { continue }
             for file in forward.message.attachments {
                 channelMedia.files[file.digest] = file
                 channelMedia.origins[file.digest] = forward.message.channelId
@@ -1165,9 +1216,9 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
 
     /// Says once that a message to be forwarded was deleted; the feed let it go.
     private func sayForwardDeleted() {
-        guard feedState.forwardDeleted, visible, presentedViewController == nil else { return }
+        guard let reason = feedState.forwardRefusal, visible, presentedViewController == nil else { return }
         Task { [feed] in await feed.saidForwardDeleted() }
-        Alerts.show(Strings.Messaging.notSent, Strings.Messaging.messageDeleted, on: self)
+        Alerts.show(Strings.Messaging.notSent, reason, on: self)
     }
 
     /// The message being answered as it is now: edited, its bar says so;
@@ -1175,7 +1226,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
     private func followReply() {
         if let forward {
             // Forwarded where it stands, it is followed as it changes.
-            guard forward.message.channelId == channelId, let now = feedState.quoted(forward.message.id) else { return updateReplyBar() }
+            guard case .channel = forward.source, forward.message.channelId == channelId, let now = feedState.quoted(forward.message.id) else { return updateReplyBar() }
             guard now.isAnswerable else {
                 detach()
                 return Alerts.show(Strings.Messaging.forward, Strings.Messaging.messageDeleted, on: self)
@@ -1340,7 +1391,7 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
             ]
         }
         guard let message = feedState.messages.first(where: { $0.id == id }), message.status == .active else { return [] }
-        let link = CopyLinkItem.message(.init(conversation: .channel(channelId), messageId: message.id))
+        let link = CopyLinkItem.message(.init(conversation: .channel(channelId), messageId: message.id), in: session)
         let pin = message.isService ? nil : pinned?.item(for: message.id)
         let info = message.isOwn(session.home.userId)
             ? receipts?.infoItem(message.id, host: self) { [weak self] userId in self?.openProfile(userId) } : nil
@@ -1348,18 +1399,21 @@ final class ChannelViewController: UIViewController, AgentInputCardDelegate {
         let happy = message.isAgent && message.agent?.ownerUserId == session.home.userId
             ? MenuItem(title: Strings.Messaging.openMyHappy, icon: "chatbubbles-outline") { [weak self] in self?.openMyHappy(message.agent?.agentId) } : nil
         // Answered where the reader may post; forwarded from a preview too.
-        let reply = message.isAnswerable && joined != nil && session.home.serves("channelReplies")
-            ? MenuItem(title: Strings.Messaging.reply, icon: "arrow-undo-outline") { [weak self] in self?.reply(to: message) } : nil
+        let reply = replyAction(message)
         let forward = message.isAnswerable && session.home.serves("channelForwards")
             ? MenuItem(title: Strings.Messaging.forward, icon: "arrow-redo-outline") { [weak self] in
                 guard let self else { return }
                 // Only a public channel is previewed.
                 let isPublic = joined.map { $0.channel.kind == .channel && $0.channel.visibility == .public } ?? true
-                Forwarding.start(MessageForward(message, isPublic: isPublic), session: session, from: self)
+                let url = CopyLinkItem.link(.message(.init(conversation: .channel(channelId), messageId: message.id)), in: session)
+                ShareSending.forward(MessageForward(message, isPublic: isPublic), link: url, session: session, from: self)
             } : nil
         // The pack of a sticker anybody may look at.
         let pack = stickerPackItem(message.attachments.lazy.compactMap { $0.isSticker ? $0.sticker?.packId : nil }.first, session: session)
-        return [reply, forward, pack, happy, link, pin, info].compactMap { $0 } + ownActions(message)
+        // Share… (Share's sheet), its link the message's.
+        let share = ShareActions.holdItem(ShareSubject(.message(.init(conversation: .channel(channelId), messageId: message.id)),
+                                                       title: Strings.Shares.messageIn(title ?? "")), session: session, from: self)
+        return [reply, forward, pack, happy, share ?? link, pin, info].compactMap { $0 } + ownActions(message)
     }
 
     /// The reader's own @happy agent's conversation here: `agentId` when a
@@ -1610,8 +1664,9 @@ extension ChannelViewController: AgentChatTranscriptHost {
         // A held picture, recording or file: what it offers as a file, then the message's own.
         if case .openMedia(let key) = action, let offered = channelMedia.exportOffered(key) {
             let media = channelMedia
-            let sheet = MediaExport.sheet(offered, title: media.file(key)?.name, host: self, source: view, rect: frame) { await media.shareable(key) }
-            for item in actions {
+            let share = actions.first { $0.title == Strings.Shares.share }
+            let sheet = MediaExport.sheet(offered, title: media.file(key)?.name, host: self, source: view, rect: frame, file: { await media.shareable(key) }, share: share)
+            for item in actions where item.title != Strings.Shares.share {
                 sheet.addAction(UIAlertAction(title: item.title, style: item.destructive ? .destructive : .default) { _ in item.run() })
             }
             present(sheet, animated: true)

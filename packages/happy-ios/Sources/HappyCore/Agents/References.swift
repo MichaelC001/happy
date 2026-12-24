@@ -82,6 +82,30 @@ public struct References: Equatable, Sendable {
         }
     }
 
+    /// A channel or DM the person is in, as their sidebar names it.
+    public struct Channel: Equatable, Sendable {
+        public var name: String
+        public var isDM: Bool
+        /// Its members, when the server said.
+        public var memberCount: Int?
+
+        public init(name: String, isDM: Bool, memberCount: Int? = nil) {
+            self.name = name
+            self.isDM = isDM
+            self.memberCount = memberCount
+        }
+
+        /// Its channels' and DMs' rows (`MessagingRows`), by channel ID.
+        public static func all(in rows: [Row]) -> [String: Channel] {
+            var channels: [String: Channel] = [:]
+            for row in rows where row.targetKind == MessagingRows.channelKind {
+                guard let id = row.targetId else { continue }
+                channels[id] = Channel(name: row.label, isDM: !row.isChannel, memberCount: row.memberCount)
+            }
+            return channels
+        }
+    }
+
     public var agents: [String: Entity] = [:]
     public var workspaces: [String: Entity] = [:]
     public var artifacts: [String: Artifact] = [:]
@@ -117,7 +141,33 @@ public struct References: Equatable, Sendable {
     public var owners: [String] = []
     /// Which of `owners` are bots'.
     public var bots: Set<String> = []
+    /// The channels and DMs the person is in, by ID: a channel is a
+    /// Surface, so `happy://surfaces/<id>` names one too and opens it.
+    public var chats: [String: Channel] = [:]
     public var servesSpaces = false
+    /// The server previews Happy links for the reader
+    /// (`capabilities.happyLinkPreviews`): their cards are its, and the
+    /// phone's own fill (`happyCard`) only stands in where it doesn't.
+    public var happyPreviews = false
+    /// Whether the server keeps icons of their own on tasks, Spaces and
+    /// channels (`capabilities.entityAvatars`), as its health last said.
+    public var servesEntityAvatars = false
+    /// Whether it has built-in icons to set on them too
+    /// (`capabilities.entityIcons`): the picker's grid.
+    public var servesEntityIcons = false
+    /// Whether bots wear icons too and a Space is renamed
+    /// (`capabilities.entityPictures`).
+    public var servesEntityPictures = false
+    /// Whether it has colour art and emoji to set
+    /// (`capabilities.entityArt`, `capabilities.entityEmoji`).
+    public var servesEntityArt = false
+    public var servesEntityEmoji = false
+    /// Whether automata, artifacts, repositories and the server take them
+    /// too (`capabilities.entityAvatarsEverywhere`).
+    public var servesEntityAvatarsEverywhere = false
+    /// Whether every entity says if the reader may change it
+    /// (`capabilities.entityCanEdit`): its flags decide Edit, not the app's guesses.
+    public var servesEntityCanEdit = false
     /// The installation the conversation is on (health `instanceId`): a
     /// Happy link naming another one reads as its words.
     public var instanceId: String?
@@ -246,7 +296,7 @@ public struct References: Equatable, Sendable {
     /// The card a person's message closes with for its first web link
     /// (desktop's `linkPreviewOf`), once the server has one; nil otherwise.
     public func linkPreview(in text: String) -> LinkPreview? {
-        guard !linkPreviews.isEmpty, let url = LinkPreview.url(in: text) else { return nil }
+        guard !linkPreviews.isEmpty, let url = LinkPreview.url(in: text, happy: happyPreviews) else { return nil }
         return linkPreviews[url]
     }
 
@@ -360,6 +410,10 @@ public struct References: Equatable, Sendable {
             }
             return .mention("@" + name, me: reference.id == me)
         case "surface":
+            if surfaces[reference.id] == nil, let channel = chats[reference.id] {
+                let name = channel.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                return .link(channel.isDM ? name : "# " + name)
+            }
             guard let surface = surfaces[reference.id] else {
                 // A todo list, document or calendar kept its ID when it became an artifact.
                 guard case .active = artifacts[reference.id] else { return inert }

@@ -184,14 +184,14 @@ fun NavGraphBuilder.cloudRoutes(graph: AppGraph, nav: NavHostController) {
         CloudStepShown(graph, account, OnboardingStep.EmailCode)
         CloudEmailCode(account, nav, entry.toRoute<CloudEmailCodeRoute>().email)
     }
-    page<CloudMembersRoute> { entry -> CloudMembers(graph, nav, entry.toRoute<CloudMembersRoute>().connectionId) }
+    page<CloudMembersRoute> { entry -> com.slopus.happy.ui.shares.SettingsPageShare("members") { CloudMembers(graph, nav, entry.toRoute<CloudMembersRoute>().connectionId) } }
     page<CloudTeamsRoute> { entry -> CloudTeams(graph, nav, entry.toRoute<CloudTeamsRoute>().connectionId, entry) }
     page<CloudTeamRoute> { entry ->
         val route = entry.toRoute<CloudTeamRoute>()
         CloudTeam(graph, nav, route.connectionId, route.teamId, entry)
     }
     page<MemberProfileRoute> { entry -> MemberProfileEntry(graph, nav, entry.toRoute<MemberProfileRoute>()) }
-    page<CloudInstructionsRoute> { entry -> CloudInstructions(graph, nav, entry.toRoute<CloudInstructionsRoute>().connectionId) }
+    page<CloudInstructionsRoute> { entry -> com.slopus.happy.ui.shares.SettingsPageShare("instructions") { CloudInstructions(graph, nav, entry.toRoute<CloudInstructionsRoute>().connectionId) } }
     page<PolicyDocumentRoute> { entry ->
         val route = entry.toRoute<PolicyDocumentRoute>()
         PolicyDocument.of(route.document)?.let { PolicyDocumentPage(graph, nav, route.connectionId, it) }
@@ -985,6 +985,8 @@ internal fun CloudFlowPage(graph: AppGraph, account: CloudAccount, nav: NavHostC
                 },
                 onBack = back,
                 canGoBack = home?.onlyChats == false && screen is Screen.Chatting,
+                // The flow's Back would sign out of an account with nothing but this chat: closed instead, and opened again it is the chat.
+                onLeave = { driver.send(Event.Dismissed) },
                 steps = steps,
                 surface = surface,
                 onRead = { avatar ->

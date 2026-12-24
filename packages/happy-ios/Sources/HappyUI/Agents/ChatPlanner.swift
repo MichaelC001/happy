@@ -327,6 +327,7 @@ actor ChatPlanner {
             // A direct Gen UI, or an artifact's card, is the reply itself: no
             // call's line over it. The call stays a step of the turn's trace.
             if item.isReplyCard {
+                if key.bubbles, item.isActivityCard { return Self.activityCard(item, key: key, syntax: syntax) }
                 if key.bubbles { return Self.agentBubble(item, key: key, syntax: syntax, proposals: proposals, widgets: widgets) }
                 if let author = key.author, item.opensAgent {
                     return Self.signedReply(item, by: author, key: key, syntax: syntax, proposals: proposals, widgets: widgets)
@@ -391,7 +392,9 @@ actor ChatPlanner {
                 ChatMediaPlan.ArtifactCard(artifact: artifact, app: key.references.isApp(artifact.id, version: artifact.version, opensLatest: artifact.opensLatest),
                                            preview: key.references.previews[artifact.id])
             }
-            let page = item.deleted || linked != nil ? nil : key.references.linkPreview(in: item.text)
+            // Else a Happy link someone shared closes it with what it names
+            // (`References.happyCard`), filled from what this phone holds.
+            let page = item.deleted || linked != nil ? nil : key.references.linkPreview(in: item.text) ?? key.references.happyCard(in: item.text)
             let written = ([text] + named).filter { !$0.isEmpty }.joined(separator: "\n\n")
             // Its links read as desktop's: under what they name now.
             var segments = text.isEmpty ? [] : HappyReferences.segments(item.text, instanceId: key.references.instanceId, server: key.references.server, view: key.references.view)
@@ -445,7 +448,7 @@ actor ChatPlanner {
             let delivery = Self.mark(item)
             let onMedia = body == nil
             let ink = onMedia ? Palette.deliveryOnMedia : other ? Palette.textSecondary : own ? Palette.ownBubbleQuiet : Palette.deliveryInk
-            let time = item.edited ? MessageTime.edited(item.time, ink: ink, in: environment) : MessageTime.text(item.time, ink: ink, in: environment)
+            let time = MessageTime.of(item, ink: ink, in: environment)
             // Another person's time has no mark after it.
             let status = other ? MessageStatusLayout(time: MessageTime.status(time, in: environment).time.size, marks: false) : MessageTime.status(time, in: environment)
             let showsAuthor = other && people?.showsAuthors == true
@@ -456,7 +459,7 @@ actor ChatPlanner {
                                                                 lineBreakMode: .byTruncatingTail, in: environment), maxLines: 1)
                 : nil
             // What it answers, and where it was forwarded from.
-            let lead = ChannelLead(item, people: people, filled: own, in: environment)
+            let lead = ChannelLead(item, people: people, filled: own, marksAI: body == nil && pictures.isEmpty, in: environment)
             // A run's bubbles sit close, and runs apart.
             let margins = MessageLayout.runMargins(continues: continues, endsRun: endsRun)
             let layout = MessageLayout.user(
@@ -593,7 +596,7 @@ actor ChatPlanner {
                 hits.append(ChatHit(frame: blocksShown.reduce(CGRect.null) { $0.union($1) }, action: .copyMenu(item.text), hold: true))
             }
             let cardTitle = linked.map { $0.artifact.title.isEmpty ? Strings.untitledArtifact : $0.artifact.title }
-            let label = ([other ? people?.name(item.author) ?? "" : ""] + (lead?.labels ?? []) + [text] + files.map(\.item.name) + [cardTitle ?? "", web?.label ?? "", failure ? Strings.sendFailed : "", other ? "" : item.receipt.map(Strings.Receipts.label) ?? ""]).filter { !$0.isEmpty }.joined(separator: ", ")
+            let label = ([other ? people?.name(item.author) ?? "" : "", item.withAI ? Strings.WithAI.mark : ""] + (lead?.labels ?? []) + [text] + files.map(\.item.name) + [cardTitle ?? "", web?.label ?? "", failure ? Strings.sendFailed : "", other ? "" : item.receipt.map(Strings.Receipts.label) ?? ""]).filter { !$0.isEmpty }.joined(separator: ", ")
             let shape = (layout.bubble ?? layout.mediaBubble).map { bubbleBox($0, block: 0) }
                 ?? ChatBox(frame: blocksShown.reduce(CGRect.null) { $0.union($1) })
             let flight = ChatRowFlight(bubble: shape, text: layout.text, status: layout.delivery, media: !pictures.isEmpty)
@@ -803,9 +806,10 @@ actor ChatPlanner {
     /// pictures, recordings, files and artifacts where they
     /// were presented.
     /// `inner`: how wide its runs are, the agent chat's column's unless
-    /// said; `displayOnly`: its Gen UI cards are drawn, nothing in them runs.
+    /// said; `displayOnly`: its Gen UI cards are drawn, nothing in them runs;
+    /// `standsAlone`: they stand on the wallpaper, in no bubble.
     static func body(_ item: ChatItem, key: Key, syntax: CodeSyntaxService, proposals: [String: ProposalShown], widgets: [String: WidgetShown] = [:], revealable: Bool = false,
-                     inner: CGFloat? = nil, displayOnly: Bool = false, layout: ([MessageLayout.Part]) -> MessageLayout) -> ChatRowPlan {
+                     inner: CGFloat? = nil, displayOnly: Bool = false, standsAlone: Bool = false, layout: ([MessageLayout.Part]) -> MessageLayout) -> ChatRowPlan {
         let environment = key.environment
         let text = HappyReferences.plain(item.text, instanceId: key.references.instanceId, server: key.references.server, view: key.references.view)
         var parts: [MessageLayout.Part] = []
@@ -829,8 +833,9 @@ actor ChatPlanner {
             // An automaton's forms are always taken (API.md, "Automata").
             var served = key.references.genUIServed
             if key.author != nil { served.forms = true }
+            let displayOnly = displayOnly || item.forwarded != nil
             var embed = GenUIMessageEmbed(agentId: displayOnly ? nil : key.agentId, toolCallId: toolCallId, document: document, width: width, environment: environment,
-                                          served: served, pictures: pictures, recorded: recorded, form: form)
+                                          served: served, pictures: pictures, recorded: recorded, form: form, standsAlone: standsAlone)
             embed.displayOnly = displayOnly
             drafts.append(.genUIMessage(embed))
             parts.append(.page(height: embed.height))
@@ -914,6 +919,12 @@ actor ChatPlanner {
             case .picture, .sentFile:
                 break
             }
+        }
+        // A Happy link the agent wrote closes its message with what the
+        // server says it names, as a person's message does (`linkPreviews`).
+        if !item.text.isEmpty, let named = key.references.linkPreview(in: item.text), named.kind == .happy {
+            drafts.append(.card(ChatMediaPlan.happyCard(named)))
+            parts.append(.card)
         }
         let layout = layout(parts)
         var items: [ChatDrawItem] = []

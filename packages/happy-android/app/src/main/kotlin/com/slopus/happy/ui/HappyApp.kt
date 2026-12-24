@@ -106,6 +106,7 @@ import com.slopus.happy.ui.conversation.openChiefOfStaff
 import com.slopus.happy.ui.conversation.openMessage
 import com.slopus.happy.ui.conversation.conversationRoutes
 import com.slopus.happy.ui.share.shareRoutes
+import com.slopus.happy.ui.share.takesShares
 import com.slopus.happy.ui.conversation.openConversation
 import com.slopus.happy.ui.session.SessionInfoRoute
 import com.slopus.happy.ui.start.InstallDesktop
@@ -189,10 +190,12 @@ fun HappyApp(
             val signInToServer = remember(nav) { { invite: ServerInvite -> nav.signInToServer(graph, invite) } }
             // Happy URLs (edge SSO §7): external ones only on their own installation's connection.
             val happyLinks = rememberHappyLinks(graph, nav, agent)
+            // The one share sheet every Share in this stack opens (ui/shares/ShareSheet).
+            val shareSheet = com.slopus.happy.ui.shares.rememberShareSheet(graph, agent, nav)
             // Every scanner, signed in or out, sends happy://direct? codes here.
             val connections by graph.agentConnections.accounts.collectAsStateWithLifecycle()
             val openSpaces = com.slopus.happy.ui.spaces.rememberOpenedSpaces(graph, nav, connections.firstOrNull { it.id == agent })
-            CompositionLocalProvider(LocalAgentPairing provides connectAgent, LocalServerSignIn provides signInToServer, LocalHappyLinks provides happyLinks,
+            CompositionLocalProvider(LocalAgentPairing provides connectAgent, LocalServerSignIn provides signInToServer, LocalHappyLinks provides happyLinks, com.slopus.happy.ui.shares.LocalShareSheet provides shareSheet,
                 com.slopus.happy.ui.spaces.LocalOpenedSpaces provides openSpaces) {
               // Happy Cloud's sign-in or servers (the first screen's Start on Happy Cloud).
               val cloud = rememberCloudConnect(graph, nav)
@@ -289,6 +292,7 @@ fun HappyApp(
                                 onOpenAutomations = { go.open(MainPanelKey.AUTOMATIONS) { nav.navigate(com.slopus.happy.ui.automations.AutomationsRoute(account.id)) } },
                                 onOpenWidgets = { focus -> go.open(MainPanelKey.WIDGETS) { nav.navigate(com.slopus.happy.ui.widgets.WidgetsRoute(account.id, focus)) } },
                                 onOpenTeamPage = { row -> agentPlaceRoute(account.id, row)?.let { route -> go.open(row.panelKey()) { nav.navigate(route) } } },
+                                widgetHost = { session -> com.slopus.happy.ui.conversation.rememberWidgetHost(graph, session, nav, account.id, go = go) },
                                 messaging = com.slopus.happy.ui.messaging.MessagingHomeNavigation(
                                     onOpen = { channelId ->
                                         val mention = graph.agentSessions.session(account.id)?.takeIf { it.client.conversationFeatures.value.messageWindow }
@@ -323,6 +327,12 @@ fun HappyApp(
                 TabletShell(graph, nav, hasHome = open != OpenAccount.None, sidebar = home, drawer = drawer) {
                     // Inside the shell: on the split, what the call opens is the main panel's new root.
                     CallScreenEffect(graph.calls, nav, open)
+                    // Agents act on this stack once its home may show ([com.slopus.happy.ui.share.ShareEffect] waits for the same).
+                    val steps = onboarding?.onboarding?.flow?.collectAsStateWithLifecycle()?.value
+                    com.slopus.happy.ui.clienttools.ClientToolsEffect(
+                        graph, nav, agent, ready = opened?.takesShares == true && (steps == null || !steps.covered && !steps.stepping),
+                        route = { row -> agent?.let { agentPlaceRoute(it, row) } },
+                    )
                     // An account picked that can't be unlocked: its page, not a switch.
                     LaunchedEffect(graph, nav) { graph.unlockRequests.collect { nav.navigate(UnlockAccountRoute(it)) } }
                     com.slopus.happy.ui.gates.CloudOnboardingEffect(graph, nav, onboarding)
@@ -350,7 +360,9 @@ fun HappyApp(
                         page<HomeRoute> { if (LocalHomeInSidebar.current) MainPanelPlaceholder() else home(MainPanelOpener.Push) }
                         // The open account's Settings, of either kind; a switch made here changes it in place.
                         page<SettingsRoute> { entry ->
-                            ProvideRowReveal(entry.toRoute<SettingsRoute>().reveal) { AccountSettings(graph, nav, open) }
+                            // An agent connection's Settings is `happy://settings/general`; a Happy CLI account's has no link.
+                            // One composition either way, so a switch between kinds keeps the page where it was.
+                            com.slopus.happy.ui.shares.SettingsPageShare("general".takeIf { open is OpenAccount.Agent }) { ProvideRowReveal(entry.toRoute<SettingsRoute>().reveal) { AccountSettings(graph, nav, open) } }
                         }
                         page<ServerRoute> { Server(graph, nav) }
                         page<RestoreManualRoute> { RestoreManual(graph, nav) }

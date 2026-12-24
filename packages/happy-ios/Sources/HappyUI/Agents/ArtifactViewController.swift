@@ -30,7 +30,7 @@ final class ArtifactViewController: UIViewController, ChatMediaProviding, NoAcce
     }
 
     private let session: Session
-    private let artifact: Artifact
+    let artifact: Artifact
     private let vault: Vault?
     /// Opened from a link in another of its files: that version, that file.
     private let opened: (version: AgentWire.ArtifactVersion, path: String)?
@@ -144,7 +144,11 @@ final class ArtifactViewController: UIViewController, ChatMediaProviding, NoAcce
         // opened inside it has no link of its own.
         if opened == nil, vault == nil {
             let target = HappyLink.Target.reference(.init(kind: .artifact, id: artifact.id, version: artifact.pinned ? artifact.version : nil))
-            navigationItem.rightBarButtonItem = CopyLinkItem.make(target, in: session, identifier: "artifact-copy-link")
+            let share = ShareActions.barItem(identifier: "artifact-share", session: session, from: self) { [weak self] in
+                guard let self else { return nil }
+                return ShareSubject(target, title: artifact.title)
+            }
+            navigationItem.rightBarButtonItems = [CopyLinkItem.make(target, in: session, identifier: "artifact-copy-link"), share].compactMap { $0 }
             offerIcon()
         }
         loading = Task { [weak self] in await self?.load() }
@@ -361,20 +365,15 @@ final class ArtifactViewController: UIViewController, ChatMediaProviding, NoAcce
         navigationItem.rightBarButtonItems = [export] + (navigationItem.rightBarButtonItems ?? []).filter { $0.accessibilityIdentifier != "artifact-export" }
     }
 
-    /// Change Icon… and Remove Icon in the bar, desktop's viewer menu's,
-    /// where the person may write and the computer keeps pictures.
+    /// Edit in the bar, for its name and icon: greyed where the person
+    /// may not change them.
     private func offerIcon() {
-        guard session.gate.allows(.contentWrite) else { return }
         let actions = ArtifactActions(session: session, controller: self)
         iconActions = actions
-        let artifactId = artifact.id
-        Task { [weak self] in
-            guard await actions.iconsOffered(), let self else { return }
-            let icon = UIBarButtonItem(image: .icon(.ionicons("image-outline"), size: 22), menu: UIMenu(children: [actions.iconMenu(artifactId)]))
-            icon.accessibilityLabel = Strings.EntityIcons.change
-            icon.accessibilityIdentifier = "artifact-icon"
-            navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [icon]
-        }
+        let icon = UIBarButtonItem(image: .icon(.ionicons("create-outline"), size: 22), menu: UIMenu(children: [actions.menu(artifact.id)]))
+        icon.accessibilityLabel = Strings.EntityIcons.edit
+        icon.accessibilityIdentifier = "artifact-icon"
+        navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [icon]
     }
 
     private var iconActions: ArtifactActions?
@@ -806,6 +805,13 @@ final class ArtifactViewController: UIViewController, ChatMediaProviding, NoAcce
     private func showBrowser(_ browser: BrowserViewController) {
         spinner.stopAnimating()
         browser.fileActions = filesMenu
+        if vault == nil, opened == nil {
+            let subject = ShareSubject(.reference(.init(kind: .artifact, id: artifact.id, version: artifact.pinned ? artifact.version : nil)), title: artifact.title)
+            browser.linkActions = { [weak self, weak browser] in
+                guard let self, let browser else { return [] }
+                return ShareActions.actions(subject, session: session, from: self)
+            }
+        }
         addChild(browser)
         view.addSubview(browser.view)
         browser.didMove(toParent: self)
