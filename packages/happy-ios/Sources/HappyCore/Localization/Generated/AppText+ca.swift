@@ -1593,9 +1593,6 @@ extension CatalanText {
     public var native_privateTasks_shared: String { "Compartit" }
     public var native_scanner_hint: String { "Apunta la càmera al codi QR" }
     public var native_scanner_explanation: String { "Obre el Happy a l’ordinador." }
-    public var native_scanner_reading: String { "Escanejant la H" }
-    public var native_scanner_checking: String { "Verificant la H…" }
-    public var native_scanner_fallback: String { "No s’ha pogut verificar la H. Escaneja el codi QR de l’ordinador." }
     public var native_shares_share: String { "Comparteix" }
     public var native_shares_shareLink: String { "Comparteix l’enllaç" }
     public var native_shares_title: String { "Comparteix" }
@@ -4456,7 +4453,7 @@ extension CatalanText {
         "Versió \(version)"
     }
     public var native_plugins_install: String { "Instal·la" }
-    public var native_plugins_installAgain: String { "Torna a instal·lar" }
+    public var native_plugins_installAgain: String { "Instal·la’n un altre" }
     public var native_plugins_signOut: String { "Tanca la sessió" }
     public var native_plugins_remove: String { "Treu" }
     public func native_plugins_removeTitle(name: String) -> String {
@@ -4479,7 +4476,6 @@ extension CatalanText {
     public var native_plugins_view: String { "Mostra" }
     public var native_plugins_noResults: String { "Cap connector coincideix amb la cerca." }
     public var native_plugins_nothingInstalledYet: String { "Encara no hi ha res instal·lat." }
-    public var native_plugins_everythingInstalled: String { "Has instal·lat tots els connectors." }
     public var native_plugins_nothingFromTeam: String { "El teu equip encara no ha fet cap connector." }
     public var native_plugins_preview: String { "Previsualització" }
     public var native_plugins_whatAgentsCanDo: String { "Què poden fer els agents" }
@@ -4495,6 +4491,30 @@ extension CatalanText {
     public var native_plugins_justYou: String { "Només tu" }
     public var native_plugins_versionLabel: String { "Versió" }
     public var native_plugins_more: String { "Més" }
+    public func native_plugins_installedCount(count: Int) -> String {
+        Plural.catalan(count, one: "\(TextNumber.format(count, "ca")) instal·lat", many: "\(TextNumber.format(count, "ca")) d’instal·lats", other: "\(TextNumber.format(count, "ca")) instal·lats")
+    }
+    public var native_plugins_someMember: String { "Un membre de l’equip" }
+    public func native_plugins_connectedBy(name: String) -> String {
+        "Connectat per \(name)"
+    }
+    public func native_plugins_addedBy(name: String) -> String {
+        "Afegit per \(name)"
+    }
+    public var native_plugins_off: String { "Desactivat" }
+    public var native_plugins_notConnectedYet: String { "Encara no connectat" }
+    public var native_plugins_whoFor: String { "Per a qui és" }
+    public var native_plugins_justForMe: String { "Només per a mi" }
+    public var native_plugins_justForMeSummary: String { "Només els teus agents l’usen, amb el teu propi compte. Només tu el configures. Qui gestiona els plugins veu a què està connectat, mai les teves credencials." }
+    public var native_plugins_forTheTeam: String { "Per a l’equip" }
+    public var native_plugins_forTheTeamSummary: String { "L’usen els agents de tots els membres, que actuen amb el compte amb què iniciïs la sessió. Es configura una vegada, per a tothom." }
+    public var native_plugins_noteTeam: String { "Per a tot l’equip o només per a tu." }
+    public var native_plugins_notePrivate: String { "Només per a tu o per a tot l’equip." }
+    public var native_plugins_notePrivateOnly: String { "Només per a tu. Només els teus agents l’usen." }
+    public var native_plugins_installedForYou: String { "Instal·lat només per a tu. Només els teus agents l’usen." }
+    public var native_plugins_connectToTurnOnShort: String { "Connecta un compte per activar-lo." }
+    public var native_plugins_setUpMine: String { "Només per a tu: només els teus agents l’usen, i actuen amb el compte amb què iniciïs la sessió." }
+    public var native_plugins_setUpTeam: String { "Per a tot l’equip: els agents de tots els membres actuaran amb el compte amb què iniciïs la sessió." }
     public var native_plugins_who: String { "Per a tu, a tots els servidors on ets." }
     public var native_plugins_who_2: String { "Per a tot l’equip." }
     public func native_plugins_who_payPerUse(who: String) -> String {
@@ -4514,7 +4534,6 @@ extension CatalanText {
     public func native_plugins_setUpTitle(name: String) -> String {
         "Configura \(name)"
     }
-    public var native_plugins_setUpSubtitle: String { "Per a tot l’equip. Ho pots canviar quan vulguis." }
     public var native_plugins_howItSignsIn: String { "Com inicia la sessió" }
     public var native_plugins_connectStep: String { "Connecta" }
     public var native_plugins_pasteStep: String { "Enganxa les credencials" }
@@ -4524,6 +4543,8 @@ extension CatalanText {
         "Connecta amb \(label)"
     }
     public var native_plugins_connectHint: String { "S’obre la pàgina del proveïdor. Torna aquí quan acabis." }
+    public var native_plugins_copySignInLink: String { "Copia l’enllaç d’inici de sessió" }
+    public var native_plugins_copySignInLinkHint: String { "L’enllaç s’obre en qualsevol navegador i dispositiu. Funciona una vegada i caduca al cap d’uns minuts. No el comparteixis: qui iniciï la sessió connectarà aquí el seu compte." }
     public func native_plugins_enterFields(label: String) -> String {
         "Escriu \(label)"
     }
@@ -4978,9 +4999,6 @@ extension CatalanText {
     public var native_setupSteps_later: String { "Més tard" }
     public var native_setupSteps_cancel: String { "Cancel·la" }
     public var native_setupSteps_continued: String { "Continua a sota" }
-    public func native_setupSteps_linked(computer: String) -> String {
-        "S’ha vinculat \(computer)"
-    }
     public func native_setupSteps_waitingFor(computer: String) -> String {
         "Esperant \(computer)…"
     }
@@ -6586,8 +6604,14 @@ extension CatalanText {
     public var native_newTab_memoryDetail: String { "Mira què recorda el teu equip" }
     public var native_newTab_filesDetail: String { "Explora les caixes fortes del teu equip" }
     public var native_computerHandoff_cardTitle: String { "Tingues Happy a l'ordinador" }
-    public var native_computerHandoff_cardBody: String { "Deixa que els agents treballin amb els teus fitxers i apps, directament a l'ordinador." }
+    public var native_computerHandoff_cardBody: String { "Els teus projectes són a l'ordinador. Connecta'l i els teus agents podran obrir-los, executar codi i treballar de debò." }
     public var native_computerHandoff_continue: String { "Continua a l'ordinador" }
+    public var native_computerHandoff_mobile: String { "Continua aquí" }
+    public var native_computerHandoff_mobileResult: String { "Continuant aquí" }
+    public var native_computerHandoff_done: String { "Continuat a l'ordinador" }
+    public func native_computerHandoff_doneNamed(computer: String) -> String {
+        "Continuat a \(computer)"
+    }
     public var native_computerHandoff_screenTitle: String { "Continua a l'ordinador" }
     public var native_computerHandoff_waitingTitle: String { "Continuant a l'ordinador" }
     public var native_computerHandoff_waitingBody: String { "Acaba la configuració a l'ordinador. Aquesta pantalla avançarà sola quan acabis." }

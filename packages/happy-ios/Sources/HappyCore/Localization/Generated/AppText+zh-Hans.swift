@@ -1593,9 +1593,6 @@ extension SimplifiedChineseText {
     public var native_privateTasks_shared: String { "共享" }
     public var native_scanner_hint: String { "将相机对准二维码" }
     public var native_scanner_explanation: String { "在电脑上打开 Happy。" }
-    public var native_scanner_reading: String { "正在扫描字母 H" }
-    public var native_scanner_checking: String { "正在验证字母 H…" }
-    public var native_scanner_fallback: String { "无法验证字母 H。请扫描电脑上的二维码。" }
     public var native_shares_share: String { "共享" }
     public var native_shares_shareLink: String { "共享链接" }
     public var native_shares_title: String { "共享" }
@@ -4456,7 +4453,7 @@ extension SimplifiedChineseText {
         "版本 \(version)"
     }
     public var native_plugins_install: String { "安装" }
-    public var native_plugins_installAgain: String { "重新安装" }
+    public var native_plugins_installAgain: String { "再安装一个" }
     public var native_plugins_signOut: String { "登出" }
     public var native_plugins_remove: String { "移除" }
     public func native_plugins_removeTitle(name: String) -> String {
@@ -4479,7 +4476,6 @@ extension SimplifiedChineseText {
     public var native_plugins_view: String { "查看" }
     public var native_plugins_noResults: String { "没有匹配的插件。" }
     public var native_plugins_nothingInstalledYet: String { "还没有安装任何插件。" }
-    public var native_plugins_everythingInstalled: String { "你已安装所有插件。" }
     public var native_plugins_nothingFromTeam: String { "你的团队还没有制作插件。" }
     public var native_plugins_preview: String { "预览" }
     public var native_plugins_whatAgentsCanDo: String { "智能体可以做什么" }
@@ -4495,6 +4491,30 @@ extension SimplifiedChineseText {
     public var native_plugins_justYou: String { "仅你" }
     public var native_plugins_versionLabel: String { "版本" }
     public var native_plugins_more: String { "更多" }
+    public func native_plugins_installedCount(count: Int) -> String {
+        Plural.chinese(count, other: "已安装 \(TextNumber.format(count, "zh-Hans")) 个")
+    }
+    public var native_plugins_someMember: String { "一位团队成员" }
+    public func native_plugins_connectedBy(name: String) -> String {
+        "连接者：\(name)"
+    }
+    public func native_plugins_addedBy(name: String) -> String {
+        "添加者：\(name)"
+    }
+    public var native_plugins_off: String { "关" }
+    public var native_plugins_notConnectedYet: String { "尚未连接" }
+    public var native_plugins_whoFor: String { "适用对象" }
+    public var native_plugins_justForMe: String { "仅供我使用" }
+    public var native_plugins_justForMeSummary: String { "只有你的智能体会使用它，并使用你自己的账户。只有你能设置它。管理插件的人能看到它连接到了什么，但看不到你的登录信息。" }
+    public var native_plugins_forTheTeam: String { "供团队使用" }
+    public var native_plugins_forTheTeamSummary: String { "每位成员的智能体都会以你登录的账户使用它。只需为所有人设置一次。" }
+    public var native_plugins_noteTeam: String { "供整个团队使用，或仅供你使用。" }
+    public var native_plugins_notePrivate: String { "仅供你使用，或供整个团队使用。" }
+    public var native_plugins_notePrivateOnly: String { "仅供你使用。只有你的智能体会使用它。" }
+    public var native_plugins_installedForYou: String { "仅为你安装。只有你的智能体会使用它。" }
+    public var native_plugins_connectToTurnOnShort: String { "连接账户后即可开启。" }
+    public var native_plugins_setUpMine: String { "仅供你使用：只有你的智能体会以你登录的账户使用它。" }
+    public var native_plugins_setUpTeam: String { "供整个团队使用：每位成员的智能体都会以你登录的账户行事。" }
     public var native_plugins_who: String { "为你安装，在你所在的每台服务器上可用。" }
     public var native_plugins_who_2: String { "为整个团队安装。" }
     public func native_plugins_who_payPerUse(who: String) -> String {
@@ -4514,7 +4534,6 @@ extension SimplifiedChineseText {
     public func native_plugins_setUpTitle(name: String) -> String {
         "设置 \(name)"
     }
-    public var native_plugins_setUpSubtitle: String { "适用于整个团队。你可以随时更改。" }
     public var native_plugins_howItSignsIn: String { "登录方式" }
     public var native_plugins_connectStep: String { "连接" }
     public var native_plugins_pasteStep: String { "粘贴你的凭据" }
@@ -4524,6 +4543,8 @@ extension SimplifiedChineseText {
         "使用 \(label) 连接"
     }
     public var native_plugins_connectHint: String { "将打开服务商的页面。完成后请回到这里。" }
+    public var native_plugins_copySignInLink: String { "复制登录链接" }
+    public var native_plugins_copySignInLinkHint: String { "链接可在任何设备的任何浏览器中打开，只能使用一次，几分钟后过期。请勿分享：谁登录，就会把谁的账号连接到这里。" }
     public func native_plugins_enterFields(label: String) -> String {
         "输入 \(label)"
     }
@@ -4978,9 +4999,6 @@ extension SimplifiedChineseText {
     public var native_setupSteps_later: String { "稍后" }
     public var native_setupSteps_cancel: String { "取消" }
     public var native_setupSteps_continued: String { "下方继续" }
-    public func native_setupSteps_linked(computer: String) -> String {
-        "已关联 \(computer)"
-    }
     public func native_setupSteps_waitingFor(computer: String) -> String {
         "正在等待 \(computer)…"
     }
@@ -6586,8 +6604,14 @@ extension SimplifiedChineseText {
     public var native_newTab_memoryDetail: String { "查看团队记住的内容" }
     public var native_newTab_filesDetail: String { "浏览团队的保管库" }
     public var native_computerHandoff_cardTitle: String { "在电脑上使用 Happy" }
-    public var native_computerHandoff_cardBody: String { "让智能体直接在你的电脑上处理文件和应用。" }
+    public var native_computerHandoff_cardBody: String { "你的项目都在电脑上。连接电脑后，智能体就能打开项目、运行代码，真正动手干活。" }
     public var native_computerHandoff_continue: String { "在电脑上继续" }
+    public var native_computerHandoff_mobile: String { "在此继续" }
+    public var native_computerHandoff_mobileResult: String { "正在此处继续" }
+    public var native_computerHandoff_done: String { "已在电脑上继续" }
+    public func native_computerHandoff_doneNamed(computer: String) -> String {
+        "已在 \(computer) 上继续"
+    }
     public var native_computerHandoff_screenTitle: String { "在你的电脑上继续" }
     public var native_computerHandoff_waitingTitle: String { "正在电脑上继续" }
     public var native_computerHandoff_waitingBody: String { "在电脑上完成设置。完成后此页面会自动继续。" }

@@ -486,9 +486,6 @@
   "native.privateTasks.shared": "Shared",
   "native.scanner.hint": "Point the camera at the QR code",
   "native.scanner.explanation": "Open Happy on your computer.",
-  "native.scanner.reading": "Scanning the H",
-  "native.scanner.checking": "Checking the H…",
-  "native.scanner.fallback": "Couldn’t verify the H. Scan the QR code on your computer.",
   "native.shares.share": "Share",
   "native.shares.shareLink": "Share Link",
   "native.shares.title": "Share",
@@ -5980,7 +5977,7 @@
   "native.plugins.uninstallFailed": "Couldn’t uninstall the plugin",
   "native.plugins.version": "Version ${version}",
   "native.plugins.install": "Install",
-  "native.plugins.installAgain": "Install Again",
+  "native.plugins.installAgain": "Install another",
   "native.plugins.signOut": "Sign Out",
   "native.plugins.remove": "Remove",
   "native.plugins.removeTitle": "Remove ${name}?",
@@ -6001,7 +5998,6 @@
   "native.plugins.view": "View",
   "native.plugins.noResults": "No plugins match your search.",
   "native.plugins.nothingInstalledYet": "Nothing installed yet.",
-  "native.plugins.everythingInstalled": "You’ve installed every plugin.",
   "native.plugins.nothingFromTeam": "Your team hasn’t made a plugin yet.",
   "native.plugins.preview": "Preview",
   "native.plugins.whatAgentsCanDo": "What agents can do",
@@ -6022,6 +6018,31 @@
   "native.plugins.justYou": "Just you",
   "native.plugins.versionLabel": "Version",
   "native.plugins.more": "More",
+  "native.plugins.installedCount": {
+    "params": {
+      "count": "Int"
+    },
+    "plural": "count",
+    "one": "${count} installed",
+    "other": "${count} installed"
+  },
+  "native.plugins.someMember": "A team member",
+  "native.plugins.connectedBy": "Connected by ${name}",
+  "native.plugins.addedBy": "Added by ${name}",
+  "native.plugins.off": "Off",
+  "native.plugins.notConnectedYet": "Not connected yet",
+  "native.plugins.whoFor": "Who it is for",
+  "native.plugins.justForMe": "Just for me",
+  "native.plugins.justForMeSummary": "Only your agents use it, with your own account. Only you set it up. People who manage plugins can see what it is connected to, never your sign-in.",
+  "native.plugins.forTheTeam": "For the team",
+  "native.plugins.forTheTeamSummary": "Every member’s agents use it, all acting as the account you sign in with. It is set up once, for everyone.",
+  "native.plugins.noteTeam": "For the whole team, or just for you.",
+  "native.plugins.notePrivate": "Just for you, or for the whole team.",
+  "native.plugins.notePrivateOnly": "Just for you. Only your agents use it.",
+  "native.plugins.installedForYou": "Installed just for you. Only your agents use it.",
+  "native.plugins.connectToTurnOnShort": "Connect an account to turn it on.",
+  "native.plugins.setUpMine": "Just for you: only your agents use it, acting as the account you sign in with.",
+  "native.plugins.setUpTeam": "For the whole team: every member’s agents will act as the account you sign in with.",
   "native.plugins.who": {
     "t": "For you, on every server you’re on.",
     "note": "The note beside the main button."
@@ -6057,7 +6078,6 @@
   "native.plugins.connectToTurnOn": "Connect ${name} so agents can use it.",
   "native.plugins.oneStepLeftLead": "One step left.",
   "native.plugins.setUpTitle": "Set up ${name}",
-  "native.plugins.setUpSubtitle": "For the whole team. You can change this any time.",
   "native.plugins.howItSignsIn": {
     "t": "How it signs in",
     "note": "A setup step's header: \"2 · Connect\"."
@@ -6086,6 +6106,8 @@
     "t": "Opens the provider’s page. Come back here when you’re done.",
     "note": "A setup step's header: \"2 · Connect\"."
   },
+  "native.plugins.copySignInLink": "Copy sign-in link",
+  "native.plugins.copySignInLinkHint": "The link opens in any browser, on any device. It works once and expires in a few minutes. Don’t share it: whoever signs in connects their account here.",
   "native.plugins.enterFields": {
     "t": "Enter ${label}",
     "note": "A setup step's header: \"2 · Connect\"."
@@ -7008,10 +7030,6 @@
   "native.setupSteps.continued": {
     "t": "Continued below",
     "note": "What the secondary asks for. Under the title. The foot once the step is over."
-  },
-  "native.setupSteps.linked": {
-    "t": "Linked ${computer}",
-    "note": "Under the title. The foot once the step is over. A computer's step done, before the chat says what it came to."
   },
   "native.setupSteps.waitingFor": {
     "t": "Waiting for ${computer}…",
@@ -9683,8 +9701,24 @@
     "note": "Under the Files card on the New Tab page."
   },
   "native.computerHandoff.cardTitle": "Get Happy on your computer",
-  "native.computerHandoff.cardBody": "Let agents work on your files and apps, right from your computer.",
+  "native.computerHandoff.cardBody": "Your projects live on your computer. Connect it, and your agents can open them, run code and do real work.",
   "native.computerHandoff.continue": "Continue on desktop",
+  "native.computerHandoff.mobile": {
+    "t": "Continue here",
+    "note": "Second button on the chat's computer card, and on the screen it opens: set up on this phone instead. Under \"Continue on desktop\"; it may wrap."
+  },
+  "native.computerHandoff.mobileResult": {
+    "t": "Continuing here",
+    "note": "The computer card after \"Continue here\": the setup goes on here, on the phone."
+  },
+  "native.computerHandoff.done": {
+    "t": "Continued on your computer",
+    "note": "The computer card once the computer is connected and its name isn't known: the setup went on there."
+  },
+  "native.computerHandoff.doneNamed": {
+    "t": "Continued on ${computer}",
+    "note": "The computer card once the computer is connected; ${computer} is its name, such as Sam's MacBook Pro."
+  },
   "native.computerHandoff.screenTitle": "Continue on your computer",
   "native.computerHandoff.waitingTitle": "Continuing on your computer",
   "native.computerHandoff.waitingBody": "Finish setup on your computer. This screen moves on by itself once it's done.",

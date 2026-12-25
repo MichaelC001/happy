@@ -1593,9 +1593,6 @@ extension JapaneseText {
     public var native_privateTasks_shared: String { "共有" }
     public var native_scanner_hint: String { "カメラを QR コードに向けてください" }
     public var native_scanner_explanation: String { "パソコンで Happy を開いてください。" }
-    public var native_scanner_reading: String { "H をスキャン中" }
-    public var native_scanner_checking: String { "H を確認中…" }
-    public var native_scanner_fallback: String { "H を確認できませんでした。パソコンの QR コードをスキャンしてください。" }
     public var native_shares_share: String { "共有" }
     public var native_shares_shareLink: String { "リンクを共有" }
     public var native_shares_title: String { "共有" }
@@ -4456,7 +4453,7 @@ extension JapaneseText {
         "バージョン \(version)"
     }
     public var native_plugins_install: String { "インストール" }
-    public var native_plugins_installAgain: String { "再インストール" }
+    public var native_plugins_installAgain: String { "もう1つインストール" }
     public var native_plugins_signOut: String { "サインアウト" }
     public var native_plugins_remove: String { "外す" }
     public func native_plugins_removeTitle(name: String) -> String {
@@ -4479,7 +4476,6 @@ extension JapaneseText {
     public var native_plugins_view: String { "表示" }
     public var native_plugins_noResults: String { "検索に一致するプラグインはありません。" }
     public var native_plugins_nothingInstalledYet: String { "インストール済みのものはまだありません。" }
-    public var native_plugins_everythingInstalled: String { "すべてのプラグインをインストール済みです。" }
     public var native_plugins_nothingFromTeam: String { "チームはまだプラグインを作成していません。" }
     public var native_plugins_preview: String { "プレビュー" }
     public var native_plugins_whatAgentsCanDo: String { "エージェントにできること" }
@@ -4495,6 +4491,30 @@ extension JapaneseText {
     public var native_plugins_justYou: String { "自分のみ" }
     public var native_plugins_versionLabel: String { "バージョン" }
     public var native_plugins_more: String { "その他" }
+    public func native_plugins_installedCount(count: Int) -> String {
+        Plural.japanese(count, other: "\(TextNumber.format(count, "ja")) 件インストール済み")
+    }
+    public var native_plugins_someMember: String { "チームメンバー" }
+    public func native_plugins_connectedBy(name: String) -> String {
+        "接続した人：\(name)"
+    }
+    public func native_plugins_addedBy(name: String) -> String {
+        "追加した人：\(name)"
+    }
+    public var native_plugins_off: String { "オフ" }
+    public var native_plugins_notConnectedYet: String { "未接続" }
+    public var native_plugins_whoFor: String { "対象" }
+    public var native_plugins_justForMe: String { "自分専用" }
+    public var native_plugins_justForMeSummary: String { "自分のアカウントで、自分のエージェントだけが使います。設定できるのは自分だけです。プラグインの管理者には接続先が見えますが、サインイン情報は見えません。" }
+    public var native_plugins_forTheTeam: String { "チーム向け" }
+    public var native_plugins_forTheTeamSummary: String { "全メンバーのエージェントが、あなたがサインインしたアカウントとして使います。全員分を一度だけ設定します。" }
+    public var native_plugins_noteTeam: String { "チーム全体、または自分だけで使えます。" }
+    public var native_plugins_notePrivate: String { "自分だけ、またはチーム全体で使えます。" }
+    public var native_plugins_notePrivateOnly: String { "自分専用です。使うのは自分のエージェントだけです。" }
+    public var native_plugins_installedForYou: String { "自分専用としてインストール済み。使うのは自分のエージェントだけです。" }
+    public var native_plugins_connectToTurnOnShort: String { "アカウントを接続するとオンにできます。" }
+    public var native_plugins_setUpMine: String { "自分専用：自分のエージェントだけが、サインインしたアカウントとして使います。" }
+    public var native_plugins_setUpTeam: String { "チーム全体向け：全メンバーのエージェントが、あなたがサインインしたアカウントとして動作します。" }
     public var native_plugins_who: String { "あなた用です。参加しているすべてのサーバーで使えます。" }
     public var native_plugins_who_2: String { "チーム全体用です。" }
     public func native_plugins_who_payPerUse(who: String) -> String {
@@ -4514,7 +4534,6 @@ extension JapaneseText {
     public func native_plugins_setUpTitle(name: String) -> String {
         "\(name) を設定"
     }
-    public var native_plugins_setUpSubtitle: String { "チーム全体用です。いつでも変更できます。" }
     public var native_plugins_howItSignsIn: String { "サインイン方法" }
     public var native_plugins_connectStep: String { "接続" }
     public var native_plugins_pasteStep: String { "認証情報を貼り付け" }
@@ -4524,6 +4543,8 @@ extension JapaneseText {
         "\(label) で接続"
     }
     public var native_plugins_connectHint: String { "プロバイダのページが開きます。完了したらここに戻ってください。" }
+    public var native_plugins_copySignInLink: String { "サインインリンクをコピー" }
+    public var native_plugins_copySignInLinkHint: String { "リンクはどのデバイスのどのブラウザでも開けます。使えるのは1回だけで、数分で期限が切れます。共有しないでください。サインインした人のアカウントがここに接続されます。" }
     public func native_plugins_enterFields(label: String) -> String {
         "\(label) を入力"
     }
@@ -4978,9 +4999,6 @@ extension JapaneseText {
     public var native_setupSteps_later: String { "後で" }
     public var native_setupSteps_cancel: String { "キャンセル" }
     public var native_setupSteps_continued: String { "続きは下に" }
-    public func native_setupSteps_linked(computer: String) -> String {
-        "\(computer) をリンクしました"
-    }
     public func native_setupSteps_waitingFor(computer: String) -> String {
         "\(computer) を待っています…"
     }
@@ -6586,8 +6604,14 @@ extension JapaneseText {
     public var native_newTab_memoryDetail: String { "チームが覚えていることを見る" }
     public var native_newTab_filesDetail: String { "チームのボールトを見る" }
     public var native_computerHandoff_cardTitle: String { "コンピューターで Happy を使う" }
-    public var native_computerHandoff_cardBody: String { "エージェントがコンピューター上のファイルやアプリで直接作業できます。" }
+    public var native_computerHandoff_cardBody: String { "プロジェクトはコンピューターにあります。接続すると、エージェントがプロジェクトを開き、コードを実行して、本格的に作業できます。" }
     public var native_computerHandoff_continue: String { "デスクトップで続ける" }
+    public var native_computerHandoff_mobile: String { "ここで続ける" }
+    public var native_computerHandoff_mobileResult: String { "ここで続行中" }
+    public var native_computerHandoff_done: String { "コンピューターで続行しました" }
+    public func native_computerHandoff_doneNamed(computer: String) -> String {
+        "\(computer) で続行しました"
+    }
     public var native_computerHandoff_screenTitle: String { "コンピューターで続ける" }
     public var native_computerHandoff_waitingTitle: String { "コンピューターで続行中" }
     public var native_computerHandoff_waitingBody: String { "コンピューターで設定を完了してください。完了すると、この画面は自動的に進みます。" }

@@ -1593,9 +1593,6 @@ extension KoreanText {
     public var native_privateTasks_shared: String { "공유됨" }
     public var native_scanner_hint: String { "카메라를 QR 코드에 맞추십시오" }
     public var native_scanner_explanation: String { "컴퓨터에서 Happy를 여십시오." }
-    public var native_scanner_reading: String { "H 스캔 중" }
-    public var native_scanner_checking: String { "H 확인 중…" }
-    public var native_scanner_fallback: String { "H를 확인하지 못했습니다. 컴퓨터의 QR 코드를 스캔하십시오." }
     public var native_shares_share: String { "공유" }
     public var native_shares_shareLink: String { "링크 공유" }
     public var native_shares_title: String { "공유" }
@@ -4456,7 +4453,7 @@ extension KoreanText {
         "버전 \(version)"
     }
     public var native_plugins_install: String { "설치" }
-    public var native_plugins_installAgain: String { "다시 설치" }
+    public var native_plugins_installAgain: String { "하나 더 설치" }
     public var native_plugins_signOut: String { "로그아웃" }
     public var native_plugins_remove: String { "제거" }
     public func native_plugins_removeTitle(name: String) -> String {
@@ -4479,7 +4476,6 @@ extension KoreanText {
     public var native_plugins_view: String { "보기" }
     public var native_plugins_noResults: String { "검색과 일치하는 플러그인이 없습니다." }
     public var native_plugins_nothingInstalledYet: String { "아직 설치된 항목이 없습니다." }
-    public var native_plugins_everythingInstalled: String { "모든 플러그인을 설치했습니다." }
     public var native_plugins_nothingFromTeam: String { "팀에서 만든 플러그인이 아직 없습니다." }
     public var native_plugins_preview: String { "미리 보기" }
     public var native_plugins_whatAgentsCanDo: String { "에이전트가 할 수 있는 일" }
@@ -4495,6 +4491,30 @@ extension KoreanText {
     public var native_plugins_justYou: String { "나만" }
     public var native_plugins_versionLabel: String { "버전" }
     public var native_plugins_more: String { "더 보기" }
+    public func native_plugins_installedCount(count: Int) -> String {
+        Plural.korean(count, other: "\(TextNumber.format(count, "ko"))개 설치됨")
+    }
+    public var native_plugins_someMember: String { "팀 멤버" }
+    public func native_plugins_connectedBy(name: String) -> String {
+        "연결한 사람: \(name)"
+    }
+    public func native_plugins_addedBy(name: String) -> String {
+        "추가한 사람: \(name)"
+    }
+    public var native_plugins_off: String { "꺼짐" }
+    public var native_plugins_notConnectedYet: String { "아직 연결 안 됨" }
+    public var native_plugins_whoFor: String { "사용 대상" }
+    public var native_plugins_justForMe: String { "나만 사용" }
+    public var native_plugins_justForMeSummary: String { "내 계정으로 내 에이전트만 사용해요. 나만 설정할 수 있어요. 플러그인 관리자는 무엇에 연결됐는지 볼 수 있지만, 내 로그인 정보는 볼 수 없어요." }
+    public var native_plugins_forTheTeam: String { "팀용" }
+    public var native_plugins_forTheTeamSummary: String { "모든 멤버의 에이전트가 내가 로그인한 계정으로 사용해요. 모두를 위해 한 번만 설정하면 돼요." }
+    public var native_plugins_noteTeam: String { "팀 전체 또는 나만 사용하도록 설치할 수 있어요." }
+    public var native_plugins_notePrivate: String { "나만 또는 팀 전체가 사용하도록 설치할 수 있어요." }
+    public var native_plugins_notePrivateOnly: String { "나만 사용해요. 내 에이전트만 사용할 수 있어요." }
+    public var native_plugins_installedForYou: String { "나만 사용하도록 설치됨. 내 에이전트만 사용해요." }
+    public var native_plugins_connectToTurnOnShort: String { "켜려면 계정을 연결하세요." }
+    public var native_plugins_setUpMine: String { "나만 사용해요. 내 에이전트만 내가 로그인한 계정으로 작동해요." }
+    public var native_plugins_setUpTeam: String { "팀 전체용이에요. 모든 멤버의 에이전트가 내가 로그인한 계정으로 작동해요." }
     public var native_plugins_who: String { "내가 속한 모든 서버에서 나만 사용합니다." }
     public var native_plugins_who_2: String { "팀 전체가 사용합니다." }
     public func native_plugins_who_payPerUse(who: String) -> String {
@@ -4514,7 +4534,6 @@ extension KoreanText {
     public func native_plugins_setUpTitle(name: String) -> String {
         "\(name) 설정"
     }
-    public var native_plugins_setUpSubtitle: String { "팀 전체에 적용됩니다. 언제든지 변경할 수 있습니다." }
     public var native_plugins_howItSignsIn: String { "로그인 방식" }
     public var native_plugins_connectStep: String { "연결" }
     public var native_plugins_pasteStep: String { "자격 증명 붙여넣기" }
@@ -4524,6 +4543,8 @@ extension KoreanText {
         "\(label)(으)로 연결"
     }
     public var native_plugins_connectHint: String { "제공업체의 페이지가 열립니다. 완료한 후 여기로 돌아오십시오." }
+    public var native_plugins_copySignInLink: String { "로그인 링크 복사" }
+    public var native_plugins_copySignInLinkHint: String { "링크는 어떤 기기의 어떤 브라우저에서든 열 수 있어요. 한 번만 쓸 수 있고 몇 분 뒤 만료돼요. 공유하지 마세요. 로그인한 사람의 계정이 여기에 연결돼요." }
     public func native_plugins_enterFields(label: String) -> String {
         "\(label) 입력"
     }
@@ -4978,9 +4999,6 @@ extension KoreanText {
     public var native_setupSteps_later: String { "나중에" }
     public var native_setupSteps_cancel: String { "취소" }
     public var native_setupSteps_continued: String { "아래에서 계속" }
-    public func native_setupSteps_linked(computer: String) -> String {
-        "\(computer) 연결됨"
-    }
     public func native_setupSteps_waitingFor(computer: String) -> String {
         "\(computer) 기다리는 중…"
     }
@@ -6586,8 +6604,14 @@ extension KoreanText {
     public var native_newTab_memoryDetail: String { "팀이 기억하는 것 보기" }
     public var native_newTab_filesDetail: String { "팀의 볼트 둘러보기" }
     public var native_computerHandoff_cardTitle: String { "컴퓨터에서 Happy 사용하기" }
-    public var native_computerHandoff_cardBody: String { "에이전트가 컴퓨터에서 바로 파일과 앱으로 작업하게 하세요." }
+    public var native_computerHandoff_cardBody: String { "프로젝트는 컴퓨터에 있습니다. 연결하면 에이전트가 프로젝트를 열고 코드를 실행하며 실제 작업을 할 수 있습니다." }
     public var native_computerHandoff_continue: String { "데스크톱에서 계속" }
+    public var native_computerHandoff_mobile: String { "여기서 계속" }
+    public var native_computerHandoff_mobileResult: String { "여기서 계속하는 중" }
+    public var native_computerHandoff_done: String { "컴퓨터에서 계속함" }
+    public func native_computerHandoff_doneNamed(computer: String) -> String {
+        "\(computer)에서 계속함"
+    }
     public var native_computerHandoff_screenTitle: String { "컴퓨터에서 계속하기" }
     public var native_computerHandoff_waitingTitle: String { "컴퓨터에서 계속하는 중" }
     public var native_computerHandoff_waitingBody: String { "컴퓨터에서 설정을 마치세요. 완료되면 이 화면이 자동으로 넘어갑니다." }

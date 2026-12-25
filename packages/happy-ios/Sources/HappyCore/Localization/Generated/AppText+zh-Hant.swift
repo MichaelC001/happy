@@ -1593,9 +1593,6 @@ extension TraditionalChineseText {
     public var native_privateTasks_shared: String { "共享" }
     public var native_scanner_hint: String { "將相機對準 QR 碼" }
     public var native_scanner_explanation: String { "在電腦上開啟 Happy。" }
-    public var native_scanner_reading: String { "正在掃描字母 H" }
-    public var native_scanner_checking: String { "正在驗證字母 H…" }
-    public var native_scanner_fallback: String { "無法驗證字母 H。請掃描電腦上的 QR 碼。" }
     public var native_shares_share: String { "共享" }
     public var native_shares_shareLink: String { "共享連結" }
     public var native_shares_title: String { "共享" }
@@ -4456,7 +4453,7 @@ extension TraditionalChineseText {
         "版本 \(version)"
     }
     public var native_plugins_install: String { "安裝" }
-    public var native_plugins_installAgain: String { "重新安裝" }
+    public var native_plugins_installAgain: String { "再安裝一個" }
     public var native_plugins_signOut: String { "登出" }
     public var native_plugins_remove: String { "移除" }
     public func native_plugins_removeTitle(name: String) -> String {
@@ -4479,7 +4476,6 @@ extension TraditionalChineseText {
     public var native_plugins_view: String { "檢視" }
     public var native_plugins_noResults: String { "沒有符合搜尋條件的外掛程式。" }
     public var native_plugins_nothingInstalledYet: String { "尚未安裝任何項目。" }
-    public var native_plugins_everythingInstalled: String { "你已安裝所有外掛程式。" }
     public var native_plugins_nothingFromTeam: String { "你的團隊尚未製作外掛程式。" }
     public var native_plugins_preview: String { "預覽" }
     public var native_plugins_whatAgentsCanDo: String { "代理可以做什麼" }
@@ -4495,6 +4491,30 @@ extension TraditionalChineseText {
     public var native_plugins_justYou: String { "僅限你" }
     public var native_plugins_versionLabel: String { "版本" }
     public var native_plugins_more: String { "更多" }
+    public func native_plugins_installedCount(count: Int) -> String {
+        Plural.chinese(count, other: "已安裝 \(TextNumber.format(count, "zh-Hant")) 個")
+    }
+    public var native_plugins_someMember: String { "一位團隊成員" }
+    public func native_plugins_connectedBy(name: String) -> String {
+        "連線者：\(name)"
+    }
+    public func native_plugins_addedBy(name: String) -> String {
+        "新增者：\(name)"
+    }
+    public var native_plugins_off: String { "關" }
+    public var native_plugins_notConnectedYet: String { "尚未連線" }
+    public var native_plugins_whoFor: String { "適用對象" }
+    public var native_plugins_justForMe: String { "僅供我使用" }
+    public var native_plugins_justForMeSummary: String { "只有你的代理程式會使用它，並使用你自己的帳號。只有你能設定它。管理外掛的人看得到它連接到什麼，但看不到你的登入資訊。" }
+    public var native_plugins_forTheTeam: String { "供團隊使用" }
+    public var native_plugins_forTheTeamSummary: String { "每位成員的代理程式都會以你登入的帳號使用它。只需為所有人設定一次。" }
+    public var native_plugins_noteTeam: String { "供整個團隊使用，或僅供你使用。" }
+    public var native_plugins_notePrivate: String { "僅供你使用，或供整個團隊使用。" }
+    public var native_plugins_notePrivateOnly: String { "僅供你使用。只有你的代理程式會使用它。" }
+    public var native_plugins_installedForYou: String { "僅為你安裝。只有你的代理程式會使用它。" }
+    public var native_plugins_connectToTurnOnShort: String { "連線帳號後即可開啟。" }
+    public var native_plugins_setUpMine: String { "僅供你使用：只有你的代理程式會以你登入的帳號使用它。" }
+    public var native_plugins_setUpTeam: String { "供整個團隊使用：每位成員的代理程式都會以你登入的帳號行事。" }
     public var native_plugins_who: String { "供你在所在的每台伺服器上使用。" }
     public var native_plugins_who_2: String { "供整個團隊使用。" }
     public func native_plugins_who_payPerUse(who: String) -> String {
@@ -4514,7 +4534,6 @@ extension TraditionalChineseText {
     public func native_plugins_setUpTitle(name: String) -> String {
         "設定 \(name)"
     }
-    public var native_plugins_setUpSubtitle: String { "供整個團隊使用。你隨時可以變更。" }
     public var native_plugins_howItSignsIn: String { "登入方式" }
     public var native_plugins_connectStep: String { "連接" }
     public var native_plugins_pasteStep: String { "貼上你的憑證" }
@@ -4524,6 +4543,8 @@ extension TraditionalChineseText {
         "使用 \(label) 連接"
     }
     public var native_plugins_connectHint: String { "會開啟供應商的頁面。完成後請回到這裡。" }
+    public var native_plugins_copySignInLink: String { "複製登入連結" }
+    public var native_plugins_copySignInLinkHint: String { "連結可在任何裝置的任何瀏覽器中開啟，只能使用一次，幾分鐘後過期。請勿分享：誰登入，就會把誰的帳號連接到這裡。" }
     public func native_plugins_enterFields(label: String) -> String {
         "輸入 \(label)"
     }
@@ -4978,9 +4999,6 @@ extension TraditionalChineseText {
     public var native_setupSteps_later: String { "稍後" }
     public var native_setupSteps_cancel: String { "取消" }
     public var native_setupSteps_continued: String { "接續在下方" }
-    public func native_setupSteps_linked(computer: String) -> String {
-        "已連結 \(computer)"
-    }
     public func native_setupSteps_waitingFor(computer: String) -> String {
         "正在等待 \(computer)…"
     }
@@ -6586,8 +6604,14 @@ extension TraditionalChineseText {
     public var native_newTab_memoryDetail: String { "查看團隊記住的內容" }
     public var native_newTab_filesDetail: String { "瀏覽團隊的保管庫" }
     public var native_computerHandoff_cardTitle: String { "在電腦上使用 Happy" }
-    public var native_computerHandoff_cardBody: String { "讓代理直接在你的電腦上處理檔案和應用程式。" }
+    public var native_computerHandoff_cardBody: String { "你的專案都在電腦上。連接電腦後，代理就能開啟專案、執行程式碼，真正動手做事。" }
     public var native_computerHandoff_continue: String { "在電腦上繼續" }
+    public var native_computerHandoff_mobile: String { "在此繼續" }
+    public var native_computerHandoff_mobileResult: String { "正在此處繼續" }
+    public var native_computerHandoff_done: String { "已在電腦上繼續" }
+    public func native_computerHandoff_doneNamed(computer: String) -> String {
+        "已在 \(computer) 上繼續"
+    }
     public var native_computerHandoff_screenTitle: String { "在你的電腦上繼續" }
     public var native_computerHandoff_waitingTitle: String { "正在電腦上繼續" }
     public var native_computerHandoff_waitingBody: String { "在電腦上完成設定。完成後此畫面會自動繼續。" }

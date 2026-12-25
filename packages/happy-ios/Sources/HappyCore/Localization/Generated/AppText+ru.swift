@@ -1593,9 +1593,6 @@ extension RussianText {
     public var native_privateTasks_shared: String { "Общая" }
     public var native_scanner_hint: String { "Наведите камеру на QR-код" }
     public var native_scanner_explanation: String { "Откройте Happy на компьютере." }
-    public var native_scanner_reading: String { "Сканирование буквы H" }
-    public var native_scanner_checking: String { "Проверяем букву H…" }
-    public var native_scanner_fallback: String { "Не удалось проверить букву H. Отсканируйте QR-код на компьютере." }
     public var native_shares_share: String { "Поделиться" }
     public var native_shares_shareLink: String { "Поделиться ссылкой" }
     public var native_shares_title: String { "Поделиться" }
@@ -4456,7 +4453,7 @@ extension RussianText {
         "Версия \(version)"
     }
     public var native_plugins_install: String { "Установить" }
-    public var native_plugins_installAgain: String { "Установить снова" }
+    public var native_plugins_installAgain: String { "Установить ещё один" }
     public var native_plugins_signOut: String { "Выйти" }
     public var native_plugins_remove: String { "Убрать" }
     public func native_plugins_removeTitle(name: String) -> String {
@@ -4479,7 +4476,6 @@ extension RussianText {
     public var native_plugins_view: String { "Посмотреть" }
     public var native_plugins_noResults: String { "Нет плагинов по вашему запросу." }
     public var native_plugins_nothingInstalledYet: String { "Ничего не установлено." }
-    public var native_plugins_everythingInstalled: String { "Вы установили все плагины." }
     public var native_plugins_nothingFromTeam: String { "Ваша команда ещё не создала ни одного плагина." }
     public var native_plugins_preview: String { "Предпросмотр" }
     public var native_plugins_whatAgentsCanDo: String { "Что умеют агенты" }
@@ -4495,6 +4491,30 @@ extension RussianText {
     public var native_plugins_justYou: String { "Только вы" }
     public var native_plugins_versionLabel: String { "Версия" }
     public var native_plugins_more: String { "Ещё" }
+    public func native_plugins_installedCount(count: Int) -> String {
+        Plural.russian(count, one: "Установлен \(TextNumber.format(count, "ru"))", few: "Установлено \(TextNumber.format(count, "ru"))", many: "Установлено \(TextNumber.format(count, "ru"))", other: "Установлено \(TextNumber.format(count, "ru"))")
+    }
+    public var native_plugins_someMember: String { "Участник команды" }
+    public func native_plugins_connectedBy(name: String) -> String {
+        "Кто подключил: \(name)"
+    }
+    public func native_plugins_addedBy(name: String) -> String {
+        "Кто добавил: \(name)"
+    }
+    public var native_plugins_off: String { "Выкл." }
+    public var native_plugins_notConnectedYet: String { "Пока не подключено" }
+    public var native_plugins_whoFor: String { "Для кого" }
+    public var native_plugins_justForMe: String { "Только для меня" }
+    public var native_plugins_justForMeSummary: String { "Им пользуются только ваши агенты, с вашей учётной записью. Настраиваете его только вы. Те, кто управляет плагинами, видят, к чему он подключён, но не ваши данные для входа." }
+    public var native_plugins_forTheTeam: String { "Для команды" }
+    public var native_plugins_forTheTeamSummary: String { "Им пользуются агенты всех участников от имени учётной записи, в которую вы войдёте. Настраивается один раз для всех." }
+    public var native_plugins_noteTeam: String { "Для всей команды или только для вас." }
+    public var native_plugins_notePrivate: String { "Только для вас или для всей команды." }
+    public var native_plugins_notePrivateOnly: String { "Только для вас. Им пользуются только ваши агенты." }
+    public var native_plugins_installedForYou: String { "Установлен только для вас. Им пользуются только ваши агенты." }
+    public var native_plugins_connectToTurnOnShort: String { "Подключите учётную запись, чтобы включить." }
+    public var native_plugins_setUpMine: String { "Только для вас: им пользуются только ваши агенты от имени учётной записи, в которую вы войдёте." }
+    public var native_plugins_setUpTeam: String { "Для всей команды: агенты всех участников будут действовать от имени учётной записи, в которую вы войдёте." }
     public var native_plugins_who: String { "Для вас, на всех серверах, где вы состоите." }
     public var native_plugins_who_2: String { "Для всей команды." }
     public func native_plugins_who_payPerUse(who: String) -> String {
@@ -4514,7 +4534,6 @@ extension RussianText {
     public func native_plugins_setUpTitle(name: String) -> String {
         "Настройка \(name)"
     }
-    public var native_plugins_setUpSubtitle: String { "Для всей команды. Это можно изменить в любой момент." }
     public var native_plugins_howItSignsIn: String { "Как выполняется вход" }
     public var native_plugins_connectStep: String { "Подключение" }
     public var native_plugins_pasteStep: String { "Вставьте учётные данные" }
@@ -4524,6 +4543,8 @@ extension RussianText {
         "Подключиться через \(label)"
     }
     public var native_plugins_connectHint: String { "Откроется страница провайдера. Когда закончите, вернитесь сюда." }
+    public var native_plugins_copySignInLink: String { "Скопировать ссылку для входа" }
+    public var native_plugins_copySignInLinkHint: String { "Ссылка открывается в любом браузере на любом устройстве. Она работает один раз и истекает через несколько минут. Не делитесь ею: кто войдёт, тот подключит сюда свой аккаунт." }
     public func native_plugins_enterFields(label: String) -> String {
         "Введите \(label)"
     }
@@ -4978,9 +4999,6 @@ extension RussianText {
     public var native_setupSteps_later: String { "Позже" }
     public var native_setupSteps_cancel: String { "Отмена" }
     public var native_setupSteps_continued: String { "Продолжение ниже" }
-    public func native_setupSteps_linked(computer: String) -> String {
-        "Подключён \(computer)"
-    }
     public func native_setupSteps_waitingFor(computer: String) -> String {
         "Ожидание \(computer)…"
     }
@@ -6586,8 +6604,14 @@ extension RussianText {
     public var native_newTab_memoryDetail: String { "Посмотрите, что помнит команда" }
     public var native_newTab_filesDetail: String { "Просматривайте хранилища команды" }
     public var native_computerHandoff_cardTitle: String { "Happy на вашем компьютере" }
-    public var native_computerHandoff_cardBody: String { "Пусть агенты работают с вашими файлами и приложениями прямо на компьютере." }
+    public var native_computerHandoff_cardBody: String { "Ваши проекты — на компьютере. Подключите его, и агенты смогут открывать их, запускать код и делать настоящую работу." }
     public var native_computerHandoff_continue: String { "Продолжить на компьютере" }
+    public var native_computerHandoff_mobile: String { "Продолжить здесь" }
+    public var native_computerHandoff_mobileResult: String { "Продолжаем здесь" }
+    public var native_computerHandoff_done: String { "Продолжено на компьютере" }
+    public func native_computerHandoff_doneNamed(computer: String) -> String {
+        "Продолжено на \(computer)"
+    }
     public var native_computerHandoff_screenTitle: String { "Продолжите на компьютере" }
     public var native_computerHandoff_waitingTitle: String { "Продолжение на компьютере" }
     public var native_computerHandoff_waitingBody: String { "Завершите настройку на компьютере. Этот экран сам перейдёт дальше, когда всё будет готово." }

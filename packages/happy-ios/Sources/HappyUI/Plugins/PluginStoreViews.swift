@@ -228,11 +228,13 @@ final class PluginRowView: UIView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ plugin: Plugin, action: PluginStoreAction, picture: UIImage?, separator: Bool) {
+    /// `count`: how many times it is installed, said before its tagline.
+    func show(_ plugin: Plugin, action: PluginStoreAction, count: Int = 0, picture: UIImage?, separator: Bool) {
         pluginId = plugin.id
         title.text = plugin.name
-        tagline.text = plugin.tagline
-        tagline.isHidden = plugin.tagline.isEmpty
+        let words = [count > 0 && plugin.kind == .integration ? Strings.Plugins.installedCount(count) : "", plugin.tagline].filter { !$0.isEmpty }.joined(separator: " · ")
+        tagline.text = words
+        tagline.isHidden = words.isEmpty
         pill.show(action)
         icon.show(picture, radius: PluginRowLayout.Metrics.iconRadius)
         showsSeparator = separator
@@ -240,7 +242,7 @@ final class PluginRowView: UIView {
         pill.accessibilityIdentifier = "plugin-pill:\(plugin.id)"
         title.accessibilityTraits = .button
         title.isAccessibilityElement = true
-        title.accessibilityLabel = [plugin.name, plugin.tagline].filter { !$0.isEmpty }.joined(separator: ", ")
+        title.accessibilityLabel = [plugin.name, words].filter { !$0.isEmpty }.joined(separator: ", ")
         setNeedsLayout()
     }
 
@@ -702,6 +704,144 @@ final class PluginInfoView: UIView {
         for (index, line) in separators.enumerated() {
             line.isHidden = index >= layout.separators.count
             if index < layout.separators.count { line.frame = layout.separators[index] }
+        }
+    }
+}
+
+/// Every installation of a plugin (`PluginInstallationsLayout`), grouped by
+/// whose it is: what it is, who connected it, to where, and where it stands. A tap on one the
+/// person may set up opens its setup.
+final class PluginInstallationsView: UIView {
+    enum Tone { case ready, waiting, quiet }
+
+    struct Item {
+        var id: String
+        var picture: UIImage?
+        var name: String
+        var detail: String
+        var status: String
+        var tone: Tone
+        var opened: (() -> Void)?
+    }
+
+    struct Group {
+        var heading: String
+        /// Whose it is, for a person's.
+        var face: Row.Mark?
+        var items: [Item]
+    }
+
+    private final class RowView: UIControl {
+        let icon = PluginIconView()
+        let name = UILabel.store(StoreFonts.groupTitle, Palette.text)
+        let detail = UILabel.store(StoreFonts.groupDescription, Palette.settingsSecondary, lines: 3)
+        let dot = UIView()
+        let status = UILabel.store(StoreFonts.groupCount, Palette.settingsSecondary, lines: 2)
+        let chevron = UIImageView(image: Glyphs.image("chevron-forward", size: 14))
+        let separator = UIView()
+        var opened: (() -> Void)?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            dot.layer.cornerRadius = PluginInstallationsLayout.Metrics.dot / 2
+            status.textAlignment = .right
+            chevron.tintColor = UIColor(Palette.settingsSecondary)
+            chevron.contentMode = .center
+            separator.backgroundColor = UIColor(Palette.storeHairline)
+            for view in [icon, name, detail, dot, status, chevron, separator] as [UIView] {
+                view.isUserInteractionEnabled = false
+                addSubview(view)
+            }
+            isAccessibilityElement = true
+            addAction(UIAction { [weak self] _ in self?.opened?() }, for: .touchUpInside)
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        override var isHighlighted: Bool {
+            didSet { backgroundColor = isHighlighted ? UIColor(Palette.rowPressed) : nil }
+        }
+
+        func show(_ item: Item) {
+            icon.show(item.picture, radius: PluginInstallationsLayout.Metrics.markRadius)
+            name.text = item.name
+            detail.text = item.detail
+            detail.isHidden = item.detail.isEmpty
+            status.text = item.status
+            dot.backgroundColor = UIColor(item.tone == .ready ? Palette.storeSuccess : item.tone == .waiting ? Palette.storeSetupInk : Palette.settingsSecondary)
+            opened = item.opened
+            isEnabled = item.opened != nil
+            chevron.isHidden = item.opened == nil
+            accessibilityIdentifier = "plugin-installation:\(item.id)"
+            accessibilityLabel = [item.name, item.detail, item.status].filter { !$0.isEmpty }.joined(separator: ", ")
+            accessibilityTraits = item.opened == nil ? .staticText : .button
+        }
+    }
+
+    private var headings: [UILabel] = []
+    private var faces: [DetailMarkView] = []
+    private var rows: [[RowView]] = []
+    /// What it shows, for the tests: each group's heading with its rows' names and details.
+    private(set) var shown: [(heading: String, names: [String], details: [String])] = []
+
+    func show(_ groups: [Group], images: Images) {
+        shown = groups.map { ($0.heading, $0.items.map(\.name), $0.items.map(\.detail)) }
+        if rows.map(\.count) != groups.map(\.items.count) {
+            for view in headings as [UIView] + faces + rows.flatMap({ $0 }) { view.removeFromSuperview() }
+            headings = groups.map { _ in
+                let label = UILabel.store(StoreFonts.groupCount, Palette.settingsSecondary)
+                label.accessibilityTraits = .header
+                addSubview(label)
+                return label
+            }
+            faces = groups.map { _ in
+                let face = DetailMarkView()
+                face.round = true
+                face.isUserInteractionEnabled = false
+                addSubview(face)
+                return face
+            }
+            rows = groups.map { group in
+                group.items.map { _ in
+                    let row = RowView()
+                    addSubview(row)
+                    return row
+                }
+            }
+        }
+        for (index, group) in groups.enumerated() {
+            headings[index].text = group.heading
+            faces[index].images = images
+            faces[index].isHidden = group.face == nil
+            faces[index].mark = group.face ?? .none
+            for (row, item) in zip(rows[index], group.items) { row.show(item) }
+        }
+        setNeedsLayout()
+    }
+
+    func layout(width: CGFloat) -> PluginInstallationsLayout {
+        PluginInstallationsLayout(width: width, groups: zip(zip(headings, faces), rows).map { head, rows in
+            .init(heading: .label(head.0), hasFace: !head.1.isHidden, rows: rows.map { .init(name: .label($0.name), detail: $0.detail.isHidden ? nil : .label($0.detail), status: .label($0.status)) })
+        }, hairline: 1 / max(1, traitCollection.displayScale))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let layout = layout(width: bounds.width)
+        for (index, group) in layout.groups.enumerated() {
+            headings[index].frame = group.heading
+            faces[index].frame = group.face ?? .zero
+            for (row, laid) in zip(rows[index], group.rows) {
+                row.frame = laid.frame
+                row.icon.frame = laid.mark
+                row.name.frame = laid.name
+                row.detail.frame = laid.detail ?? .zero
+                row.dot.frame = laid.dot
+                row.status.frame = laid.status
+                row.chevron.frame = laid.chevron
+                row.separator.isHidden = laid.separator == nil
+                row.separator.frame = laid.separator ?? .zero
+            }
         }
     }
 }

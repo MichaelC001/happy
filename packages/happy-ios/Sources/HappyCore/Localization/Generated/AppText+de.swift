@@ -1593,9 +1593,6 @@ extension GermanText {
     public var native_privateTasks_shared: String { "Geteilt" }
     public var native_scanner_hint: String { "Richte die Kamera auf den QR-Code" }
     public var native_scanner_explanation: String { "Öffne Happy auf deinem Computer." }
-    public var native_scanner_reading: String { "Das H wird gescannt" }
-    public var native_scanner_checking: String { "Das H wird geprüft…" }
-    public var native_scanner_fallback: String { "Das H konnte nicht verifiziert werden. Scanne den QR-Code auf deinem Computer." }
     public var native_shares_share: String { "Teilen" }
     public var native_shares_shareLink: String { "Link teilen" }
     public var native_shares_title: String { "Teilen" }
@@ -4456,7 +4453,7 @@ extension GermanText {
         "Version \(version)"
     }
     public var native_plugins_install: String { "Installieren" }
-    public var native_plugins_installAgain: String { "Erneut installieren" }
+    public var native_plugins_installAgain: String { "Weiteres installieren" }
     public var native_plugins_signOut: String { "Abmelden" }
     public var native_plugins_remove: String { "Entfernen" }
     public func native_plugins_removeTitle(name: String) -> String {
@@ -4479,7 +4476,6 @@ extension GermanText {
     public var native_plugins_view: String { "Ansehen" }
     public var native_plugins_noResults: String { "Keine Plug-ins passen zu deiner Suche." }
     public var native_plugins_nothingInstalledYet: String { "Noch nichts installiert." }
-    public var native_plugins_everythingInstalled: String { "Du hast alle Plug-ins installiert." }
     public var native_plugins_nothingFromTeam: String { "Dein Team hat noch kein Plug-in erstellt." }
     public var native_plugins_preview: String { "Vorschau" }
     public var native_plugins_whatAgentsCanDo: String { "Was Agents tun können" }
@@ -4495,6 +4491,30 @@ extension GermanText {
     public var native_plugins_justYou: String { "Nur du" }
     public var native_plugins_versionLabel: String { "Version" }
     public var native_plugins_more: String { "Mehr" }
+    public func native_plugins_installedCount(count: Int) -> String {
+        Plural.german(count, one: "\(TextNumber.format(count, "de")) installiert", other: "\(TextNumber.format(count, "de")) installiert")
+    }
+    public var native_plugins_someMember: String { "Ein Teammitglied" }
+    public func native_plugins_connectedBy(name: String) -> String {
+        "Verbunden von \(name)"
+    }
+    public func native_plugins_addedBy(name: String) -> String {
+        "Hinzugefügt von \(name)"
+    }
+    public var native_plugins_off: String { "Aus" }
+    public var native_plugins_notConnectedYet: String { "Noch nicht verbunden" }
+    public var native_plugins_whoFor: String { "Für wen es ist" }
+    public var native_plugins_justForMe: String { "Nur für mich" }
+    public var native_plugins_justForMeSummary: String { "Nur deine Agenten nutzen es, mit deinem eigenen Konto. Nur du richtest es ein. Wer Plugins verwaltet, sieht, womit es verbunden ist, nie deine Zugangsdaten." }
+    public var native_plugins_forTheTeam: String { "Für das Team" }
+    public var native_plugins_forTheTeamSummary: String { "Die Agenten aller Mitglieder nutzen es und handeln mit dem Konto, mit dem du dich anmeldest. Es wird einmal für alle eingerichtet." }
+    public var native_plugins_noteTeam: String { "Für das ganze Team oder nur für dich." }
+    public var native_plugins_notePrivate: String { "Nur für dich oder für das ganze Team." }
+    public var native_plugins_notePrivateOnly: String { "Nur für dich. Nur deine Agenten nutzen es." }
+    public var native_plugins_installedForYou: String { "Nur für dich installiert. Nur deine Agenten nutzen es." }
+    public var native_plugins_connectToTurnOnShort: String { "Verbinde ein Konto, um es einzuschalten." }
+    public var native_plugins_setUpMine: String { "Nur für dich: Nur deine Agenten nutzen es und handeln mit dem Konto, mit dem du dich anmeldest." }
+    public var native_plugins_setUpTeam: String { "Für das ganze Team: Die Agenten aller Mitglieder handeln mit dem Konto, mit dem du dich anmeldest." }
     public var native_plugins_who: String { "Für dich, auf jedem Server, auf dem du bist." }
     public var native_plugins_who_2: String { "Für das ganze Team." }
     public func native_plugins_who_payPerUse(who: String) -> String {
@@ -4514,7 +4534,6 @@ extension GermanText {
     public func native_plugins_setUpTitle(name: String) -> String {
         "\(name) einrichten"
     }
-    public var native_plugins_setUpSubtitle: String { "Für das ganze Team. Du kannst das jederzeit ändern." }
     public var native_plugins_howItSignsIn: String { "So meldet es sich an" }
     public var native_plugins_connectStep: String { "Verbinden" }
     public var native_plugins_pasteStep: String { "Zugangsdaten einfügen" }
@@ -4524,6 +4543,8 @@ extension GermanText {
         "Mit \(label) verbinden"
     }
     public var native_plugins_connectHint: String { "Öffnet die Seite des Anbieters. Komm danach hierher zurück." }
+    public var native_plugins_copySignInLink: String { "Anmeldelink kopieren" }
+    public var native_plugins_copySignInLinkHint: String { "Der Link öffnet sich in jedem Browser auf jedem Gerät. Er funktioniert einmal und läuft nach wenigen Minuten ab. Teile ihn nicht: Wer sich anmeldet, verbindet hier sein eigenes Konto." }
     public func native_plugins_enterFields(label: String) -> String {
         "\(label) eingeben"
     }
@@ -4978,9 +4999,6 @@ extension GermanText {
     public var native_setupSteps_later: String { "Später" }
     public var native_setupSteps_cancel: String { "Abbrechen" }
     public var native_setupSteps_continued: String { "Weiter unten fortgesetzt" }
-    public func native_setupSteps_linked(computer: String) -> String {
-        "\(computer) gekoppelt"
-    }
     public func native_setupSteps_waitingFor(computer: String) -> String {
         "Warten auf \(computer)…"
     }
@@ -6586,8 +6604,14 @@ extension GermanText {
     public var native_newTab_memoryDetail: String { "Sieh, was dein Team weiß" }
     public var native_newTab_filesDetail: String { "Durchsuche die Tresore deines Teams" }
     public var native_computerHandoff_cardTitle: String { "Happy auf deinem Computer" }
-    public var native_computerHandoff_cardBody: String { "Lass Agenten direkt auf deinem Computer mit deinen Dateien und Apps arbeiten." }
+    public var native_computerHandoff_cardBody: String { "Deine Projekte liegen auf deinem Computer. Verbinde ihn, und deine Agenten können sie öffnen, Code ausführen und richtig arbeiten." }
     public var native_computerHandoff_continue: String { "Am Computer fortfahren" }
+    public var native_computerHandoff_mobile: String { "Hier fortfahren" }
+    public var native_computerHandoff_mobileResult: String { "Hier geht’s weiter" }
+    public var native_computerHandoff_done: String { "Auf deinem Computer fortgesetzt" }
+    public func native_computerHandoff_doneNamed(computer: String) -> String {
+        "Auf \(computer) fortgesetzt"
+    }
     public var native_computerHandoff_screenTitle: String { "Weiter auf deinem Computer" }
     public var native_computerHandoff_waitingTitle: String { "Weiter auf deinem Computer" }
     public var native_computerHandoff_waitingBody: String { "Schließe die Einrichtung auf deinem Computer ab. Dieser Bildschirm geht danach von selbst weiter." }
