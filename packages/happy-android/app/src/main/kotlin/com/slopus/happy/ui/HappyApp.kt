@@ -256,6 +256,7 @@ fun HappyApp(
                                 onSettings = { go.open(MainPanelKey.SETTINGS) { nav.navigate(SettingsRoute()) } },
                                 onSettingsRow = { row -> go.open(null) { nav.openAgentSettingsRow(account.id, row) } },
                                 onOpenArtifacts = { go.open(MainPanelKey.ARTIFACTS) { nav.navigate(AgentArtifactsRoute(account.id)) } },
+                                onOpenSpaces = { go.open(MainPanelKey.ARTIFACTS) { nav.navigate(AgentArtifactsRoute(account.id, spaces = true)) } },
                                 onOpenSpace = { id, preview -> nav.openSpace(com.slopus.happy.ui.spaces.SpaceRoute(account.id, id, preview)) },
                                 onOpenSurface = { go.open(MainPanelKey.surface(it.id)) { nav.openSurface(graph, account.id, it.id) } },
                                 onOpenPlugins = { go.open(MainPanelKey.PLUGINS) { nav.navigate(com.slopus.happy.ui.plugins.PluginsRoute(account.id)) } },
@@ -340,6 +341,8 @@ fun HappyApp(
                     com.slopus.happy.push.PushPermissionPromptEffect(graph, nav, agent)
                     SessionEndedEffect(graph, nav, agent)
                     com.slopus.happy.ui.pipelines.PipelinesOffEffect(graph, nav, agent)
+                    // Every page that can be a sidebar item is visited as it opens, whichever way it was opened.
+                    com.slopus.happy.ui.connection.SidebarVisitsEffect(nav, agent?.let { graph.agentSessions.session(it) })
                     val start: Any = if (open == OpenAccount.None) StartRoute else HomeRoute
                     val motion = com.slopus.happy.ui.gates.coveredMotion(rememberNavMotion(), onboarding)
                     RetainedNavHost(nav, start, motion, modifier = Modifier.backdrop(nav)) {
@@ -416,6 +419,9 @@ private fun agentPlaceRoute(connectionId: String, row: AgentFeedRow): Any? = whe
     AgentFeedRow.Handbook -> com.slopus.happy.ui.knowledge.HandbookRoute(connectionId)
     AgentFeedRow.Memory -> com.slopus.happy.ui.knowledge.MemoryRoute(connectionId)
     AgentFeedRow.Files -> com.slopus.happy.ui.vaults.FilesRoute(connectionId)
+    is AgentFeedRow.ServerProject -> com.slopus.happy.ui.serverprojects.ServerProjectRoute(connectionId, row.id, row.name)
+    is AgentFeedRow.Artifact -> row.summary.ref.let { com.slopus.happy.ui.artifacts.ArtifactRoute(connectionId, it.id, it.version, it.type, it.title, it.followsLatest, it.pinned) }
+    AgentFeedRow.SpacesCatalog -> AgentArtifactsRoute(connectionId, spaces = true)
     else -> null
 }
 

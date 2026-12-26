@@ -6636,6 +6636,7 @@ extension PolishText {
     public func native_messaging_forwardedFromIn(name: String, channel: String) -> String {
         "Przekazano od: \(name) z #\(channel)"
     }
+    public var native_messaging_forwardedFromTask: String { "Przekazano z zadania" }
     public var native_messaging_forwardMessage: String { "Przekaż wiadomość" }
     public var native_messaging_searchChats: String { "Szukaj czatów" }
     public func native_messaging_forwardingFrom(name: String) -> String {
@@ -6743,5 +6744,10 @@ extension PolishText {
     public var native_messaging_withAI: String { "z AI" }
     public func native_messaging_nameWithAI(name: String) -> String {
         "\(name) (z AI)"
+    }
+    public var native_serverProjects_untitled: String { "Projekt" }
+    public var native_serverProjects_empty: String { "Nic tu jeszcze nie ma." }
+    public func native_serverProjects_owner(name: String) -> String {
+        "Właściciel: \(name)"
     }
 }

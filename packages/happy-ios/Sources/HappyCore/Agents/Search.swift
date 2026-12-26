@@ -110,8 +110,9 @@ public enum Search {
     }
 
     /// A sidebar row's key: a conversation is its agent's, a Surface its
-    /// own (a document's as a document), and any other space only the
-    /// phone's, which the computer never returns.
+    /// own (a document's as a document), one of the app's own pages the
+    /// computer's `page:<pageId>` (`PlaceRows.pageId`), and any other
+    /// space only the phone's, which the computer never returns.
     public static func key(_ row: Row) -> String? {
         switch row.kind {
         case .session:
@@ -124,6 +125,9 @@ public enum Search {
             if row.targetKind == "space", let id = row.targetId { return "space:\(id)" }
             // A channel is its own, wherever it is filed.
             if row.targetKind == MessagingRows.channelKind, let id = row.targetId { return "channel:\(id)" }
+            // A server project, its tab and its row in Projects as one.
+            if let id = ServerProject.opened(row) { return ServerProject.searchKey(id) }
+            if let page = PlaceRows.pageId(row) { return "page:\(page)" }
             return row.id
         default:
             return nil
@@ -193,6 +197,8 @@ public enum Search {
                 candidate.detail = agentKindLabel(row.targetKind == "agent" ? "chat" : row.targetKind)
             case "space", "openSpace":
                 candidate.detail = L.native_search_space
+            case ServerProject.rowKind, ServerProject.sectionKind:
+                candidate.detail = L.native_serverProjects_untitled
             default:
                 if row.kind == .session {
                     // A project's conversation is one of its tabs on desktop, after what the sidebar lists.

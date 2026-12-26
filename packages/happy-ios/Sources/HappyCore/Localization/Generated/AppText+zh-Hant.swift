@@ -6636,6 +6636,7 @@ extension TraditionalChineseText {
     public func native_messaging_forwardedFromIn(name: String, channel: String) -> String {
         "轉寄自 #\(channel) 的 \(name)"
     }
+    public var native_messaging_forwardedFromTask: String { "轉寄自一個任務" }
     public var native_messaging_forwardMessage: String { "轉寄訊息" }
     public var native_messaging_searchChats: String { "搜尋聊天" }
     public func native_messaging_forwardingFrom(name: String) -> String {
@@ -6743,5 +6744,10 @@ extension TraditionalChineseText {
     public var native_messaging_withAI: String { "使用 AI" }
     public func native_messaging_nameWithAI(name: String) -> String {
         "\(name)（使用 AI）"
+    }
+    public var native_serverProjects_untitled: String { "專案" }
+    public var native_serverProjects_empty: String { "這裡還沒有內容。" }
+    public func native_serverProjects_owner(name: String) -> String {
+        "擁有者：\(name)"
     }
 }

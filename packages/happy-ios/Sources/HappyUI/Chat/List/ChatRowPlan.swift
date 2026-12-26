@@ -2,6 +2,7 @@
 import HappyCore
 import HappyIcons
 import HappyLayout
+import HappyWire
 import UIKit
 
 /// One row, fully measured and placed, ready to draw: a short list of
@@ -45,6 +46,9 @@ final class ChatRowPlan: @unchecked Sendable {
     /// A strip in it runs to the screen's edges, past the row's sides
     /// (`ScreenStrip`).
     let crossesScreen: Bool
+
+    /// A table's strip, inside its row's `.scroller`.
+    static let tableId = "table"
 
     init(id: String, size: CGSize, items: [ChatDrawItem], hits: [ChatHit] = [], alpha: CGFloat = 1, accessibilityLabel: String? = nil, proposals: [(artifactId: String, layout: SidebarProposalLayout, frame: CGRect)] = [], toggles: String? = nil, flight: ChatRowFlight? = nil, mine: Bool = false, fromAnotherPerson: Bool = false, revealable: Bool = false, selection: ChatSelectable? = nil) {
         self.id = id
@@ -101,6 +105,22 @@ private final class ChatRevealMapBox: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return map
+    }
+}
+
+extension ChatRowPlan {
+    /// What lifts when a picture, recording or file at `held` is held: the
+    /// whole message, as its words lift it, with every tile of it.
+    func lifting(held: CGRect) -> ChatSelectable {
+        let tiles = items.reduce(held) { frame, item in
+            if case .media(_, let tile) = item { frame.union(tile) } else { frame }
+        }
+        if var selection {
+            selection.frame = selection.frame.union(tiles)
+            return selection
+        }
+        let bubble = hits.first { if case .copyMenu = $0.action { $0.hold } else { false } }?.frame ?? flight?.bubble.frame ?? .null
+        return .wordless(bubble.union(tiles))
     }
 }
 
@@ -431,9 +451,9 @@ enum ChatRowAction: Equatable, Sendable {
     case openSpace(id: String, title: String)
     /// The quote over a reply in a channel: the message it answers.
     case openReply(messageId: String)
-    /// "Forwarded from" over a channel's message: the original, in the
-    /// public channel it was in.
-    case openForwarded(channelId: String, messageId: String)
+    /// "Forwarded from" over a message: the original, in the conversation,
+    /// channel or DM it is in.
+    case openForwarded(HappyLink.Message)
     /// An animated sticker, by its `ChatSticker.id`: it plays once more.
     case playSticker(String)
 

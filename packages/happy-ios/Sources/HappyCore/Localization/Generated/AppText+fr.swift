@@ -6636,6 +6636,7 @@ extension FrenchText {
     public func native_messaging_forwardedFromIn(name: String, channel: String) -> String {
         "Transféré de \(name) dans #\(channel)"
     }
+    public var native_messaging_forwardedFromTask: String { "Transféré depuis une tâche" }
     public var native_messaging_forwardMessage: String { "Transférer le message" }
     public var native_messaging_searchChats: String { "Rechercher des discussions" }
     public func native_messaging_forwardingFrom(name: String) -> String {
@@ -6743,5 +6744,10 @@ extension FrenchText {
     public var native_messaging_withAI: String { "avec IA" }
     public func native_messaging_nameWithAI(name: String) -> String {
         "\(name) (avec IA)"
+    }
+    public var native_serverProjects_untitled: String { "Projet" }
+    public var native_serverProjects_empty: String { "Rien ici pour l’instant." }
+    public func native_serverProjects_owner(name: String) -> String {
+        "Propriétaire : \(name)"
     }
 }

@@ -279,8 +279,30 @@ internal fun PlaceMark(row: AgentFeedRow) {
         AgentFeedRow.Memory -> TileMark(Ionicon.ShareSocialOutline, RowTile.Indigo)
         AgentFeedRow.Files -> TileMark(Ionicon.FolderOpenOutline, RowTile.Blue)
         is AgentFeedRow.Surface -> RowTile.surface(row.type).let { (glyph, tile) -> TileMark(if (row.locked) Ionicon.LockClosedOutline else glyph, tile) }
+        is AgentFeedRow.ServerProject -> ServerProjectMark(row.id, row.icon, AgentHomeSpec.mark)
+        is AgentFeedRow.Artifact -> row.summary.avatar?.let { EntityIconMark(it, AgentHomeSpec.mark) }
+            ?: com.slopus.happy.ui.artifacts.artifactTile(row.summary).let { (glyph, tile) -> TileMark(glyph, tile) }
+        AgentFeedRow.SpacesCatalog -> TileMark(Ionicon.LayersOutline, RowTile.Blue)
+        is AgentFeedRow.AgentEntry -> row.conversation?.takeIf { AgentHomeSpec.hasMark(it.kind) }?.let { ConversationMark(it, AgentHomeSpec.mark) }
+            ?: TileMark(Ionicon.ChatbubbleEllipsesOutline, RowTile.Teal)
         else -> Unit
     }
+}
+
+/** A row the new sidebar's hold offers its place for (pin, move, remove), beside conversations and messaging's own. */
+private val AgentFeedRow.layoutHeld: Boolean
+    get() = homePage || this is AgentFeedRow.ServerProject || this is AgentFeedRow.Artifact || this == AgentFeedRow.SpacesCatalog ||
+        this is AgentFeedRow.AgentEntry || this is AgentFeedRow.Surface
+
+/**
+ * A Happy Cloud server's project's avatar at [size], as a task's, Space's or
+ * channel's is drawn: its photo, icon, art or emoji ([EntityIconMark]), else
+ * the placeholder its ID picks.
+ */
+@Composable
+fun ServerProjectMark(id: String, icon: com.slopus.happy.agent.EntityIcon?, size: Dp, radius: Dp = AgentHomeSpec.tileRadius * (size / AgentHomeSpec.mark)) {
+    if (icon != null) EntityIconMark(icon, size, radius)
+    else PlaceholderAvatar(id, size, shape = RoundedCornerShape(radius))
 }
 
 /** [glyph] on its softly tinted tile, the mark's square at [size]. */
@@ -307,7 +329,16 @@ private fun TileBox(tile: RowTile, size: Dp, glyph: @Composable (Dp, Color) -> U
 /** Reads bots' and repos' pictures for the rows; null where nothing serves them (tests, fixtures). */
 val LocalAgentPictures = staticCompositionLocalOf<AgentPictures?> { null }
 
-/** Opens Handbook, Memory or Files by its place row, wherever home draws one; null opens nothing (tests, fixtures). */
+/**
+ * What a Happy Cloud server's project's held row offers: [move] it up (-1) or down (1) in its
+ * Projects section, the person's order on this phone, and, to its owner alone ([editable]), Edit
+ * name and icon… ([edit]). Null where nothing is offered (tests, fixtures).
+ */
+class ServerProjectActions(val move: (String, Int) -> Unit, val editable: (String) -> Boolean, val edit: (String) -> Unit)
+
+val LocalServerProjectActions = staticCompositionLocalOf<ServerProjectActions?> { null }
+
+/** Opens Handbook, Memory, Files or a server's project by its row, wherever home draws one; null opens nothing (tests, fixtures). */
 val LocalTeamPageOpener = staticCompositionLocalOf<((AgentFeedRow) -> Unit)?> { null }
 
 /** The sidebar item of one of the team's pages ([AgentFeedRow.teamPage]); null for any other row. */
@@ -679,7 +710,7 @@ internal fun AgentHomeCardRow(
         val layout = LocalHomeLayout.current
         var held by remember { mutableStateOf(false) }
         val haptics = LocalHapticFeedback.current
-        val hold = layout?.takeIf { item.row.homePage && it.keyOf(item.row.key) != null }?.let {
+        val hold = layout?.takeIf { item.row.layoutHeld && it.keyOf(item.row.key) != null }?.let {
             { haptics.performHapticFeedback(HapticFeedbackType.LongPress); held = true }
         }
         if (layout != null) {
@@ -695,7 +726,7 @@ internal fun AgentHomeCardRow(
                 PlaceRow(row.title, { PlaceMark(row) }, tap, modifier = modifier)
             }
             AgentFeedRow.Artifacts -> PlaceRow(stringResource(R.string.artifacts_title), { PlaceMark(row) }, onOpenArtifacts, onLongClick = hold)
-            AgentFeedRow.Plugins -> PlaceRow(stringResource(R.string.plugins_title), { PlaceMark(row) }, onOpenPlugins)
+            AgentFeedRow.Plugins -> PlaceRow(stringResource(R.string.plugins_title), { PlaceMark(row) }, onOpenPlugins, onLongClick = hold)
             AgentFeedRow.Pipelines -> PlaceRow(stringResource(R.string.pipelines_title), { PlaceMark(row) }, onOpenPipelines, onLongClick = hold)
             AgentFeedRow.Automations -> PlaceRow(stringResource(R.string.automations_title), { PlaceMark(row) }, onOpenAutomations, onLongClick = hold)
             AgentFeedRow.Widgets -> PlaceRow(stringResource(R.string.widgets_title), { PlaceMark(row) }, { onOpenWidgets(null) }, onLongClick = hold)
@@ -706,7 +737,40 @@ internal fun AgentHomeCardRow(
             is AgentFeedRow.Widget -> PlaceRow(row.widget.name, { PlaceMark(row) }, { onOpenWidgets(row.widget.id) }, onLongClick = hold)
             is AgentFeedRow.Feed -> FeedPlaceRow(row.unread, onOpenFeed, hold)
             is AgentFeedRow.Inbox -> InboxPlaceRow(row.unread, onOpenInbox, hold)
-            is AgentFeedRow.Surface -> SurfaceRow(row) { onOpenSurface(row) }
+            is AgentFeedRow.Surface -> SurfaceRow(row, hold) { onOpenSurface(row) }
+            is AgentFeedRow.Artifact -> {
+                val open = LocalTeamPageOpener.current
+                PlaceRow(row.summary.title.ifBlank { stringResource(R.string.agent_artifacts_untitled) }, { PlaceMark(row) }, { open?.invoke(row) }, onLongClick = hold)
+            }
+            AgentFeedRow.SpacesCatalog -> {
+                val open = LocalTeamPageOpener.current
+                PlaceRow(stringResource(R.string.spaces_title), { PlaceMark(row) }, { open?.invoke(row) }, onLongClick = hold)
+            }
+            is AgentFeedRow.AgentEntry -> PlaceRow(row.title.ifBlank { stringResource(R.string.session_new_chat) }, { PlaceMark(row) }, { onOpen(row.agentId) }, onLongClick = hold)
+            is AgentFeedRow.ServerProject -> {
+                val open = LocalTeamPageOpener.current
+                val name = row.name.ifBlank { stringResource(R.string.server_project_untitled) }
+                // The sidebar's tab holds as its other tabs do; a row of the Projects section moves up or down in the person's order.
+                val projects = LocalServerProjectActions.current?.takeIf { !row.tab }
+                if (projects == null) PlaceRow(name, { PlaceMark(row) }, { open?.invoke(row) }, onLongClick = hold)
+                else {
+                    var moving by remember { mutableStateOf(false) }
+                    PlaceRow(name, { PlaceMark(row) }, { open?.invoke(row) }, onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); moving = true })
+                    val up = stringResource(R.string.todo_move_up)
+                    val down = stringResource(R.string.todo_move_down)
+                    val editWords = stringResource(R.string.entity_icon_edit)
+                    ActionMenu(
+                        moving,
+                        remember(moving) {
+                            if (!moving) emptyList() else listOfNotNull(
+                                HoldAction(up, Ionicon.ArrowUp, enabled = !item.first) { projects.move(row.id, -1) },
+                                HoldAction(down, Ionicon.ArrowDown, enabled = !item.last) { projects.move(row.id, 1) },
+                                HoldAction(editWords, Ionicon.CreateOutline) { projects.edit(row.id) }.takeIf { projects.editable(row.id) },
+                            ) + (if (layout != null && !row.tab) layout.holdActions(row.key) else emptyList())
+                        },
+                    ) { moving = false }
+                }
+            }
             is AgentFeedRow.Channel -> ChannelHomeRow(row, messaging)
             is AgentFeedRow.DirectMessage -> DirectMessageHomeRow(row, messaging)
             is AgentFeedRow.Shared -> SharedHomeRow(row, LocalSharedRowActions.current)
@@ -894,7 +958,9 @@ private fun RowTime(time: String, modifier: Modifier = Modifier) = Text(
 internal fun AgentFeedRow.panelKey(): String? = when (val row = this) {
     is AgentFeedRow.Conversation -> MainPanelKey.conversation(row.agentId)
     is AgentFeedRow.Surface -> MainPanelKey.surface(row.id)
-    AgentFeedRow.Artifacts -> MainPanelKey.ARTIFACTS
+    is AgentFeedRow.ServerProject -> MainPanelKey.serverProject(row.id)
+    is AgentFeedRow.AgentEntry -> MainPanelKey.conversation(row.agentId)
+    AgentFeedRow.Artifacts, AgentFeedRow.SpacesCatalog -> MainPanelKey.ARTIFACTS
     is AgentFeedRow.OpenSpace -> MainPanelKey.space(row.id)
     AgentFeedRow.Plugins -> MainPanelKey.PLUGINS
     AgentFeedRow.Pipelines -> MainPanelKey.PIPELINES
@@ -920,7 +986,7 @@ private fun titleStart(row: AgentFeedRow): Dp {
         is AgentFeedRow.Conversation -> row.depth to AgentHomeSpec.hasMark(row.kind)
         is AgentFeedRow.Folder -> row.depth to (row.mark != null)
         AgentFeedRow.Artifacts, is AgentFeedRow.OpenSpace, AgentFeedRow.Plugins, AgentFeedRow.Pipelines, AgentFeedRow.Automations, AgentFeedRow.Widgets, AgentFeedRow.Handbook, AgentFeedRow.Memory, AgentFeedRow.Files, is AgentFeedRow.Widget, is AgentFeedRow.Feed, is AgentFeedRow.Inbox, is AgentFeedRow.Surface,
-        is AgentFeedRow.Channel, is AgentFeedRow.DirectMessage, is AgentFeedRow.Shared, is AgentFeedRow.Split -> 0 to true
+        is AgentFeedRow.ServerProject, is AgentFeedRow.Artifact, AgentFeedRow.SpacesCatalog, is AgentFeedRow.AgentEntry, is AgentFeedRow.Channel, is AgentFeedRow.DirectMessage, is AgentFeedRow.Shared, is AgentFeedRow.Split -> 0 to true
         is AgentFeedRow.Section -> return 0.dp
     }
     return AgentHomeSpec.markInset + AgentHomeSpec.indent * depth + if (marked) AgentHomeSpec.mark + AgentHomeSpec.markGap else 0.dp
@@ -1025,9 +1091,9 @@ private fun ConversationRow(row: AgentFeedRow.Conversation, onOpen: (String) -> 
 
 /** A Surface's row, as search draws one it found. */
 @Composable
-private fun SurfaceRow(row: AgentFeedRow.Surface, onOpen: () -> Unit) {
+private fun SurfaceRow(row: AgentFeedRow.Surface, onLongClick: (() -> Unit)? = null, onOpen: () -> Unit) {
     val (glyph, tile) = RowTile.surface(row.type).let { if (row.locked) Ionicon.LockClosedOutline to it.second else it }
-    PlaceRow(row.name, { TileMark(glyph, tile) }, onOpen)
+    PlaceRow(row.name, { TileMark(glyph, tile) }, onOpen, onLongClick)
 }
 
 /**

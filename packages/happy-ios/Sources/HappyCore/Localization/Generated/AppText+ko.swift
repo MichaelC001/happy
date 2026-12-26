@@ -6636,6 +6636,7 @@ extension KoreanText {
     public func native_messaging_forwardedFromIn(name: String, channel: String) -> String {
         "#\(channel)의 \(name)에게서 전달됨"
     }
+    public var native_messaging_forwardedFromTask: String { "작업에서 전달됨" }
     public var native_messaging_forwardMessage: String { "메시지 전달" }
     public var native_messaging_searchChats: String { "채팅 검색" }
     public func native_messaging_forwardingFrom(name: String) -> String {
@@ -6743,5 +6744,10 @@ extension KoreanText {
     public var native_messaging_withAI: String { "AI 사용" }
     public func native_messaging_nameWithAI(name: String) -> String {
         "\(name)(AI 사용)"
+    }
+    public var native_serverProjects_untitled: String { "프로젝트" }
+    public var native_serverProjects_empty: String { "아직 아무것도 없습니다." }
+    public func native_serverProjects_owner(name: String) -> String {
+        "소유자: \(name)"
     }
 }

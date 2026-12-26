@@ -392,6 +392,10 @@ class AgentSearchWords(
     val directMessage: String = "Direct message",
     val archived: String = "Archived",
     val draft: String = "Draft",
+    /** A Happy Cloud server's project. */
+    val project: String = "Project",
+    /** One of the app's own pages' name ([SearchHit.Page.pageId]), as home names its row. */
+    val page: (String) -> String? = { null },
 )
 
 /** "Nov 8", or "Nov 8, 2:00 PM", in the person's language. */
@@ -434,7 +438,7 @@ private class Local(
  * a project's conversation or a Surface not joined), then the latest
  * changed.
  */
-private fun localSearch(feed: AgentFeed, query: String, label: (AgentFeedRow) -> String?, words: AgentSearchWords, sources: AgentSearchSources): List<Local> {
+private fun localSearch(feed: AgentFeed, query: String, label: (AgentFeedRow) -> String?, words: AgentSearchWords, sources: AgentSearchSources, places: List<AgentSearchEntry>): List<Local> {
     val candidates = ArrayList<Local>()
     for (surface in sources.surfaces) {
         val row = surface.row
@@ -502,16 +506,41 @@ private fun localSearch(feed: AgentFeed, query: String, label: (AgentFeedRow) ->
             AgentSearchResult.Home(AgentHomeItem.Row(row, place.first, place.last))
         }
     }
+    // A Happy Cloud server's projects, by name, as its Projects section lists them (each also a sidebar tab); keyed as the server finds them.
+    for (row in feed.rows) {
+        if (row !is AgentFeedRow.ServerProject || row.tab) continue
+        candidates += Local("project:${row.id}", label(row) ?: row.name, listOf(words.project), 0, words.project) { place ->
+            AgentSearchResult.Home(AgentHomeItem.Row(row, place.first, place.last))
+        }
+    }
     for (row in feed.rows) {
         if (!row.homePage) continue
         val title = label(row) ?: continue
-        candidates += Local("home:${row.key}", title, emptyList(), 0) { place -> AgentSearchResult.Home(AgentHomeItem.Row(row, place.first, place.last)) }
+        // One of the app's own pages is the daemon's `page` too, so the two are one result.
+        val key = searchPageId(row)?.let { "page:$it" } ?: "home:${row.key}"
+        candidates += Local(key, title, emptyList(), 0) { place -> AgentSearchResult.Home(AgentHomeItem.Row(row, place.first, place.last)) }
+    }
+    for (entry in places) {
+        candidates += Local("page:${entry.id}", entry.title, emptyList(), 0) { place -> AgentSearchResult.Entry(entry, place) }
     }
     return candidates.withIndex()
         .mapNotNull { (index, local) -> AgentSearch.rank(local.title, query, local.secondary)?.let { rank -> local.rank = rank; index to local } }
         .sortedWith(compareBy({ it.second.rank }, { it.second.tier }, { -it.second.updatedAt }, { it.first }))
         .map { it.second }
         .distinctBy { it.key }
+}
+
+/** The app's own page [row] is ([SearchHit.Page.pageId]); null for a row no New Tab offers (the inbox, Pipelines, a Space). */
+internal fun searchPageId(row: AgentFeedRow): String? = when (row) {
+    is AgentFeedRow.Feed -> "activity"
+    AgentFeedRow.Artifacts -> "artifacts"
+    AgentFeedRow.Plugins -> "plugins"
+    AgentFeedRow.Automations -> "automations"
+    AgentFeedRow.Widgets -> "widgets"
+    AgentFeedRow.Handbook -> "handbook"
+    AgentFeedRow.Memory -> "memory"
+    AgentFeedRow.Files -> "files"
+    else -> null
 }
 
 /** Where each project conversation is, as desktop's `groupMeta` says it: its project, and its worktree after a slash. */
@@ -580,6 +609,8 @@ fun agentSearchResults(
     people: Boolean = false,
     /** A Happy Cloud server: its conversations are in no workspace ([searchHitOpens]). */
     cloud: Boolean = false,
+    /** The app's own pages home has no row of (the Spaces catalog), found by name with home's own, each its `id` the [SearchHit.Page.pageId]. */
+    places: List<AgentSearchEntry> = emptyList(),
 ): List<AgentSearchResult> {
     val out = ArrayList<AgentSearchResult>()
     if (query.isBlank()) {
@@ -587,7 +618,7 @@ fun agentSearchResults(
         recent.forEachIndexed { index, row -> out += AgentSearchResult.Home(AgentHomeItem.Row(row, first = index == 0, last = index == recent.lastIndex)) }
         return out
     }
-    val local = localSearch(feed, query, label, words, sources).take(AgentSearch.FOUND_LIMIT)
+    val local = localSearch(feed, query, label, words, sources, places).take(AgentSearch.FOUND_LIMIT)
     val hits = remote?.hits.orEmpty().filter { searchHitOpens(it, cloud) }
     val fused = SearchFusion.fuse(hits, local, SearchHit::fusionKey, { it.rank }, { it.key }).take(AgentSearch.FOUND_LIMIT)
     val names = SearchNames(feed, label, sources, words)
@@ -651,6 +682,7 @@ private class SearchNames(feed: AgentFeed, label: (AgentFeedRow) -> String?, sou
     /** A daemon's result's name as its row shows it (desktop's `remoteRow` title); a message is its words. */
     fun title(hit: SearchHit): String = when (hit) {
         is SearchHit.Message -> searchLine(hit.snippet).orEmpty()
+        is SearchHit.Page -> words.page(hit.pageId) ?: hit.name
         else -> searchHitTitle(hit)
     }
 
@@ -699,7 +731,8 @@ private class SearchNames(feed: AgentFeed, label: (AgentFeedRow) -> String?, sou
                     else -> null
                 },
             )
-            is SearchHit.Project, is SearchHit.Workspace, is SearchHit.User -> null
+            is SearchHit.ServerProject -> words.project
+            is SearchHit.Project, is SearchHit.Workspace, is SearchHit.User, is SearchHit.Page -> null
         }
     }
 }
@@ -865,12 +898,26 @@ fun AgentSearchResults(
                                     val (glyph, tile) = RowTile.surface(row.type).let { if (row.locked) Ionicon.LockClosedOutline to it.second else it }
                                     AgentSearchEntryRow(result.title, glyph, result.place, tag, result.detail, onClick = { onOpenSurface(row) }, mark = { TileMark(glyph, tile) })
                                 }
+                                is AgentFeedRow.ServerProject -> {
+                                    val open = LocalTeamPageOpener.current
+                                    AgentSearchEntryRow(
+                                        result.title.ifBlank { stringResource(R.string.server_project_untitled) }, Ionicon.FolderOutline, result.place, tag, result.detail,
+                                        onClick = { open?.invoke(row) }, mark = { PlaceMark(row) },
+                                    )
+                                }
                                 else -> Unit
                             }
                             is AgentSearchResult.Artifact -> AgentSearchEntryRow(result.title.ifBlank { untitled }, artifactGlyph(local.artifact.type), result.place, tag, result.detail) {
                                 onOpenArtifact(local.artifact)
                             }
-                            else -> if (hit != null) AgentSearchEntryRow(result.title.ifBlank { untitled }, searchHitGlyph(hit), result.place, tag, result.detail, onClick = onOpenHit(hit))
+                            is AgentSearchResult.Entry -> AgentSearchEntryRow(result.title, local.entry.icon, result.place, tag, result.detail, onClick = local.entry.run)
+                            else -> if (hit is SearchHit.ServerProject) AgentSearchEntryRow(
+                                result.title.ifBlank { stringResource(R.string.server_project_untitled) }, Ionicon.FolderOutline, result.place, tag, result.detail,
+                                onClick = onOpenHit(hit), mark = { ServerProjectMark(hit.projectId, hit.icon, AgentHomeSpec.mark) },
+                            )
+                            // A page home has no row of, with its row's mark.
+                            else if (hit is SearchHit.Page) AgentSearchEntryRow(result.title, searchHitGlyph(hit), result.place, tag, onClick = onOpenHit(hit), mark = { PageMark(hit.pageId) })
+                            else if (hit != null) AgentSearchEntryRow(result.title.ifBlank { untitled }, searchHitGlyph(hit), result.place, tag, result.detail, onClick = onOpenHit(hit))
                         }
                     }
                 }
@@ -950,6 +997,7 @@ internal fun searchHitTitle(hit: SearchHit): String = when (hit) {
     is SearchHit.Surface -> hit.name
     is SearchHit.Agent -> hit.title
     is SearchHit.Project -> hit.name
+    is SearchHit.ServerProject -> hit.name
     is SearchHit.Workspace -> hit.name
     is SearchHit.User -> hit.name
     is SearchHit.Task -> hit.title
@@ -957,6 +1005,7 @@ internal fun searchHitTitle(hit: SearchHit): String = when (hit) {
     is SearchHit.Automaton -> hit.name
     // A channel's name after its hash, as home draws it; a DM's the others' names.
     is SearchHit.Channel -> if (hit.kind == "dm") hit.name else "#${hit.name}"
+    is SearchHit.Page -> hit.name
 }
 
 /**
@@ -987,12 +1036,30 @@ private fun searchHitGlyph(hit: SearchHit): Ionicon = when (hit) {
     is SearchHit.Space -> Ionicon.LayersOutline
     is SearchHit.Surface -> RowTile.surface(hit.surfaceType).first
     is SearchHit.Agent -> if (hit.kind == "bot") Ionicon.PersonCircleOutline else Ionicon.ChatbubbleEllipsesOutline
-    is SearchHit.Project, is SearchHit.Workspace -> Ionicon.FolderOutline
+    is SearchHit.Project, is SearchHit.Workspace, is SearchHit.ServerProject -> Ionicon.FolderOutline
     is SearchHit.User -> Ionicon.PersonCircleOutline
     is SearchHit.Task -> Ionicon.ChatbubbleEllipsesOutline
     is SearchHit.Bot -> Ionicon.PersonCircleOutline
     is SearchHit.Automaton -> Ionicon.SparklesOutline
     is SearchHit.Channel -> if (hit.kind == "dm") Ionicon.PeopleOutline else Ionicon.ChatbubblesOutline
+    is SearchHit.Page -> if (hit.pageId == "spaces") Ionicon.LayersOutline else Ionicon.DocumentTextOutline
+}
+
+/** A page's mark, as home's row for it wears it ([PlaceMark]); the Spaces catalog, which has none, a Space's. */
+@Composable
+private fun PageMark(pageId: String) {
+    val row = when (pageId) {
+        "activity" -> AgentFeedRow.Feed(0)
+        "artifacts" -> AgentFeedRow.Artifacts
+        "plugins" -> AgentFeedRow.Plugins
+        "automations" -> AgentFeedRow.Automations
+        "widgets" -> AgentFeedRow.Widgets
+        "handbook" -> AgentFeedRow.Handbook
+        "memory" -> AgentFeedRow.Memory
+        "files" -> AgentFeedRow.Files
+        else -> null
+    }
+    if (row != null) PlaceMark(row) else TileMark(Ionicon.LayersOutline, RowTile.Blue)
 }
 
 /** A team member's round face: their picture over its ThumbHash, else the placeholder their ID picks. */

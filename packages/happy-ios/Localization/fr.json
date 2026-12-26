@@ -4650,6 +4650,7 @@
   "native.messaging.inReplyTo": "En réponse à ${name} : ${words}",
   "native.messaging.forwardedFrom": "Transféré de ${name}",
   "native.messaging.forwardedFromIn": "Transféré de ${name} dans #${channel}",
+  "native.messaging.forwardedFromTask": "Transféré depuis une tâche",
   "native.messaging.forwardMessage": "Transférer le message",
   "native.messaging.searchChats": "Rechercher des discussions",
   "native.messaging.forwardingFrom": "Transfert depuis ${name}",
@@ -4733,5 +4734,8 @@
   "native.status.removeEmoji": "Retirer l’emoji",
   "native.status.couldNotSave": "Impossible de modifier votre statut",
   "native.messaging.withAI": "avec IA",
-  "native.messaging.nameWithAI": "${name} (avec IA)"
+  "native.messaging.nameWithAI": "${name} (avec IA)",
+  "native.serverProjects.untitled": "Projet",
+  "native.serverProjects.empty": "Rien ici pour l’instant.",
+  "native.serverProjects.owner": "Propriétaire : ${name}"
 }

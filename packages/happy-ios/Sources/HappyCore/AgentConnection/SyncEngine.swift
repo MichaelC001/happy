@@ -78,6 +78,10 @@ public struct HomeSnapshot: Equatable, Sendable {
     /// The name the server's Chief of Staff goes by (`ChiefOfStaffName`);
     /// nil until a bootstrap names it.
     public var chiefOfStaffName: String?
+    /// A Happy Cloud server's projects (`ServerProject`) in the person's
+    /// order for the Projects section, while its `projects` flag is on;
+    /// nil while it is off, or unread.
+    public var serverProjects: [ServerProject]?
 
     public func serves(_ flag: String) -> Bool { capabilities.contains(flag) }
     /// The tasks whose agents are cleaning up before their archive: a chat
@@ -208,6 +212,23 @@ public actor SyncEngine {
     private var features = AccountFeatures()
     /// One read of them at a time; news meanwhile reads them once more after.
     private var featuresRead = (reading: false, again: false)
+    /// The server's projects while its `projects` flag is on (cloud only),
+    /// read on every connect, on coming back to the foreground and on
+    /// `projects.changed`, and after the first home read until one lands;
+    /// nil while the flag is off, or before a read.
+    private var serverProjects: [ServerProject]?
+    private var serverProjectsRead = (reading: false, again: false, done: false)
+    /// The placed items read because home didn't know them (`SidebarPlacedItems`), and those asked for.
+    private var placedRead: [String: SidebarPlacedItems.Thing] = [:]
+    private var placedAsked: Set<String> = []
+    /// Conversations visited before home was read, to say once it is.
+    private var conversationsVisited: [String] = []
+    /// The projects the layout placed before the list held them, read for once.
+    private var serverProjectsAsked: Set<String> = []
+    /// The Projects section's order, the person's own, kept on this device
+    /// (`ServerProject.ordered`).
+    private var serverProjectOrder: [String] = []
+    private static let serverProjectOrderKey = "serverProjectOrder"
     private var feedFollowing: Task<Void, Never>?
     /// Everything a Feed row can name (`FeedDirectory`), as last made, and
     /// what it is made from beside the bootstrap.
@@ -551,6 +572,7 @@ public actor SyncEngine {
         readFeatures()
         readShares()
         readAutomata()
+        readServerProjects()
     }
 
     /// Whether this pause still owns the engine when done: no other pause
@@ -753,6 +775,9 @@ public actor SyncEngine {
             if cloud, let kept = try await database.checkpoint("features") {
                 features = AccountFeatures(AccountFeatures.read(kept.value))
             }
+            if cloud, let kept = try await database.checkpoint(Self.serverProjectOrderKey) {
+                serverProjectOrder = (kept.value.arrayValue ?? []).compactMap(\.stringValue)
+            }
             if users.isEmpty, let kept = try await database.checkpoint("users"),
                let list = try? JSONDecoder().decode([Lossy<TeamUser>].self, from: JSONEncoder().encode(kept.value)) {
                 users = Dictionary(list.compactMap(\.value).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -904,6 +929,7 @@ public actor SyncEngine {
                         publish()
                         profileChanged()
                         readFeatures()
+                        readServerProjects()
                         await feed.opened()
                         await lookups.opened()
                         // The documents on screen, as the chat on screen.
@@ -980,6 +1006,7 @@ public actor SyncEngine {
                         snapshot.draining = true
                         publish()
                     }
+                    if cloud, let type = event["type"]?.stringValue, type == ServerProject.event || type == AccountFeatures.updated { readServerProjects() }
                     if cloud, event["type"] == .string(AccountFeatures.updated), let list = AccountFeatures.read(event["payload"]) {
                         if featuresRead.reading { featuresRead.again = true }
                         await adopt(AccountFeatures(list))
@@ -1344,6 +1371,7 @@ public actor SyncEngine {
         deriveDirectory()
         readShares()
         if !automataRead.done { readAutomata() }
+        if !serverProjectsRead.done { readServerProjects() }
         // The Feed's names wait for a bootstrap to know the rest by.
         await wantReferences()
     }
@@ -1393,6 +1421,85 @@ public actor SyncEngine {
         guard cloud, !stopped, features.available(feature) else { return }
         await adopt(features.unavailable(feature))
         readFeatures()
+    }
+
+    // MARK: Projects
+
+    /// Reads whether the server has projects on (`GET /v0/config`) and, if
+    /// it does, every project (`GET /v0/projects`). A read that fails keeps
+    /// what was read; a flag found off takes them all away.
+    private func readServerProjects() {
+        guard cloud, !stopped else { return }
+        guard !serverProjectsRead.reading else { serverProjectsRead.again = true; return }
+        serverProjectsRead.reading = true
+        serverProjectsRead.again = false
+        let client = client
+        Task {
+            var read: [ServerProject]?? = nil
+            do {
+                let offered = try await client.serverProjectsOffered()
+                read = .some(offered ? try await client.serverProjects() : nil)
+            } catch {}
+            await self.landServerProjects(read)
+        }
+    }
+
+    private func landServerProjects(_ read: [ServerProject]??) {
+        let again = serverProjectsRead.again
+        serverProjectsRead.reading = false
+        serverProjectsRead.again = false
+        // News came while it was on its way: what it read may be older.
+        if again { readServerProjects(); return }
+        guard let read, !stopped else { return }
+        serverProjectsRead.done = true
+        guard read != serverProjects else { return }
+        serverProjects = read
+        derive()
+    }
+
+    /// Reads the projects again: one was renamed or its icon changed here,
+    /// ahead of the `projects.changed` that says so.
+    public func refreshServerProjects() { readServerProjects() }
+
+    /// The person visited `key` (`task:<id>`, `channel:<id>`, `project:<id>`,
+    /// `nav:plugins`, `artifact:<id>` …), however it was opened: its row,
+    /// search, a link, a notification. The server adds it to the sidebar
+    /// where it stands nowhere (`SidebarArrangement.visit`). Every screen
+    /// that shows such a thing says so as it appears (`SidebarVisits`).
+    /// Made before the layout is followed (a notification at launch), it
+    /// waits in the store until it can be sent.
+    public func visited(_ key: String) {
+        guard !stopped else { return }
+        let arrangement = arrangement
+        Task { await arrangement.visit(key) }
+    }
+
+    /// The person visited a conversation: the item of the bot, task or
+    /// automaton home lists it as, else the agent itself.
+    public func visitedConversation(_ agentId: String) {
+        // Home isn't read yet (a notification at launch): told once it is.
+        guard snapshot.loaded else {
+            if !conversationsVisited.contains(agentId) { conversationsVisited.append(agentId) }
+            return
+        }
+        // Its own row first: a Surface kept for a bot or task names its conversation too.
+        let items = snapshot.allRows.filter { $0.depth == 0 && $0.agentId == agentId }.compactMap(SidebarArrangementRows.item)
+        // Else the server makes the agent the item it is (a subtask's, or a root's own).
+        visited(items.first { !$0.hasPrefix("surface:") } ?? items.first ?? "agent:\(agentId)")
+    }
+
+    /// The projects in the Projects section's order.
+    private var shownServerProjects: [ServerProject]? {
+        serverProjects.map { ServerProject.ordered($0, by: serverProjectOrder) }
+    }
+
+    /// The person moved a project up (`offset` -1) or down (+1) in the
+    /// Projects section: kept on this device, the server told nothing.
+    public func moveServerProject(_ id: String, by offset: Int) async {
+        guard let shown = shownServerProjects, let order = ServerProject.moving(id, by: offset, in: shown) else { return }
+        serverProjectOrder = order
+        try? await database().commit(.init(value: .array(order.map { .string($0) }), cursor: nil), named: Self.serverProjectOrderKey)
+        derive()
     }
 
     // MARK: People
@@ -1555,10 +1662,7 @@ public actor SyncEngine {
         } else {
             openedSpaces.open(item, viewer: viewer)
             // Opened from elsewhere: it joins the shown space's recents.
-            if arrangementFollowing != nil {
-                let arrangement = arrangement
-                Task { await arrangement.itemOpened("space:\(item.id)") }
-            }
+            visited("space:\(item.id)")
         }
         // An in-flight answer may predate this new authorization, even if
         // the label and scope of the shortcut are unchanged.
@@ -1632,7 +1736,8 @@ public actor SyncEngine {
             snapshot.allRows = overlay.apply(SidebarRows.make(desktop, settings: snapshot.settings, users: users, feed: feedRow, openedSpaces: openedSpaces.items, plugins: plugins, pipelines: pipelines && features.available(AccountFeatures.pipelines), automations: automataListed != nil, widgets: widgetsState != nil,
                                                               handbook: desktop.health?.supports(Handbook.capability) == true,
                                                               memory: cloud && features.available(AccountFeatures.memory), files: desktop.health?.supports(Files.capability) == true,
-                                                              messaging: messagingRows(me: desktop.profile?.userId), brought: overlay.brought, shares: sharesShown))
+                                                              messaging: messagingRows(me: desktop.profile?.userId), brought: overlay.brought, shares: sharesShown,
+                                                              serverProjects: shownServerProjects))
             recentAgents = SidebarRows.recentAgents(desktop, brought: overlay.brought)
             unreadTasks = Set((desktop.taskMemberships ?? []).filter { $0.unread != nil }.map(\.taskId))
             agentRows = [:]
@@ -1652,6 +1757,11 @@ public actor SyncEngine {
                 if SidebarRows.drawsAgent(snapshot.allRows[index]), let agentId = snapshot.allRows[index].agentId { agentRows[agentId, default: []].append(index) }
             }
             snapshot.rows = Rows.visible(snapshot.allRows)
+            if !conversationsVisited.isEmpty {
+                let visited = conversationsVisited
+                conversationsVisited = []
+                for agentId in visited { visitedConversation(agentId) }
+            }
             followArrangement(desktop.health?.supports(SidebarArrangementStore.capability) == true)
             followWidgets(desktop.health?.supports(Widget.capability) == true)
             snapshot.widgets = widgetsState
@@ -1661,6 +1771,7 @@ public actor SyncEngine {
             snapshot.archivingTasks = Set((desktop.tasks ?? []).filter(\.isArchiving).map(\.id))
             snapshot.botKinds = desktop.bots?.contains { $0.kind != nil } == true
             snapshot.chiefOfStaffName = desktop.chiefOfStaffName
+            snapshot.serverProjects = shownServerProjects
             snapshot.hidesSubtasksServed = desktop.hidesSubtasksServed
             sayActivity(desktop.health?.supports("viewersPresence") == true)
             serveClientTools(desktop.health?.supports(ClientToolWire.capability) == true)
@@ -1873,8 +1984,23 @@ public actor SyncEngine {
         arrangementState = state
         // The server has them seen now: nothing more to hold.
         sharesSeenHere = sharesSeenHere.filter { item in state.shared[item.key]?.new == true || sharesHeld.contains { $0.item == item && $0.new } }
+        readUnlistedServerProjects(state)
         arrange()
         publish()
+    }
+
+    /// A project the layout places that the list doesn't hold yet (an agent
+    /// just made it, and its `projects.changed` hasn't come): its tab is
+    /// drawn from the list, so the list is read again, once for each.
+    private func readUnlistedServerProjects(_ state: SidebarArrangementStore.State) {
+        guard cloud, state.loaded else { return }
+        let placed = state.spaces.flatMap { $0.widgets.flatMap(\.items) + $0.recents + $0.splits.flatMap(\.items) }
+        let listed = Set((serverProjects ?? []).map(\.id))
+        let unlisted = Set(placed.filter { $0.hasPrefix("project:") }.map { String($0.dropFirst("project:".count)) })
+            .subtracting(listed).subtracting(serverProjectsAsked)
+        guard !unlisted.isEmpty else { return }
+        serverProjectsAsked.formUnion(unlisted)
+        readServerProjects()
     }
 
     /// The shown space's rows from home's, once the layout is known.
@@ -1887,8 +2013,71 @@ public actor SyncEngine {
         snapshot.arrangement = state
         // Shared items are marked from the layout's own entries (`shared`).
         let placeable = WidgetRows.inserting(widgetsState?.widgets ?? [], into: snapshot.allRows)
-        let rows = SidebarArrangementRows.sharing(placeable, shared: state.shared, users: users, automata: automataHeld, seen: Set(sharesSeenHere.map(\.key)))
+        let shared = SidebarArrangementRows.sharing(placeable, shared: state.shared, users: users, automata: automataHeld, seen: Set(sharesSeenHere.map(\.key)))
+        // What the layout places that home lists nowhere else: drawn once known.
+        let things = placedThings(state.space)
+        lookUpPlaced(SidebarPlacedItems.missing(shared, space: state.space, things: things))
+        let rows = SidebarPlacedItems.adding(shared, space: state.space, things: things, servesSpaces: servesSpaces)
         snapshot.arranged = Rows.visible(SidebarArrangementRows.make(rows, space: state.space, heading: state.spaces.count > 1 ? state.space.name : nil))
+    }
+
+    /// The placed artifacts and Surfaces home already knows, over what was read for the rest.
+    private func placedThings(_ space: SidebarArrangement.Space) -> [String: SidebarPlacedItems.Thing] {
+        var things = placedRead
+        let placed = SidebarPlacedItems.placed(space)
+        let artifacts = Dictionary(artifactItems.filter { !$0.deleted }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let surfaces = Dictionary((desktop?.surfaces ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for item in placed {
+            let id = SidebarPlacedItems.id(item)
+            if item.hasPrefix("artifact:"), let artifact = artifacts[id] {
+                things[item] = .artifact(title: artifact.title, type: artifact.type)
+            } else if item.hasPrefix("surface:"), let surface = surfaces[id], let desktop {
+                // As home draws one the person is in: its chat, or what it was kept for.
+                let row = SidebarRows.surfaceRow(surface, desktop: desktop)
+                things[item] = .surface(AgentWire.Surface(id: surface.id, type: surface.type, name: surface.name, access: surface.access, policyVault: surface.policyVault),
+                                        agentId: row.agentId, artifactId: row.artifactId)
+            }
+        }
+        return things
+    }
+
+    /// Reads, once each, the placed items home doesn't know: one that
+    /// can't be read is not drawn.
+    private func lookUpPlaced(_ items: [String]) {
+        let wanted = items.filter { !placedAsked.contains($0) }
+        guard !wanted.isEmpty, !stopped else { return }
+        placedAsked.formUnion(wanted)
+        let client = client
+        for item in wanted {
+            Task { [weak self] in
+                let thing = await Self.lookUp(item, client: client)
+                await self?.landPlaced(item, thing)
+            }
+        }
+    }
+
+    private static func lookUp(_ item: String, client: AgentClient) async -> SidebarPlacedItems.Thing? {
+        let id = SidebarPlacedItems.id(item)
+        if item.hasPrefix("artifact:") {
+            guard let object = try? await client.artifact(id), case .active(let title, let type, _) = References.artifact(object) else { return nil }
+            return .artifact(title: title, type: type)
+        }
+        if item.hasPrefix("surface:") {
+            guard let surface = try? await client.surface(id) else { return nil }
+            return .surface(surface)
+        }
+        if item.hasPrefix("agent:") {
+            guard let agent = try? await client.agent(id) else { return nil }
+            return .agent(title: agent.title ?? "")
+        }
+        return nil
+    }
+
+    private func landPlaced(_ item: String, _ thing: SidebarPlacedItems.Thing?) {
+        guard let thing, !stopped, placedRead[item] != thing else { return }
+        placedRead[item] = thing
+        arrange()
+        publish()
     }
 
     // MARK: Widgets
@@ -2063,6 +2252,11 @@ public actor SyncEngine {
     private func artifactsChanged(_ items: [ArtifactSummary]) async {
         guard items != artifactItems else { return }
         artifactItems = items
+        // A placed artifact is named from the catalog.
+        if arrangementState?.spaces.contains(where: { SidebarPlacedItems.placed($0).contains { $0.hasPrefix("artifact:") } }) == true {
+            arrange()
+            publish()
+        }
         if deriveDirectory() { await wantReferences() }
     }
 

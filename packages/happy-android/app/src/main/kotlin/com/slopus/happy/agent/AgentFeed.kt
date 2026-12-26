@@ -91,6 +91,41 @@ sealed interface AgentFeedRow {
     }
 
     /**
+     * An artifact standing in the new sidebar (`artifact:<id>`): its picture,
+     * else its kind's glyph, and its title, as Artifacts lists it; it opens on
+     * its latest version.
+     */
+    data class Artifact(val summary: com.slopus.happy.artifacts.ArtifactSummary) : AgentFeedRow {
+        override val key get() = "artifact-${summary.id}"
+    }
+
+    /** The Spaces catalog standing in the new sidebar (`nav:spaces`): Artifacts opened on Spaces. */
+    data object SpacesCatalog : AgentFeedRow {
+        override val key get() = "spaces-catalog"
+    }
+
+    /**
+     * A subtask's or helper's conversation standing in the new sidebar on its
+     * own (`agent:<id>`): its [title], and home's [conversation] row's mark
+     * where home lists it. Its own key, so it never clashes with that row.
+     */
+    data class AgentEntry(val agentId: String, val title: String, val conversation: Conversation? = null) : AgentFeedRow {
+        override val key get() = "agent-entry-$agentId"
+    }
+
+    /**
+     * A Happy Cloud server's project (prototype, `/v0/projects`), in two
+     * places (Steve): a [tab] where the new sidebar places its
+     * `project:<id>` item ([com.slopus.happy.ui.connection.HomeLayoutBlocks.of]),
+     * and a row of the Projects section, in the person's own order. Its avatar
+     * ([icon], else the placeholder its ID picks) and [name]; it opens its own
+     * page. Not Happy Agent's project, which is a [Folder].
+     */
+    data class ServerProject(val id: String, val name: String, val icon: EntityIcon? = null, val tab: Boolean = false) : AgentFeedRow {
+        override val key get() = if (tab) "server-project-tab-$id" else "server-project-$id"
+    }
+
+    /**
      * A project, or one of its worktrees at [depth] 1: its conversations
      * follow, a level in. It opens nothing. A project wears a [mark]; a
      * worktree none. [running]: work runs in one of the conversations under
@@ -266,6 +301,8 @@ sealed interface FolderMark {
 /** Home's sections; [Tasks] is Recent. */
 enum class AgentFeedSection(val key: String) {
     Spaces("spaces"), Places("places"), Bots("bots"), Tasks("tasks"), Projects("projects"),
+    /** A Happy Cloud server's projects ([AgentFeedRow.ServerProject]) in the person's order, where its config turns them on; not Happy Agent's [Projects]. */
+    ServerProjects("server-projects"),
     /** Happy Messaging's, each under its title: the person's channels, then their DMs. */
     Channels("channels"), DirectMessages("dms");
 
@@ -290,6 +327,8 @@ data class AgentFeed(
     val rows: List<AgentFeedRow> = emptyList(),
     /** Enables remote Space search results even when no Space is open. */
     val spaces: Boolean = false,
+    /** The server shows its projects (its `projects` flag): search shows the projects it finds. */
+    val serverProjects: Boolean = false,
     /** The Chief of Staff's name as the server calls it ([AgentCatalog.chiefOfStaffName]), for when its row isn't here. */
     val chiefOfStaff: String? = null,
 ) {
@@ -382,6 +421,8 @@ data class AgentFeed(
             inboxUnread: Int? = null,
             /** What was shared with the person (`GET /v0/shares`), newest first: in Recent by when it was shared. */
             shared: List<com.slopus.happy.shares.SharedEntry> = emptyList(),
+            /** A Happy Cloud server's projects in the person's order: their section after Recent; null where the server shows none. */
+            serverProjects: List<com.slopus.happy.serverprojects.ServerProject>? = null,
         ): AgentFeed {
             if (!catalog.loaded) return Empty
             val removed = intents.removed
@@ -568,6 +609,9 @@ data class AgentFeed(
                 }
                 pending.forEach(::sharedRow)
             }
+            if (!serverProjects.isNullOrEmpty()) section(AgentFeedSection.ServerProjects) {
+                serverProjects.forEach { rows += AgentFeedRow.ServerProject(it.id, it.name, it.icon) }
+            }
             if (!catalog.projectsHidden) section(AgentFeedSection.Projects) {
                 catalog.projects.values.filter(::active).sortedWith(byOrderKey).forEach { project ->
                     val id = project.string("id") ?: return@forEach
@@ -594,7 +638,7 @@ data class AgentFeed(
                     folderActivity(projectAt)
                 }
             }
-            return AgentFeed(loaded = true, rows = rows, spaces = spaces, chiefOfStaff = catalog.chiefOfStaffName())
+            return AgentFeed(loaded = true, rows = rows, spaces = spaces, serverProjects = serverProjects != null, chiefOfStaff = catalog.chiefOfStaffName())
         }
 
         /**

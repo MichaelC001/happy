@@ -6636,6 +6636,7 @@ extension RussianText {
     public func native_messaging_forwardedFromIn(name: String, channel: String) -> String {
         "Переслано от: \(name) из #\(channel)"
     }
+    public var native_messaging_forwardedFromTask: String { "Переслано из задачи" }
     public var native_messaging_forwardMessage: String { "Переслать сообщение" }
     public var native_messaging_searchChats: String { "Поиск чатов" }
     public func native_messaging_forwardingFrom(name: String) -> String {
@@ -6743,5 +6744,10 @@ extension RussianText {
     public var native_messaging_withAI: String { "с ИИ" }
     public func native_messaging_nameWithAI(name: String) -> String {
         "\(name) (с ИИ)"
+    }
+    public var native_serverProjects_untitled: String { "Проект" }
+    public var native_serverProjects_empty: String { "Здесь пока ничего нет." }
+    public func native_serverProjects_owner(name: String) -> String {
+        "Владелец: \(name)"
     }
 }

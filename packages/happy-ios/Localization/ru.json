@@ -4716,6 +4716,7 @@
   "native.messaging.inReplyTo": "Ответ для: ${name} – ${words}",
   "native.messaging.forwardedFrom": "Переслано от: ${name}",
   "native.messaging.forwardedFromIn": "Переслано от: ${name} из #${channel}",
+  "native.messaging.forwardedFromTask": "Переслано из задачи",
   "native.messaging.forwardMessage": "Переслать сообщение",
   "native.messaging.searchChats": "Поиск чатов",
   "native.messaging.forwardingFrom": "Пересылка от: ${name}",
@@ -4801,5 +4802,8 @@
   "native.status.removeEmoji": "Убрать эмодзи",
   "native.status.couldNotSave": "Не удалось изменить статус",
   "native.messaging.withAI": "с ИИ",
-  "native.messaging.nameWithAI": "${name} (с ИИ)"
+  "native.messaging.nameWithAI": "${name} (с ИИ)",
+  "native.serverProjects.untitled": "Проект",
+  "native.serverProjects.empty": "Здесь пока ничего нет.",
+  "native.serverProjects.owner": "Владелец: ${name}"
 }

@@ -268,4 +268,58 @@ final class SidebarArrangementStoreTests: XCTestCase {
         let sent = await offline.sent
         XCTAssertEqual(sent.first?.body, ["spaceId": "work", "item": "task:crash", "mutationId": "m1"])
     }
+
+    /// A visit names only what was opened, for every space; the sidebar it
+    /// answers is kept.
+    func testAVisitIsSentOnceForEverySpaceAndItsAnswerKept() async {
+        let server = Server(layout: sidebar)
+        let after = SidebarArrangementTests.sidebar(revision: 4, extra: [.object(["spaceId": "home", "item": "project:p1", "widgetId": .null, "orderKey": "0"])])
+        await server.answering { _ in after }
+        let store = store(server)
+        await store.start()
+        await store.setOnline(true)
+        await eventually { await store.current.loaded }
+        await store.visit("project:p1")
+        await eventually { await store.current.space.recents.first == "project:p1" }
+        let sent = await server.sent
+        XCTAssertEqual(sent, [SidebarArrangement.Request(method: "POST", path: "/v0/sidebar/entries/open", body: ["item": "project:p1"])])
+        let queued = await store.queued
+        XCTAssertEqual(queued, [], "nothing waits to be sent again")
+    }
+
+    /// A server from before visits wants a space: the shown one's open goes
+    /// instead, for an item this app knows; a key it keeps no item for, none.
+    func testAServerWithoutVisitsGetsTheShownSpacesOpen() async {
+        let server = Server(layout: sidebar)
+        await server.fail([AgentClientError.status(400, code: "invalid_request", message: nil), AgentClientError.status(400, code: "invalid_request", message: nil)])
+        let store = store(server)
+        await store.start()
+        await store.setOnline(true)
+        await eventually { await store.current.loaded }
+        await store.visit("nav:nowhere")
+        await eventually { await server.sent.count == 1 }
+        await store.visit("bot:research")
+        await eventually { await server.sent.count == 3 }
+        let sent = await server.sent
+        XCTAssertEqual(sent.map(\.body), [["item": "nav:nowhere"], ["item": "bot:research"], ["spaceId": "home", "item": "bot:research", "mutationId": "m1"]])
+    }
+
+    /// A visit made offline, or before the store runs (a notification at
+    /// launch), waits and goes once it can.
+    func testAVisitWaitsUntilItCanGo() async {
+        let server = Server(layout: sidebar)
+        let store = store(server)
+        await store.visit("channel:general")
+        await store.start()
+        await eventually { await store.current.loaded }
+        await store.visit("task:crash")
+        await store.visit("channel:general")
+        try? await Task.sleep(for: .milliseconds(50))
+        let none = await server.sent
+        XCTAssertEqual(none, [], "offline: kept, not sent")
+        await store.setOnline(true)
+        await eventually { await server.sent.count == 2 }
+        let sent = await server.sent
+        XCTAssertEqual(Set(sent.map(\.body)), [["item": "task:crash"], ["item": "channel:general"]], "each once")
+    }
 }

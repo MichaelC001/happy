@@ -25,8 +25,14 @@ public enum SidebarRows {
     /// (`TaskAccess`), with when: listed, live and first in Tasks, until
     /// the server says. `shares`: what was shared with the person, newest
     /// first (`Shares`), merged into Tasks' Recent by when it was shared.
+    /// `serverProjects`: a Happy Cloud server's projects (`ServerProject`),
+    /// in the person's order, nil where its flag is off: each a tab only the
+    /// server's sidebar layout draws, as its `project:<id>` item
+    /// (`SidebarArrangementRows`), and all of them in a Projects section of
+    /// their own as well (Steve, 2026-12-25: "just in case").
     public static func make(_ desktop: DesktopSnapshot, settings: [String: JSONValue], users: [String: TeamUser] = [:], feed: FeedRow? = nil, openedSpaces: [SpaceApp.Opened] = [], plugins: Bool = false, pipelines: Bool = false,
-                            automations: Bool = false, widgets: Bool = false, handbook: Bool = false, memory: Bool = false, files: Bool = false, messaging: [Row] = [], brought: [String: Double] = [:], shares: [Shares.Entry] = []) -> [Row] {
+                            automations: Bool = false, widgets: Bool = false, handbook: Bool = false, memory: Bool = false, files: Bool = false, messaging: [Row] = [], brought: [String: Double] = [:], shares: [Shares.Entry] = [],
+                            serverProjects: [ServerProject]? = nil) -> [Row] {
         var rows: [Row] = []
         var descendants = Set<String>()
         // Subtasks stay out, as the person asked (§11): reached from their parent instead.
@@ -130,17 +136,18 @@ public enum SidebarRows {
         }
         if let feed {
             // Bold while something is unread, with how many beside it.
-            var row = Row(id: "direct:feed", nodeId: "direct:feed", kind: .space, label: L.native_sidebarRows_activity, mark: .glyph("feed"), unread: feed.unread > 0, targetKind: "feed")
+            var row = PlaceRows.activity()
+            row.unread = feed.unread > 0
             row.count = feed.unread > 0 ? feed.unread : nil
             rows.append(row)
         }
-        rows.append(Row(id: "direct:artifacts", nodeId: "direct:artifacts", kind: .space, label: L.native_sidebarRows_artifacts, mark: .glyph("doc"), targetKind: "artifacts"))
+        rows.append(PlaceRows.artifacts())
         // Desktop's Automations, under Artifacts, on a server that has automata.
         if automations {
-            rows.append(Row(id: "direct:automations", nodeId: "direct:automations", kind: .space, label: L.native_sidebarRows_automations, mark: .glyph(Rows.automatonGlyph), targetKind: "automations"))
+            rows.append(PlaceRows.automations())
         }
         if plugins {
-            rows.append(Row(id: "direct:plugins", nodeId: "direct:plugins", kind: .space, label: L.native_sidebarRows_plugins, mark: .glyph("plugin"), targetKind: "plugins"))
+            rows.append(PlaceRows.plugins())
         }
         if pipelines {
             rows.append(Row(id: "direct:pipelines", nodeId: "direct:pipelines", kind: .space, label: L.native_sidebarRows_pipelines, mark: .glyph("pipeline"), targetKind: "pipelines"))
@@ -214,6 +221,11 @@ public enum SidebarRows {
             heading("direct:shared", L.native_sidebarRows_recent, add: nil)
             flushShares(after: nil)
         }
+        // The server's projects, each a tab (`project:<id>`) the sidebar
+        // layout places and the old list leaves out (`Drawer.home`), then
+        // their own section, which both draw; apart from Happy Agent's below.
+        rows += (serverProjects ?? []).map { $0.row() }
+        rows += ServerProject.section(serverProjects ?? [], title: L.native_sidebarRows_projects)
         if !DesktopSettingKeys.projectsHidden(settings) {
             let projects = desktop.projects.filter { $0.status != "archived" && $0.status != "archiving" }.sorted { ($0.orderKey, $0.id) < ($1.orderKey, $1.id) }
             // The phone makes no projects: a title over them, no "+", and
@@ -275,23 +287,26 @@ public enum SidebarRows {
             guard let member = surface.members.first(where: { $0.userId == desktop.profile?.userId }) else { return nil }
             return (surface, member.orderKey)
         }.sorted { ($0.1, $0.0.id) < ($1.1, $1.0.id) }
-        return joined.map { surface, _ in
-            var row = Row(id: "surface:\(surface.id)", nodeId: "surface:\(surface.id)", kind: .space,
-                label: surface.name, mark: .glyph(Rows.surfaceGlyph(surface.type, access: surface.access, policyVault: surface.policyVault)), agentId: surface.chatAgentId, targetKind: "surface")
-            row.targetId = surface.id
-            row.surfaceType = surface.type
-            // One kept for an artifact, bot or task opens what it points
-            // at, not a chat of its own (desktop's `surfaceTargetOpen`);
-            // one the reader can't see, nothing.
-            if ["artifact", "bot", "task"].contains(surface.type) {
-                let target = surface.target.flatMap { $0.available ? $0 : nil }
-                let owners = surface.type == "bot" ? desktop.bots : desktop.tasks
-                let ownerId = surface.type == "bot" ? target?.botId : target?.taskId
-                row.artifactId = surface.type == "artifact" ? target?.artifactId : nil
-                row.agentId = ownerId.flatMap { id in owners?.first { $0.id == id }?.agent?.id }
-            }
-            return row
+        return joined.map { surface, _ in surfaceRow(surface, desktop: desktop) }
+    }
+
+    /// A Surface's row, the person in it or not (`SidebarPlacedItems`).
+    static func surfaceRow(_ surface: DesktopSnapshot.Surface, desktop: DesktopSnapshot) -> Row {
+        var row = Row(id: "surface:\(surface.id)", nodeId: "surface:\(surface.id)", kind: .space,
+            label: surface.name, mark: .glyph(Rows.surfaceGlyph(surface.type, access: surface.access, policyVault: surface.policyVault)), agentId: surface.chatAgentId, targetKind: "surface")
+        row.targetId = surface.id
+        row.surfaceType = surface.type
+        // One kept for an artifact, bot or task opens what it points
+        // at, not a chat of its own (desktop's `surfaceTargetOpen`);
+        // one the reader can't see, nothing.
+        if ["artifact", "bot", "task"].contains(surface.type) {
+            let target = surface.target.flatMap { $0.available ? $0 : nil }
+            let owners = surface.type == "bot" ? desktop.bots : desktop.tasks
+            let ownerId = surface.type == "bot" ? target?.botId : target?.taskId
+            row.artifactId = surface.type == "artifact" ? target?.artifactId : nil
+            row.agentId = ownerId.flatMap { id in owners?.first { $0.id == id }?.agent?.id }
         }
+        return row
     }
 
     /// What of an agent's row its agent draws (`make`): its status, its

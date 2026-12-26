@@ -4479,6 +4479,7 @@
   "native.messaging.inReplyTo": "回复 ${name}：${words}",
   "native.messaging.forwardedFrom": "转发自 ${name}",
   "native.messaging.forwardedFromIn": "转发自 #${channel} 的 ${name}",
+  "native.messaging.forwardedFromTask": "转发自一个任务",
   "native.messaging.forwardMessage": "转发消息",
   "native.messaging.searchChats": "搜索聊天",
   "native.messaging.forwardingFrom": "转发自 ${name}",
@@ -4558,5 +4559,8 @@
   "native.status.removeEmoji": "移除表情",
   "native.status.couldNotSave": "无法更改状态",
   "native.messaging.withAI": "使用 AI",
-  "native.messaging.nameWithAI": "${name}（使用 AI）"
+  "native.messaging.nameWithAI": "${name}（使用 AI）",
+  "native.serverProjects.untitled": "项目",
+  "native.serverProjects.empty": "这里还没有内容。",
+  "native.serverProjects.owner": "所有者：${name}"
 }

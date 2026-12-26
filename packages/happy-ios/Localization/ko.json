@@ -4477,6 +4477,7 @@
   "native.messaging.inReplyTo": "${name}에 대한 답장: ${words}",
   "native.messaging.forwardedFrom": "${name}에게서 전달됨",
   "native.messaging.forwardedFromIn": "#${channel}의 ${name}에게서 전달됨",
+  "native.messaging.forwardedFromTask": "작업에서 전달됨",
   "native.messaging.forwardMessage": "메시지 전달",
   "native.messaging.searchChats": "채팅 검색",
   "native.messaging.forwardingFrom": "${name} 님의 메시지 전달",
@@ -4556,5 +4557,8 @@
   "native.status.removeEmoji": "이모지 제거",
   "native.status.couldNotSave": "상태를 변경할 수 없음",
   "native.messaging.withAI": "AI 사용",
-  "native.messaging.nameWithAI": "${name}(AI 사용)"
+  "native.messaging.nameWithAI": "${name}(AI 사용)",
+  "native.serverProjects.untitled": "프로젝트",
+  "native.serverProjects.empty": "아직 아무것도 없습니다.",
+  "native.serverProjects.owner": "소유자: ${name}"
 }

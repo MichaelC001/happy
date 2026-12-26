@@ -48,6 +48,8 @@ data class References(
     val channels: Map<String, String> = emptyMap(),
     /** The Spaces the reader joined, by ID, as titled: a link to one reads as its title now. */
     val spaces: Map<String, String> = emptyMap(),
+    /** A Happy Cloud server's projects, by ID, as named: a project link (`happy://projects/<id>`) reads as one and opens its page. */
+    val projects: Map<String, String> = emptyMap(),
 ) {
     /** Something a reference can open: a conversation. */
     data class Entity(val label: String, val agentId: String)
@@ -123,7 +125,8 @@ data class References(
             "surface" -> surfaces[reference.id]?.let { name -> View.Link(name.trim().ifEmpty { words.untitledSurface }) } ?: inert
             // A channel is "#" and its live name, a chip that opens it.
             "channel" -> channels[reference.id]?.trim()?.removePrefix("#")?.takeIf { it.isNotEmpty() }?.let { View.Link("#$it") } ?: inert
-            // Projects aren't on this phone; services open nowhere yet.
+            // A Happy Cloud server's project, where it shows them; Happy Agent's projects aren't on this phone. Services open nowhere yet.
+            "project" -> projects[reference.id]?.let { name -> View.Link(name.trim().ifEmpty { words.untitledSurface }) } ?: inert
             else -> inert
         }
     }
@@ -154,6 +157,26 @@ data class References(
         "agent" -> agents[reference.id] ?: (agentTitles[reference.id] as? AgentTitle.Ready)?.let { Entity(it.title, reference.id) }
         "workspace" -> workspaces[reference.id]
         else -> null
+    }
+
+    /** Where a forwarded message's original is, as this reader sees it: what it is called now ("" where it has no name), and the message a tap opens. */
+    data class Place(val kind: Kind, val name: String, val opens: com.slopus.happy.agent.HappyLink.Message) {
+        enum class Kind { Conversation, Channel, Dm }
+    }
+
+    /** [origin] as a place this reader can open; null for one they can't, or that hasn't been read yet. */
+    fun place(origin: com.slopus.happy.messaging.ForwardedOrigin): Place? {
+        if (origin.agentId != null) {
+            val entity = entity(HappyReferences.Reference("agent", origin.id)) ?: return null
+            return Place(Place.Kind.Conversation, entity.label.trim(), com.slopus.happy.agent.HappyLink.Message(com.slopus.happy.agent.HappyLink.MessagePlace.Agent(origin.id), origin.messageId))
+        }
+        // A channel the reader is in is a Surface as "#name", a DM as its people's names.
+        val name = (channels[origin.id] ?: surfaces[origin.id])?.trim() ?: return null
+        val dm = origin.id !in channels && !name.startsWith("#")
+        return Place(
+            if (dm) Place.Kind.Dm else Place.Kind.Channel, if (dm) name else name.removePrefix("#").trim(),
+            com.slopus.happy.agent.HappyLink.Message(com.slopus.happy.agent.HappyLink.MessagePlace.Channel(origin.id), origin.messageId),
+        )
     }
 
     /** The artifacts [text] names whose titles haven't been read. */

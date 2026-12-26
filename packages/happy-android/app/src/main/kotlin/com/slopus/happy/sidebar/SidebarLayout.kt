@@ -29,17 +29,31 @@ object SidebarItem {
     const val HANDBOOK = "nav:handbook"
     const val MEMORY = "nav:memory"
     const val FILES = "nav:files"
+    const val PLUGINS = "nav:plugins"
+    const val INBOX = "nav:inbox"
+    /** The Spaces catalog: Artifacts opened on Spaces. */
+    const val SPACES = "nav:spaces"
+    /** A Happy Cloud server's Projects section (flag `projects`), drawn where the server places it. */
+    const val PROJECTS = "nav:projects"
     /** The Widgets page: no space pins it by default. */
     const val WIDGETS = com.slopus.happy.widgets.Widget.NAV_ITEM
 
-    private val NAV = setOf(ACTIVITY, ARTIFACTS, AUTOMATIONS, PIPELINES, WIDGETS, HANDBOOK, MEMORY, FILES)
-    private val KINDS = setOf("nav", "bot", "task", "channel", "automaton", "space", "widget", "split")
+    private val NAV = setOf(ACTIVITY, ARTIFACTS, AUTOMATIONS, PIPELINES, WIDGETS, HANDBOOK, MEMORY, FILES, PLUGINS, INBOX, SPACES, PROJECTS)
+    private val KINDS = setOf("nav", "bot", "task", "channel", "automaton", "space", "widget", "split", "project", "artifact", "surface", "agent")
     private const val SPLIT = "split:"
 
     fun bot(id: String) = "bot:$id"
     fun task(id: String) = "task:$id"
     fun channel(id: String) = "channel:$id"
     fun space(id: String) = "space:$id"
+    fun automaton(id: String) = "automaton:$id"
+    fun artifact(id: String) = "artifact:$id"
+    /** A Surface: a vault, a chat… */
+    fun surface(id: String) = "surface:$id"
+    /** A subtask's or helper's conversation; the server makes a root conversation's its own item (`task:`, `bot:`…). */
+    fun agent(id: String) = "agent:$id"
+    /** A Happy Cloud server's project's tab (prototype), not Happy Agent's projects. */
+    fun project(id: String) = "project:$id"
     fun widget(id: String) = com.slopus.happy.widgets.Widget.item(id)
     fun split(id: String) = SPLIT + id
 
@@ -208,6 +222,9 @@ data class SidebarLayout(val spaces: List<SidebarSpace>, val revision: Long) {
             is SidebarOp.OpenItem -> change(op.spaceId) {
                 if (it.places(op.item) || SidebarItem.isSplit(op.item)) null else it.copy(recents = listOf(op.item) + it.recents, hidden = it.hidden - op.item)
             }
+            // Every space, as the server will; what this app can't draw waits for its answer.
+            is SidebarOp.VisitItem -> if (SidebarItem.read(op.item) == null) this
+            else spaces.fold(this) { layout, space -> layout.apply(SidebarOp.OpenItem(space.id, op.item)) }
             is SidebarOp.CreateSplit -> change(op.spaceId) { before ->
                 if (op.item == op.onto || SidebarItem.isSplit(op.item) || SidebarItem.isSplit(op.onto)) return@change null
                 val space = before.released(op.item).without(op.item)
@@ -376,6 +393,16 @@ sealed interface SidebarOp {
     data class RemoveItem(override val spaceId: String, val item: String) : SidebarOp
     data class OpenItem(override val spaceId: String, val item: String) : SidebarOp
 
+    /**
+     * Steve's unified visit: [item] was opened, from anywhere. Sent without a
+     * space, so it joins the top of the recents of every space of the
+     * person's where it stands nowhere or was taken out; any key goes, the
+     * server ignores what can't be an item.
+     */
+    data class VisitItem(val item: String) : SidebarOp {
+        override val spaceId: String get() = ""
+    }
+
     /** [item] joins [onto] as its trailing half. The phone makes none but to undo one's removal. */
     data class CreateSplit(override val spaceId: String, val splitId: String, val item: String, val onto: String) : SidebarOp
     /** A split's two items stand on their own again. */
@@ -403,6 +430,7 @@ sealed interface SidebarOp {
             })
             is RemoveItem -> SidebarRequest("POST", "$PATH/entries/remove", buildJsonObject { put("spaceId", idOf(spaceId)); put("item", item(item)); put("mutationId", mutationId) })
             is OpenItem -> SidebarRequest("POST", "$PATH/entries/open", buildJsonObject { put("spaceId", idOf(spaceId)); put("item", item); put("mutationId", mutationId) })
+            is VisitItem -> SidebarRequest("POST", "$PATH/entries/open", buildJsonObject { put("item", item); put("mutationId", mutationId) })
             is CreateSplit -> SidebarRequest("POST", "$PATH/splits", buildJsonObject {
                 put("spaceId", idOf(spaceId))
                 put("item", item)
@@ -426,6 +454,7 @@ sealed interface SidebarOp {
         is MoveItem -> copy(spaceId = idOf(spaceId), item = SidebarItem.renamed(item, idOf), widgetId = widgetId?.let(idOf), afterItem = afterItem?.let { SidebarItem.renamed(it, idOf) })
         is RemoveItem -> copy(spaceId = idOf(spaceId), item = SidebarItem.renamed(item, idOf))
         is OpenItem -> copy(spaceId = idOf(spaceId))
+        is VisitItem -> this
         is CreateSplit -> copy(spaceId = idOf(spaceId))
         is SeparateSplit -> copy(spaceId = idOf(spaceId), splitId = idOf(splitId))
     }

@@ -4629,6 +4629,7 @@
   "native.messaging.inReplyTo": "En resposta a ${name}: ${words}",
   "native.messaging.forwardedFrom": "Reenviat de ${name}",
   "native.messaging.forwardedFromIn": "Reenviat de ${name} a #${channel}",
+  "native.messaging.forwardedFromTask": "Reenviat des d'una tasca",
   "native.messaging.forwardMessage": "Reenvia el missatge",
   "native.messaging.searchChats": "Cerca xats",
   "native.messaging.forwardingFrom": "Reenviant de ${name}",
@@ -4712,5 +4713,8 @@
   "native.status.removeEmoji": "Treu l’emoji",
   "native.status.couldNotSave": "No s’ha pogut canviar l’estat",
   "native.messaging.withAI": "amb IA",
-  "native.messaging.nameWithAI": "${name} (amb IA)"
+  "native.messaging.nameWithAI": "${name} (amb IA)",
+  "native.serverProjects.untitled": "Projecte",
+  "native.serverProjects.empty": "Encara no hi ha res aquí.",
+  "native.serverProjects.owner": "Propietari: ${name}"
 }
