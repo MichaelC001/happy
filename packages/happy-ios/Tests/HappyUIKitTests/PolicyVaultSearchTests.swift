@@ -16,10 +16,14 @@ final class PolicyVaultSearchTests: XCTestCase {
     func testProjectVisibilitySearchIsCloudSpecific() {
         XCTAssertFalse(SettingsIndex.computer(isCloud: true).contains { $0.id == "hide-projects" })
         XCTAssertTrue(SettingsIndex.computer(isCloud: false).contains { $0.id == "hide-projects" })
+        for cloud in [true, false] {
+            XCTAssertFalse(SettingsIndex.computer(isCloud: cloud).contains(SettingsIndex.systemMonitor))
+            XCTAssertTrue(SettingsIndex.computer(isCloud: cloud, monitorAvailable: true).contains(SettingsIndex.systemMonitor))
+        }
         let cloud = SettingsIndex.computer(isCloud: true, computeAvailable: true).map(\.id)
-        XCTAssertEqual(cloud.filter { ["computes", "secrets", "usage"].contains($0) }, ["computes", "secrets", "usage"])
+        XCTAssertEqual(cloud.filter { ["computes", "secrets", "policies", "usage"].contains($0) }, ["computes", "secrets", "policies", "usage"])
         XCTAssertEqual(cloud.filter { ["members", "teams", "privacy-settings"].contains($0) }, ["members", "teams", "privacy-settings"], "the Server group sits above Privacy")
-        XCTAssertEqual(cloud.filter { !["computes", "secrets", "members", "teams", "notifications"].contains($0) }, SettingsIndex.computer.filter { $0.id != "hide-projects" }.map(\.id))
+        XCTAssertEqual(cloud.filter { !["computes", "secrets", "policies", "members", "teams", "notifications"].contains($0) }, SettingsIndex.computer.filter { !["hide-projects", "system-monitor"].contains($0.id) }.map(\.id))
     }
 }
 #endif

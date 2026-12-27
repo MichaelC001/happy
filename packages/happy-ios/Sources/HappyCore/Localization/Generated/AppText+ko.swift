@@ -2322,7 +2322,6 @@ extension KoreanText {
         Plural.korean(count, other: "\(TextNumber.format(count, "ko"))개 선택됨")
     }
     public var native_attachMenu_preview: String { "미리 보기" }
-    public var native_attachMenu_send: String { "보내기" }
     public var native_attachMenu_confirmHint: String { "메시지에 추가합니다" }
     public var native_attachMenu_cancelSelection: String { "선택을 취소하시겠습니까?" }
     public var native_attachMenu_cancelSelectionYes: String { "예" }
@@ -4564,6 +4563,42 @@ extension KoreanText {
     public var native_plugins_status_failed: String { "설치 실패" }
     public var native_plugins_status_notConfigured: String { "설정 필요" }
     public var native_plugins_status_methodUnavailable: String { "다시 설정 필요" }
+    public var native_policies_title: String { "정책" }
+    public var native_policies_loading: String { "정책 불러오는 중…" }
+    public var native_policies_empty: String { "아직 정책이 없습니다" }
+    public var native_policies_failed: String { "정책을 불러오지 못했습니다" }
+    public var native_policies_forbidden: String { "정책을 볼 권한이 없습니다" }
+    public var native_policies_unavailable: String { "이 서버에는 정책이 없습니다" }
+    public var native_policies_hidden: String { "이 항목은 사용할 수 없습니다" }
+    public var native_policies_gone: String { "이 정책은 삭제되었습니다" }
+    public var native_policies_policy: String { "정책" }
+    public var native_policies_allow: String { "허용" }
+    public var native_policies_deny: String { "거부" }
+    public var native_policies_onUse: String { "사용 시 결정" }
+    public var native_policies_allowed: String { "허용됨" }
+    public var native_policies_denied: String { "거부됨" }
+    public var native_policies_off: String { "꺼짐" }
+    public var native_policies_on: String { "켜짐" }
+    public var native_policies_notYou: String { "내 에이전트에는 해당 없음" }
+    public var native_policies_ignored: String { "서버가 무시함" }
+    public var native_policies_ignoredWhy: String { "무시되는 이유" }
+    public var native_policies_category: String { "카테고리" }
+    public var native_policies_state: String { "상태" }
+    public var native_policies_changed: String { "마지막 변경" }
+    public func native_policies_agentFor(name: String) -> String {
+        "\(name)의 에이전트"
+    }
+    public var native_policies_anAgent: String { "에이전트" }
+    public var native_policies_showJSON: String { "JSON 보기" }
+    public var native_policies_hideJSON: String { "JSON 숨기기" }
+    public var native_policies_copyJSON: String { "JSON 복사" }
+    public var native_policies_applying: String { "적용되는 정책" }
+    public var native_policies_noneApply: String { "적용되는 정책이 없습니다" }
+    public var native_policies_outcomes: String { "정책에 따른 결과" }
+    public var native_policies_toolsUnavailable: String { "지금은 이 플러그인의 도구 목록을 가져올 수 없습니다" }
+    public var native_policies_tools: String { "도구" }
+    public var native_policies_searchTools: String { "도구 검색" }
+    public var native_policies_noTools: String { "일치하는 도구가 없습니다" }
     public var native_policyDocuments_title: String { "지침" }
     public var native_policyDocuments_title_2: String { "보안 정책" }
     public var native_policyDocuments_about: String { "이 서버의 모든 에이전트는 이 지침(AGENTS.md)을 따릅니다." }
@@ -6465,11 +6500,9 @@ extension KoreanText {
     public var native_sidebarArrangement_pinAsAvatar: String { "큰 아바타로 고정" }
     public var native_sidebarArrangement_separate: String { "탭 분리" }
     public var native_sidebarArrangement_addAvatars: String { "큰 봇 아바타 추가" }
-    public var native_newTab_start: String { "시작" }
     public var native_newTab_thread: String { "스레드" }
     public var native_newTab_channel: String { "채널" }
     public var native_newTab_dm: String { "DM" }
-    public var native_newTab_goTo: String { "이동" }
     public var native_newTab_spaces: String { "스페이스" }
     public var native_newTab_plugins: String { "플러그인" }
     public var native_newTab_automations: String { "자동화" }
@@ -6483,23 +6516,15 @@ extension KoreanText {
     public var native_newTab_artifactsDetail: String { "문서, 페이지, 파일" }
     public var native_newTab_activityDetail: String { "에이전트가 하는 일" }
     public var native_newTab_findChannel: String { "채널을 찾거나 새 이름 입력…" }
-    public var native_newTab_newChannel: String { "+ 새 채널" }
+    public var native_newTab_newChannel: String { "새 채널" }
     public func native_newTab_createChannel(name: String) -> String {
         "#\(name) 만들기"
     }
     public var native_newTab_findPerson: String { "사람 찾기…" }
-    public var native_newTab_newGroupDM: String { "+ 새 그룹 DM" }
+    public var native_newTab_newGroupDM: String { "새 그룹 DM" }
     public var native_newTab_recent: String { "최근" }
     public var native_newTab_people: String { "사람" }
-    public var native_newTab_inLabel: String { "위치:" }
-    public var native_newTab_toLabel: String { "받는 사람:" }
-    public var native_newTab_createAndSend: String { "만들고 보내기" }
-    public var native_newTab_send: String { "보내기" }
-    public var native_newTab_pickChannel: String { "채널 선택" }
-    public var native_newTab_pickPeople: String { "상대 선택" }
     public var native_newTab_notAvailable: String { "이 서버에서는 사용할 수 없어요" }
-    public var native_newTab_picturesInThreads: String { "사진은 지금은 스레드에서만 보낼 수 있어요. 사진을 제거하고 여기서 보내거나 스레드를 선택하세요." }
-    public var native_newTab_sendFailed: String { "보내지 못했어요" }
     public var native_widgets_title: String { "위젯" }
     public var native_widgets_create: String { "위젯 만들기" }
     public func native_widgets_createDetail(name: String) -> String {
@@ -6750,4 +6775,13 @@ extension KoreanText {
     public func native_serverProjects_owner(name: String) -> String {
         "소유자: \(name)"
     }
+    public var native_sidebarArrangement_addToFolder: String { "폴더에 추가" }
+    public var native_sidebarArrangement_moveToFolder: String { "폴더로 이동" }
+    public var native_sidebarArrangement_newFolder: String { "새 폴더" }
+    public var native_sidebarArrangement_renameFolder: String { "폴더 이름 변경" }
+    public var native_sidebarArrangement_ungroup: String { "그룹 해제" }
+    public var native_sidebarArrangement_removeFromFolder: String { "폴더에서 제거" }
+    public var native_sidebarArrangementRows_emptyFolder: String { "빈 폴더" }
+    public var native_sidebarArrangementStore_notAList: String { "폴더와 분할 탭은 아이콘이 아닌 목록에만 고정할 수 있습니다." }
+    public var native_sidebarArrangement_shareFolder: String { "공유…" }
 }

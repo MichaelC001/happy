@@ -8,14 +8,16 @@ import UIKit
 /// (`SidebarRows`) draws it, under the navigation bar. Nothing is
 /// typed here: compose in the bar (`compose()`) opens new work, an empty
 /// conversation whose first message makes it. Desktop's Search and Create
-/// rows aren't drawn: search and compose are the bar's.
+/// rows aren't drawn: search is a field of the host's at the head of the
+/// list (`HomeSearchField`), compose the bar's.
 ///
-/// Search is the bar's field (the host drives `beginSearch`, `search(_:)`
+/// Search is that field (the host drives `beginSearch`, `search(_:)`
 /// and `endSearch`); what answers shows in its own component over home
 /// (`HomeSearchResultsView`): the rows that answer, then the quick actions
 /// and the settings that do, as desktop's ⌘K palette lists them. Home's
-/// list is never touched by it: its rows, scroll and insets stay as they
-/// were through opening, typing and closing.
+/// rows, scroll and insets stay as they were through opening, typing and
+/// closing: the list only fades from under the results, on a phone going up
+/// with the field (`listLift`).
 final class HomeViewController: UIViewController {
     private let context: AppContext
     /// The computer this screen always shows; nil to follow the choice.
@@ -40,10 +42,12 @@ final class HomeViewController: UIViewController {
     private var networkProblem: LinkState?
     /// A new task on its way to the screen: a second tap meanwhile opens nothing more.
     private var opening = false
-    /// Search, in the bar, while it is open.
+    /// Search, while it is open.
     private var search: Search?
     /// What search finds, over home.
     let resultsView = HomeSearchResultsView()
+    /// The results hold what an empty search shows (`readyResults`).
+    private var resultsReady = false
     /// The keyboard's top in this screen; nil while it has never shown.
     private var keyboardTop: CGFloat?
 
@@ -86,14 +90,14 @@ final class HomeViewController: UIViewController {
     }
 
     /// Search ended here (a quick action took the screen): the bar's
-    /// search field closes too.
-    var onSearchEnded: (() -> Void)?
+    /// search field closes too, with a motion or not.
+    var onSearchEnded: ((_ animated: Bool) -> Void)?
 
     /// Every snapshot shown, for the screen around this one.
     var onSnapshot: ((Snapshot) -> Void)?
 
     /// Home's list moved, however it moved, for the screen around this
-    /// one: the iPad sidebar's search field rides on it.
+    /// one, or came or went: the search field rides on it.
     var onListScroll: (() -> Void)?
     /// Home's rows changed (`HomeSnapshot.rows`): the phone's drawer lists
     /// its places from them.
@@ -159,6 +163,11 @@ final class HomeViewController: UIViewController {
     /// The bar home lays its content under.
     var contentInsets = HomeContentInsets(safeArea: .zero, dock: 0) {
         didSet { if contentInsets != oldValue { view.setNeedsLayout() } }
+    }
+    /// How far up the list has gone as search opened (0 or less): the host
+    /// moves it within its own animation.
+    var listLift: CGFloat = 0 {
+        didSet { if listLift != oldValue { view.setNeedsLayout() } }
     }
     var searchContentInsets: HomeContentInsets? {
         didSet { if searchContentInsets != oldValue { view.setNeedsLayout() } }
@@ -242,14 +251,9 @@ final class HomeViewController: UIViewController {
     /// No ground as the iPad's sidebar: the system's sidebar shows there.
     private func applyGround() {
         view.backgroundColor = traitCollection.isSidebarColumn ? .clear : UIColor(Palette.groupedGround)
-        // What search finds is on the sidebar's glass too; home's list
-        // fades from under it instead (`listShowsUnderResults`).
+        // What search finds is on the sidebar's glass too.
         resultsView.backgroundColor = traitCollection.isSidebarColumn ? .clear : UIColor(Palette.groupedGround)
     }
-
-    /// What search finds covers home's list on its own ground; on the
-    /// sidebar's glass, where it has none, the list fades out under it.
-    private var listShowsUnderResults: Bool { !traitCollection.isSidebarColumn }
 
     /// The computer shown: the fixed one, the last chosen, or the first paired.
     private func agentConnectionID() -> String? {
@@ -267,6 +271,8 @@ final class HomeViewController: UIViewController {
         // Another computer's sidebar: what was searched was the last one's.
         endSearch(animated: false)
         servesSearch = nil
+        resultsReady = false
+        resultsView.clear()
         people = [:]
         peopleAsked = []
         connectionWatch?.cancel(); connectionWatch = nil
@@ -334,9 +340,14 @@ final class HomeViewController: UIViewController {
         // old list's bots and tasks move among their peers and leave the
         // person's list.
         if (agentHome.arranged != nil) != (sidebar.onArrange != nil) {
-            sidebar.onArrange = agentHome.arranged == nil ? nil : { [weak self] item, widgetId, after in
+            sidebar.onArrange = agentHome.arranged == nil ? nil : { [weak self] item, place, after in
                 guard let store = self?.session?.engine.arrangement else { return }
-                Task { await store.itemMove(item, widgetId: widgetId, after: after) }
+                // Into a folder or within it; anywhere else takes it out of one.
+                if let folderId = place.flatMap(SidebarArrangement.folderId) {
+                    Task { await store.folderItemMove(folderId, item: item, after: after) }
+                } else {
+                    Task { await store.itemMove(item, widgetId: place, after: after) }
+                }
             }
         }
         if previousShown != shownRows {
@@ -348,6 +359,7 @@ final class HomeViewController: UIViewController {
         if search != nil { showResults() }
         warmUp()
         applyChrome()
+        if !resultsReady { readyResults() }
     }
 
     private func applyChrome() {
@@ -355,7 +367,10 @@ final class HomeViewController: UIViewController {
         empty.isHidden = hasAgentConnection && snapshot.availability != .unsupported
         empty.message = !hasAgentConnection ? Strings.noAgentConnection : Strings.unsupported
         empty.showsPair = !hasAgentConnection
-        sidebar.isHidden = !empty.isHidden
+        if sidebar.isHidden == empty.isHidden {
+            sidebar.isHidden = !empty.isHidden
+            onListScroll?()
+        }
         // Only what the link can't fix on its own (a refusal, a pairing to
         // redo): a link on its way back says so in the title alone.
         let notice = snapshot.error.map { $0.isEmpty ? Strings.refused : $0 }
@@ -407,7 +422,7 @@ final class HomeViewController: UIViewController {
 
     // MARK: Search
 
-    /// What is typed in the bar's search field.
+    /// What is typed in the search field.
     func search(_ query: String) {
         guard search != nil, search?.query != query else { return }
         search?.query = query
@@ -485,23 +500,25 @@ final class HomeViewController: UIViewController {
         surfaceCatalog = nil
     }
 
-    /// The bar's field opened. Home stays exactly as it is, and so does the
-    /// header; the results fade in over home, the conversations last active
+    /// Search can open: a computer's list is up.
+    var canSearch: Bool { session != nil && !sidebar.isHidden }
+
+    /// The field opened. Home keeps its rows and its scroll; the results
+    /// fade in over it as its list fades out, the conversations last active
     /// until something is typed.
     func beginSearch() {
-        guard session != nil, search == nil, !sidebar.isHidden else { return }
+        guard canSearch, search == nil else { return }
         if servesSearch == false { servesSearch = nil }
         search = Search()
-        resultsView.clear()
         watchCatalogs()
         readSpaces()
         showResults()
         // The status bar takes the results to their top, never home under them.
         sidebar.list.scrollsToTop = false
         resultsView.isHidden = false
-        UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+        HomeSearchMotion.animate(travels: searchTravels) {
             self.resultsView.alpha = 1
-            if !self.listShowsUnderResults { self.sidebar.alpha = 0 }
+            self.sidebar.alpha = 0
         }
     }
 
@@ -513,26 +530,32 @@ final class HomeViewController: UIViewController {
         stopCatalogs()
         spacesReading?.cancel()
         spacesReading = nil
-        let gone = { [weak self] in
+        HomeSearchMotion.animate(animated, travels: searchTravels) {
+            self.resultsView.alpha = 0
+            self.sidebar.alpha = 1
+        } completion: { [weak self] in
             // Search opened again while it faded: it stays.
             guard let self, search == nil else { return }
             resultsView.clear()
             resultsView.isHidden = true
             sidebar.list.scrollsToTop = true
+            readyResults()
         }
-        if animated {
-            UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
-                self.resultsView.alpha = 0
-                self.sidebar.alpha = 1
-            } completion: { _ in gone() }
-        } else {
-            resultsView.alpha = 0
-            sidebar.alpha = 1
-            gone()
-        }
-        onSearchEnded?()
+        onSearchEnded?(animated)
     }
 
+    /// What an empty search shows, laid out before it opens: rows are
+    /// measured off the main thread, and would come in after the results
+    /// have faded in over an empty screen. Opening brings it up to date.
+    private func readyResults() {
+        guard canSearch, search == nil else { return }
+        let recent = HappyCore.Search.recent(snapshot.allRows)
+        resultsReady = !recent.isEmpty
+        resultsView.show(recent, query: "")
+    }
+
+    /// In step with the field's own way up and down; the sidebar's stays put.
+    private var searchTravels: Bool { !traitCollection.isSidebarColumn && !UIAccessibility.isReduceMotionEnabled }
 
     /// What answers the query, in the results over home: what was found,
     /// the quick actions and the settings that answer it, each section where
@@ -775,7 +798,8 @@ final class HomeViewController: UIViewController {
         }
         let actions = HappyCore.Search.ranked(quickActions().filter { !$0.id.hasPrefix("new-work") || session?.gate.allows(.contentWrite) ?? true }, query: query) { $0.title }
         let computer = session?.accountID
-        let entries = SettingsIndex.computer(isCloud: session?.isCloud == true, computeAvailable: session.map(ComputeViewController.offered) == true)
+        let entries = SettingsIndex.computer(isCloud: session?.isCloud == true, computeAvailable: session.map(ComputeViewController.offered) == true,
+                                             monitorAvailable: MonitorScreens.offered(agentHome))
         let settings = HappyCore.Search.ranked(entries, query: query) { $0.title }
         return [
             section("actions", Strings.quickActions, actions.map { ($0.id, $0.title, $0.glyph, $0.run) }),
@@ -794,7 +818,7 @@ final class HomeViewController: UIViewController {
             // New work takes the screen, so the search gives it back first.
             QuickAction(id: "new-work", title: Strings.newWork, glyph: "compose") { [weak self] in
                 self?.endSearch(animated: false)
-                self?.makeNewWork()
+                self?.compose()
             },
             QuickAction(id: "new-work-picture", title: Strings.newWorkWithPicture, glyph: "image-outline") { [weak self] in
                 self?.endSearch(animated: false)
@@ -822,7 +846,7 @@ final class HomeViewController: UIViewController {
         guard search != nil, view.window != nil else { return }
         // A keyboard of a screen over home's moves it only once it's back.
         let top = parent ?? self
-        guard navigationController?.topViewController === top && (top.presentedViewController == nil || top.presentedViewController is UISearchController) else {
+        guard navigationController?.topViewController === top, top.presentedViewController == nil else {
             view.setNeedsLayout()
             return
         }
@@ -843,10 +867,10 @@ final class HomeViewController: UIViewController {
         // phone is as wide as it ever was.
         let layout = HomeLayout(size: bounds.size, contentTop: contentInsets.contentTop, chromeTop: contentInsets.chromeTop, listBottom: contentInsets.listBottom, maxWidth: ContentWidth.maxWidth, sides: LayoutInsets(view.safeAreaInsets))
         resultsView.frame = layout.content
-        // The results start right at the bar's foot, with no gap of home's.
+        // The results start right at the header's foot, with no gap of home's.
         let searchInsets = searchContentInsets ?? contentInsets
         resultsView.insets = UIEdgeInsets(top: searchInsets.chromeTop, left: 0, bottom: searchInsets.listBottom, right: 0)
-        sidebar.frame = layout.content
+        sidebar.frame = layout.content.offsetBy(dx: 0, dy: listLift)
         session?.warm.layOut(width: layout.column.width, environment: traitCollection.textEnvironment)
         let insets = UIEdgeInsets(layout.listInsets)
         let indicator = UIEdgeInsets(layout.indicatorInsets)
@@ -910,6 +934,14 @@ final class HomeViewController: UIViewController {
 
     func open(_ row: Row, animated: Bool = true) {
         guard let session else { return }
+        // A folder's row folds and unfolds it, on this phone alone; shared
+        // with the person, it is new no longer.
+        if row.targetKind == SidebarArrangementRows.folderKind, let folderId = row.targetId {
+            let store = session.engine.arrangement
+            Task { await store.folderFold(folderId) }
+            if row.share != nil { Task { await session.engine.markShareSeen(.folder(folderId)) } }
+            return
+        }
         Task { await session.store.attentionInput() }
         // What it opens says it was visited, as it loads (`SidebarVisits`):
         // one the new sidebar has taken out or not placed yet comes back.
@@ -964,7 +996,7 @@ final class HomeViewController: UIViewController {
         case .search:
             beginSearch()
         case .create:
-            makeNewWork()
+            compose()
         case .space where row.isDraft && row.targetKind == "task" && row.targetId != nil:
             sidebar.selectedRowId = row.id
             openDraft(row, animated: animated)
@@ -985,8 +1017,7 @@ final class HomeViewController: UIViewController {
         }
     }
 
-    /// A draft task's row: the new work it still is, on the New Tab page as
-    /// compose opens it (`Store.newTask(openingDraft:)`); one the store no
+    /// A draft task's row: the new work it still is (`Store.newTask(openingDraft:)`); one the store no
     /// longer knows as a draft opens as any conversation.
     private func openDraft(_ row: Row, animated: Bool) {
         guard let session, let taskId = row.targetId, let agentId = row.agentId, !opening else { return }
@@ -1064,6 +1095,7 @@ final class HomeViewController: UIViewController {
             }]]
         }
         guard let item = row.arranged?.item else { return messaging }
+        if SidebarArrangement.isFolder(item), let folderId = row.targetId { return folderMenu(row, folderId: folderId, store: store) }
         var place: [MenuItem]
         if row.arranged?.widgetId != nil {
             place = [MenuItem(title: S.unpin, icon: "pin-off") { Task { await store.itemUnpin(item) } }]
@@ -1084,6 +1116,7 @@ final class HomeViewController: UIViewController {
         if SidebarArrangement.isSplit(item), agentHome.serves(SidebarArrangementStore.splitsCapability) {
             place.insert(MenuItem(title: S.separate, icon: "browsers-outline") { Task { await store.splitSeparate(item) } }, at: 0)
         }
+        if let folders = folderItems(item, in: row.arranged?.folderId, store: store) { place += folders }
         place.append(MenuItem(title: S.remove, icon: "close-circle-outline", destructive: true) { Task { await store.itemRemove(item) } })
         // A widget's creator or a server owner deletes it from here too, as from its page.
         if let widget = deletableWidget(item) {
@@ -1102,6 +1135,77 @@ final class HomeViewController: UIViewController {
         if index > 0 { items.append(MenuItem(title: Strings.Todos.moveUp, icon: "arrow-up") { Task { await engine.moveServerProject(id, by: -1) } }) }
         if index < shown.count - 1 { items.append(MenuItem(title: Strings.Todos.moveDown, icon: "arrow-down") { Task { await engine.moveServerProject(id, by: 1) } }) }
         return items.isEmpty ? nil : items
+    }
+
+    /// A folder's menu: Edit (its name and picture, where the server keeps
+    /// folders' pictures, else its name alone), copy its link, share it with people
+    /// where the server shares folders, pin or unpin it (only ever among a
+    /// list's rows, never as an icon), ungroup it for everyone, or take it
+    /// out of this space.
+    private func folderMenu(_ row: Row, folderId: String, store: SidebarArrangementStore) -> [[MenuItem]] {
+        typealias S = Strings.SidebarArrangement
+        let item = SidebarArrangement.folderItem(folderId)
+        var place = iconMenu(row).first
+            ?? [MenuItem(title: S.renameFolder, icon: "pencil-outline") { [weak self] in self?.renameFolder(folderId, name: row.label) }]
+        if let session, let link = CopyLinkItem.link(.reference(.init(kind: .folder, id: folderId)), in: session) {
+            place.append(MenuItem(title: Strings.InstanceLinks.copyLink, icon: "link-outline") { CopyLinkItem.copy(link) })
+        }
+        // Anyone who has it standing may let people in: it stands on top of their recents, new.
+        if let session, session.home.serves(Shares.capability), agentHome.serves(SidebarArrangementStore.folderSharesCapability) {
+            place.append(MenuItem(title: S.shareFolder, icon: "person-add-outline") { [weak self, weak session] in
+                guard let self, let session, let host = parent ?? navigationController?.topViewController else { return }
+                ShareActions.present(.folder(folderId), title: row.label, session: session, from: host)
+            })
+        }
+        if row.arranged?.widgetId != nil {
+            place.append(MenuItem(title: S.unpin, icon: "pin-off") { Task { await store.itemUnpin(item) } })
+        } else {
+            place.append(MenuItem(title: S.pin, icon: "pin") { Task { await store.itemPin(item, kind: .list) } })
+        }
+        place.append(MenuItem(title: S.ungroup, icon: "albums-outline") { Task { await store.folderDelete(folderId) } })
+        place.append(MenuItem(title: S.remove, icon: "close-circle-outline", destructive: true) { Task { await store.itemRemove(item) } })
+        return [place]
+    }
+
+    /// An item's folder choices, where the server keeps folders: out of the
+    /// one it is in, and Add to folder (Move to folder from one): the
+    /// shown space's other folders, or a new one holding it. Nil for a
+    /// split or a folder, which never go in one.
+    private func folderItems(_ item: String, in folderId: String?, store: SidebarArrangementStore) -> [MenuItem]? {
+        guard agentHome.serves(SidebarArrangementStore.foldersCapability), let state = arrangement,
+              !SidebarArrangement.isSplit(item), !SidebarArrangement.isFolder(item) else { return nil }
+        typealias S = Strings.SidebarArrangement
+        let images = session?.images
+        let others = state.spaceFolders.filter { $0.id != folderId }.map { folder in
+            // What its row wears, the plain glyph drawn as the menu's others.
+            let worn = agentHome.arranged?.first { $0.id == folder.item }.flatMap { SidebarArrangementRows.ownPicture($0.mark) }
+            return MenuItem(title: folder.name, icon: "folder-outline", picture: worn.map { (mark: $0, images: images) }) { Task { await store.folderItemMove(folder.id, item: item) } }
+        }
+        let new = MenuItem(title: S.newFolder, icon: "add-outline") { [weak self] in self?.makeFolder(holding: [item]) }
+        var items = [MenuItem(title: folderId == nil ? S.addToFolder : S.moveToFolder, icon: "folder-outline", children: others + [new])]
+        if let folderId {
+            items.insert(MenuItem(title: S.removeFromFolder, icon: "exit-outline") { Task { await store.folderItemRemove(folderId, item: item) } }, at: 0)
+        }
+        return items
+    }
+
+    /// Asks for a name, then makes a folder holding `items` in the shown space.
+    private func makeFolder(holding items: [String]) {
+        guard let store = session?.engine.arrangement, let host = parent ?? navigationController?.topViewController else { return }
+        Task { @MainActor in
+            guard let name = await Alerts.prompt(Strings.SidebarArrangement.newFolder, placeholder: Strings.SidebarArrangement.name, text: "",
+                                                 keyboard: .default, capitalization: .sentences, confirmTitle: Strings.SidebarArrangement.create, on: host) else { return }
+            await store.folderCreate(items: items, name: name)
+        }
+    }
+
+    private func renameFolder(_ folderId: String, name: String) {
+        guard let store = session?.engine.arrangement, let host = parent ?? navigationController?.topViewController else { return }
+        Task { @MainActor in
+            guard let name = await Alerts.prompt(Strings.SidebarArrangement.renameFolder, placeholder: Strings.SidebarArrangement.name, text: name,
+                                                 keyboard: .default, capitalization: .sentences, confirmTitle: Strings.SidebarArrangement.save, on: host) else { return }
+            await store.folderRename(folderId, name: name)
+        }
     }
 
     /// The widget sidebar `item` names, where the person may delete it.
@@ -1145,12 +1249,14 @@ final class HomeViewController: UIViewController {
         let addList = UIAction(title: S.addList, image: image("list-outline")) { _ in Task { await store.widgetCreate(.list) } }
         let addIcons = UIAction(title: S.addIcons, image: image("apps-outline")) { _ in Task { await store.widgetCreate(.icons) } }
         let addAvatars = UIAction(title: S.addAvatars, image: image("person-circle-outline")) { _ in Task { await store.widgetCreate(.avatars) } }
+        let newFolder = agentHome.serves(SidebarArrangementStore.foldersCapability)
+            ? [UIAction(title: S.newFolder, image: image("folder-outline")) { [weak self] _ in self?.makeFolder(holding: []) }] : []
         let delete = UIAction(title: S.delete, image: image("trash-outline"), attributes: state.spaces.count > 1 ? .destructive : [.destructive, .disabled]) { [weak self] _ in
             self?.deleteSpace(shown)
         }
         return UIMenu(title: shown.name, children: [
             UIMenu(options: .displayInline, children: spaces + [create]),
-            UIMenu(options: .displayInline, children: [rename, addList, addIcons, addAvatars]),
+            UIMenu(options: .displayInline, children: [rename, addList, addIcons, addAvatars] + newFolder),
             UIMenu(options: .displayInline, children: [delete]),
         ])
     }
@@ -1302,7 +1408,8 @@ final class HomeViewController: UIViewController {
     /// Edit: a task's to anyone in it (not a draft's or a subtask's), a
     /// channel's, a bot's (the Chief of Staff's too) and, where the server
     /// gives every kind an avatar (`entityAvatarsEverywhere`), a shared
-    /// automaton's and an artifact's. Greyed, never hidden, for whoever may
+    /// automaton's and an artifact's; a Space's, open or shared with the
+    /// person; and a vault's name. Greyed, never hidden, for whoever may
     /// not change it (a channel's non-admins, a bot the person may not
     /// rename, a role that may not write); the server refuses the rest and
     /// says why.
@@ -1316,15 +1423,36 @@ final class HomeViewController: UIViewController {
                 Task { await entityIcons?.editArtifact(artifactId, name: row.label, mark: row.mark, tint: MarkTint.of(row)) }
             }]]
         }
+        if let id = row.targetId, row.openSpace != nil || row.targetKind == "space", EntityIconActions.offered(session) {
+            // One shared with the person says nothing of who may change it:
+            // the Space is read as Edit is tapped.
+            let editable = row.openSpace?.editable ?? true
+            return [[MenuItem(title: Strings.EntityIcons.edit, icon: "create-outline", disabled: !editable) { [weak entityIcons] in
+                guard editable else { return }
+                Task { await entityIcons?.editSpace(id) }
+            }]]
+        }
+        if let id = row.targetId, row.targetKind == "surface", row.surfaceType == "vault" {
+            let editable = session.vaultAccess(id).canEditSettings(session.gate)
+            return [[MenuItem(title: Strings.Vaults.rename, icon: "create-outline", disabled: !editable) { [weak self] in
+                guard editable, let self, let host = parent ?? navigationController?.topViewController else { return }
+                let actions = VaultActions(session: session, surfaceId: id, vaultName: row.label, host: host)
+                vaultActions = actions
+                actions.renameVault(current: row.label)
+            }]]
+        }
         return []
     }
+
+    /// Held while a vault's new name is asked and sent.
+    private var vaultActions: VaultActions?
 
     #if DEBUG || HAPPY_FIXTURES
     private var harnessHold: HoldOverlay?
     /// The harness's hold: the row titled `label` (or `row`), its menu up.
     func holdMenu(label: String, row given: Row? = nil) {
         guard let window = view.window, let session,
-              let row = given ?? (session.snapshot.allRows + session.home.allRows).first(where: { $0.label == label }) else { return }
+              let row = given ?? (session.snapshot.allRows + session.home.allRows + (session.home.arranged ?? [])).first(where: { $0.label == label }) else { return }
         let source = CGRect(x: 16, y: 180, width: window.bounds.width - 32, height: 52)
         let overlay = HoldOverlay(window: window, items: menu(row) ?? [], preview: nil, source: source, snapshot: nil)
         harnessHold = overlay
@@ -1387,13 +1515,19 @@ final class HomeViewController: UIViewController {
         return nil
     }
 
-    /// The bar's compose: new work.
+    /// The bar's compose: the New Tab page, which says what there is to
+    /// start. Nothing is made, or read, for it.
     func compose() {
-        makeNewWork()
+        // A role that can't write content starts nothing (`RoleGate`).
+        guard let session, session.gate.allows(.contentWrite), !opening,
+              navigationController?.topViewController === parent || navigationController?.topViewController === self else { return }
+        Haptics.play(.newWork)
+        navigationController?.pushViewController(NewTabViewController(session: session), animated: true)
     }
 
-    /// A new task: its empty conversation is pushed with the keyboard
-    /// down, or, for a picture, the "+" sheet over it. Nothing is made
+    /// A new task, where it is known to be one (the New Tab page asks): its
+    /// empty conversation is pushed with the keyboard, or, for a picture,
+    /// the "+" sheet over it. Nothing is made
     /// on the computer and no row shows until its first message is sent,
     /// so leaving it leaves nothing behind; compose again before then opens
     /// the same one, with what was typed in it.
@@ -1408,22 +1542,14 @@ final class HomeViewController: UIViewController {
         let store = session.store
         Task { @MainActor in
             defer { opening = false }
-            let chat = await NewWork.chat(session, task: store.newTask(drafts: session.drafts), library: library, prefill: draft.map { ChatPrefill(prefix: $0) }, saying: saying)
+            let chat = await NewWork.chat(session, task: store.newTask(drafts: session.drafts), library: library, prefill: draft.map { ChatPrefill(prefix: $0) }, saying: saying, keyboard: true)
             // Gone from the screen meanwhile: nothing is pushed over another.
             guard navigationController?.topViewController === parent || navigationController?.topViewController === self else { return }
             Haptics.play(.newWork)
             guard let navigation = navigationController else { return }
-            if draft != nil {
-                // The words to finish: the keyboard first, then the push in
-                // its frame (`KeyboardPush`).
-                KeyboardPush.push(chat, on: navigation, traits: chat.card.textView)
-            } else {
-                // No keyboard: the New Tab page's cards in full view, and
-                // said words go as it comes in.
-                navigation.pushViewController(chat, animated: true)
-                // Over the screen it goes to, as that screen comes in.
-                if library { chat.presentAttach(from: navigation) }
-            }
+            NewWork.push(chat, on: navigation)
+            // Over the screen it goes to, as that screen comes in.
+            if library { chat.presentAttach(from: navigation) }
         }
     }
 

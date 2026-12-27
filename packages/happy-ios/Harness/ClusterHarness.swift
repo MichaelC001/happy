@@ -137,6 +137,7 @@ actor ClusterServer: AgentTransport {
             + (ProcessInfo.processInfo.arguments.contains("-agents") ? [.init(channel: ask, membership: .init(notify: .all), read: .init(readSeq: 5, lastSeq: 5))] : [])
             + (servesReplies ? [.init(channel: release, membership: .init(notify: .all), read: .init(readSeq: 49, lastSeq: 49))] : [])
             + ClusterStickers.channels
+            + ClusterReactions.channels
         items = ClusterEntityIcons.dress(items)
         if servesReplies { items = items.map(Self.previewed) + openedDMs.map { Self.previewed(Self.dm(with: $0)) } }
         let people = #"{"id":"steve","name":"Steve"},{"id":"olga","name":"Olga"},{"id":"sam","name":"Sam"},{"id":"kirill","name":"Kirill Dubovitskiy"},{"id":"ada","name":"Ada Lovelace"},{"id":"noor","name":"Noor Haddad"},{"id":"member1","name":"Ines Ortega"},{"id":"member6","name":"Tomas Berg"},{"id":"member2","name":"Mira Chen"},{"id":"member7","name":"Leo Park"},{"id":"member3","name":"Ana Souza"},{"id":"member0","name":"Raj Patel"},{"id":"member5","name":"Eva Novak"}"#
@@ -190,6 +191,7 @@ actor ClusterServer: AgentTransport {
                 case "ask": Self.ask(item.id)
                 case "mine": Self.mine(item.id)
                 case "stickers", "stickersdm": ClusterStickers.messages(item.id)
+                case "reactions": ClusterReactions.messages(item.id, photo: Self.previewFile("photo"))
                 case "spec": Self.specimens(item.id)
                 case "jump": Self.jumps(item.id) + jumpPosted
                 case "twin": ClusterChat.twinTexts.enumerated().map { index, words in
@@ -304,9 +306,11 @@ actor ClusterServer: AgentTransport {
         let fourth = ProcessInfo.processInfo.arguments.contains("-iconavatars") ? "channel:jump" : "channel:seven"
         let pinned = icons ? ["channel:general", "channel:launch", "channel:humans", fourth, "bot:helper", "channel:olga"] : ["channel:general", "bot:helper", "channel:olga"]
         let made = (ClusterServerProjects.served ? ["project:prjrelaunch"] : []) + (placesItems ? placedItems : [])
-        // With projects, their section stands last, where the server places `nav:projects` for the harness.
-        let listed = ["channel:release"] + made + ["task:t1", "channel:launch", "bot:cos", "channel:spec", "channel:humans", "channel:trio", "channel:seven", "channel:design"]
-            + (ClusterServerProjects.served ? ["nav:projects"] : [])
+        // With projects, the server places `nav:projects` too, which the new sidebar draws nowhere.
+        // `-folders`: the folders under #release, what they hold standing nowhere else.
+        let folders = ClusterSidebarFolders.served ? ClusterSidebarFolders.items : []
+        let folded = ClusterSidebarFolders.served ? ClusterSidebarFolders.held : []
+        let listed = ["channel:release"] + folders + (ClusterServerProjects.served ? ["nav:projects"] : []) + made + ["task:t1", "channel:launch", "bot:cos", "channel:spec", "channel:humans", "channel:trio", "channel:seven", "channel:design"].filter { !folded.contains($0) }
         let recent = (visited.reversed().filter { !listed.contains($0) && !pinned.contains($0) } + listed).filter { !pinned.contains($0) }
         // `-pinsavatars`: the bots as large avatars, above the pins.
         let avatars = ProcessInfo.processInfo.arguments.contains("-pinsavatars")
@@ -316,7 +320,7 @@ actor ClusterServer: AgentTransport {
             + recent.filter { !large.contains($0) }.enumerated().map { entry($1, nil, String(format: "r%03d", $0)) }
         let hidden = ["channel:specn", "channel:mine", "channel:jump", "channel:twin", "bot:notes"].filter { !pinned.contains($0) && !visited.contains($0) }.map { #"{"spaceId":"home","item":"\#($0)"}"# }
         let widgets = (avatars ? [#"{"id":"bots","kind":"avatars","orderKey":"0"}"#] : []) + [#"{"id":"pins","kind":"\#(icons ? "icons" : "list")","orderKey":"a"}"#]
-        return #"{"revision":\#(1 + visited.count),"spaces":[{"id":"home","name":"Home","orderKey":"a","widgets":[\#(widgets.joined(separator: ","))]}],"entries":[\#(entries.joined(separator: ","))],"hidden":[\#(hidden.joined(separator: ","))],"splits":[]}"#
+        return #"{"revision":\#(1 + visited.count + ClusterSidebarFolders.changes),"spaces":[{"id":"home","name":"Home","orderKey":"a","widgets":[\#(widgets.joined(separator: ","))]}],"entries":[\#(entries.joined(separator: ","))],"hidden":[\#(hidden.joined(separator: ","))],"splits":[],"folders":\#(ClusterSidebarFolders.served ? ClusterSidebarFolders.json : "[]")}"#
     }
     /// Agent conversations take forwards too (`-agentforwards`, `ClusterAgentForwards`).
     private nonisolated var servesAgentForwards: Bool { ProcessInfo.processInfo.arguments.contains("-agentforwards") }
@@ -983,6 +987,7 @@ actor ClusterServer: AgentTransport {
         if servesCalls, let answer = callsPreview(method, path) { return answer }
         if let answer = ClusterPresence.answer(method, path, sent: sent) { return answer }
         if let answer = ClusterPins.answer(method, path) { return answer }
+        if let answer = ClusterReactions.answer(method, path) { return answer }
         if let answer = ClusterStickers.answer(method, path, sent: sent, off: stickersOff) { return answer }
         if let answer = ClusterEntityIcons.answer(method, path, sent: sent) { return answer }
         if servesMessaging, method == "GET", let preview = messagingPreview(path) {
@@ -1003,6 +1008,7 @@ actor ClusterServer: AgentTransport {
             return ok(String(decoding: (try? JSONEncoder().encode(Self.dm(with: user))) ?? Data(), as: UTF8.self))
         }
         if servesSidebar, method == "GET", path == "/v0/sidebar" { return ok(Self.sidebar(visited: visits)) }
+        if let answer = ClusterSidebarFolders.answer(method, path, sent: sent, sidebar: { Self.sidebar(visited: visits) }) { return answer }
         // `-placeditems`: the helper's conversation the sidebar holds, and an artifact gone.
         if Self.placesItems, method == "GET", path == "/v0/agents/helper-venue" {
             return ok(#"{"agent":{"id":"helper-venue","title":"Find the venue","status":"idle","rootAgentId":"t1-agent","parentAgentId":"t1-agent"}}"#)
@@ -1057,6 +1063,15 @@ actor ClusterServer: AgentTransport {
         if servesHomeCards || ClusterStickers.served, method == "GET", path == "/v0/config" {
             return ok(#"{"config":{"defaults":{"providerId":"claude-code","modelId":"anthropic/opus-5","effort":"high","permissionMode":"auto"},"models":{"anthropic/opus-5":{"name":"Opus 5","efforts":["low","medium","high"],"defaultEffort":"high","serviceTiers":[]}},"providers":{"claude-code":{"name":"Claude","type":"claude","enabled":true,"models":[{"id":"anthropic/opus-5","enabled":true}]}}}}"#)
         }
+        // New work's first message makes its task, whose request the tests read.
+        if method == "POST", path == "/v0/tasks", let sent {
+            await TaskRequestProbe.show(sent)
+            return ok(String(decoding: (try? JSONEncoder().encode(JSONValue.object([
+                "task": .object(["id": sent["id"] ?? .null, "name": .string("New Task"), "ownerUserId": .string("steve"), "status": .string("active"), "private": sent["private"] ?? .bool(false),
+                                 "agent": .object(["id": sent["agentId"] ?? .null, "workspaceId": sent["workspaceId"] ?? .null, "status": .string("idle")])]),
+                "membership": .object(["taskId": sent["id"] ?? .null]),
+            ]))) ?? Data(), as: UTF8.self))
+        }
         if servesHomeCards, method == "POST", path.hasPrefix("/v0/home-cards/"), path.hasSuffix("/start") {
             try? await Task.sleep(for: .seconds(0.6))
             return ok(#"{"task":{"id":"\#(sent?["id"]?.stringValue ?? "t")","agent":{"id":"\#(ClusterChat.agentId)"}},"membership":{},"agentId":"\#(ClusterChat.agentId)"}"#, status: 201)
@@ -1089,6 +1104,10 @@ actor ClusterServer: AgentTransport {
             // `-spaces`: a server with Spaces and Plugins, for the New Tab page's Go to.
             if ProcessInfo.processInfo.arguments.contains("-spaces"), !bootstrap.contains(#""capabilities":{"#) {
                 bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"spaces":true,"plugins":true,"privateTasks":true}}}"#
+            }
+            // One whose health is in its bootstrap already (`-botkinds`) says it makes private tasks there.
+            else if ProcessInfo.processInfo.arguments.contains("-spaces") {
+                bootstrap = bootstrap.replacingOccurrences(of: #""capabilities":{"#, with: #""capabilities":{"privateTasks":true,"#)
             }
             // `-drafttask`: a draft task nobody named yet, as a New Tab not yet sent leaves one.
             if ProcessInfo.processInfo.arguments.contains("-drafttask") {
@@ -1137,7 +1156,9 @@ actor ClusterServer: AgentTransport {
             bootstrap = ClusterStickers.capable(bootstrap)
             bootstrap = ClusterPresence.capable(bootstrap)
             bootstrap = ClusterPins.capable(bootstrap)
+            bootstrap = ClusterReactions.capable(bootstrap)
             bootstrap = ClusterEntityIcons.capable(bootstrap)
+            bootstrap = ClusterSidebarFolders.capable(bootstrap)
             guard servesHomeCards else { return ok(bootstrap) }
             // Health says the server offers home cards, as one with them does.
             if bootstrap.contains(#""capabilities":{"#) { return ok(bootstrap.replacingOccurrences(of: #""capabilities":{"#, with: #""capabilities":{"homeCards":true,"#)) }
@@ -1155,14 +1176,15 @@ actor ClusterServer: AgentTransport {
         case ("GET", "/v0/health"):
             let served = ["\"vaults\":true"] + (servesCalls ? ["\"calls\":true"] : []) + (botKinds ? ["\"feed\":true"] : []) + (servesPlugins ? ["\"plugins\":true"] : []) + (servesPipelines ? ["\"pipelines\":true"] : []) + (servesHomeCards ? ["\"homeCards\":true"] : []) + (servesAutomata ? ["\"forms\":true"] : [])
                 + (ClusterAutomata.servesEntries ? [ClusterAutomata.entryCapabilities] : [])
-                + (ProcessInfo.processInfo.arguments.contains("-spaces") ? ["\"spaces\":true"] : [])
+                + (ProcessInfo.processInfo.arguments.contains("-spaces") ? ["\"spaces\":true", "\"privateTasks\":true"] : [])
                 + (ClusterTeamPlaces.served ? ["\"handbook\":true"] : [])
                 + (ClusterServerProjects.served ? ["\"search\":true"] : [])
                 + (servesReplies ? ["\"channelReplies\":true", "\"channelForwards\":true"] : [])
-                + (servesSidebar ? ["\"sidebarLayout\":true"] : []) + (servesAgentForwards ? ["\"agentForwards\":true", "\"agentMessageForwards\":true", "\"agentReplies\":true"] : [])
+                + (servesSidebar ? ["\"sidebarLayout\":true"] : []) + (ClusterSidebarFolders.served ? ClusterSidebarFolders.capabilities : []) + (servesAgentForwards ? ["\"agentForwards\":true", "\"agentMessageForwards\":true", "\"agentReplies\":true"] : [])
                 + (ClusterStickers.offered ? ["\"stickers\":true"] : [])
                 + (ClusterPresence.served ? [ClusterPresence.capabilities] : [])
                 + (ClusterPins.served ? ["\"messagePins\":true"] : [])
+                + (ClusterReactions.served ? ["\"reactions\":true"] : [])
                 + (ClusterEntityIcons.served ? ["\"entityAvatars\":true", "\"entityIcons\":true", "\"entityArt\":true", "\"entityEmoji\":true"] : [])
             return ok(#"{"ready":true,"capabilities":{\#(served.joined(separator: ","))}}"#)
         case ("GET", "/v0/onboarding") where nameless:
@@ -1385,6 +1407,24 @@ actor ClusterServer: AgentTransport {
 
 }
 
+/// What the last `POST /v0/tasks` asked for, for the UI tests: the value of
+/// a 1-point element, "harness-task-request", as "private=true
+/// selfDestructAfterMs=86400000", "none" where the request had no such field.
+@MainActor
+private enum TaskRequestProbe {
+    private static let element = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+
+    static func show(_ request: JSONValue) {
+        let made = request["private"]?.boolValue.map { "\($0)" } ?? "none"
+        let timer = request["selfDestructAfterMs"]?.numberValue.map { "\(Int($0))" } ?? "none"
+        element.isAccessibilityElement = true
+        element.isUserInteractionEnabled = false
+        element.accessibilityIdentifier = "harness-task-request"
+        element.accessibilityValue = "private=\(made) selfDestructAfterMs=\(timer)"
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.addSubview(element)
+    }
+}
+
 /// A Happy Cloud server's home over `ClusterServer`
 /// (`-screen cluster`), opened on its plugins (`-open plugins`) or one
 /// plugin (`-open plugin:github`), as a member who can't manage them
@@ -1410,7 +1450,9 @@ actor ClusterServer: AgentTransport {
 /// before the documents moved to settings (`-production`);
 /// `-open instructions|security|settings`; bots with kinds (`-botkinds`):
 /// a bot's profile `-open bot:<id>`, its settings with `-edit`, typed into
-/// with `-append <text>` and saved with `-save`; new work `-open newwork`; notifications `-push granted|denied`
+/// with `-append <text>` and saved with `-save`; the New Tab page `-open newtab`
+/// (`-bottom`), its pickers `-open channelpicker|dmpicker` (`-query <words>`; `-messaging`
+/// for channels), and new work `-open newwork`; notifications `-push granted|denied`
 /// (asked while unset), from a build the relay refuses (`-otherbuild`).
 /// `-accounts`: a second server, Globex, beside Acme, in the app's own
 /// window (`AppCoordinator`), so the switcher's menu switches between them;
@@ -1420,106 +1462,6 @@ actor ClusterServer: AgentTransport {
 /// opens on the first screen.
 @MainActor
 final class ClusterHarness {
-    /// The New Tab page, as a finger would use it: `-cycle` picks Thread,
-    /// Channel and DM in turn and writes where each card, the slot and the
-    /// composer were to `newtab-frames.txt` in Documents; `-pick <row>`
-    /// taps a finder's row (`general`, `olga`, `person-ada`, `create`);
-    /// `-query <words>` types into the finder; `-type <words>` into the
-    /// composer; `-send` sends; `-go spaces|plugins|automations` taps Go
-    /// to. Each writes the stack's screens after to `newtab-stack.txt`.
-    private func newTabSteps(chat: ChatViewController, session: Session, navigation: UINavigationController, arguments: [String]) async {
-        let steps = ["-cycle", "-pick", "-query", "-type", "-send", "-go", "-findfocus", "-measure", "-writing"]
-        guard steps.contains(where: arguments.contains) else { return }
-        try? await Task.sleep(for: .seconds(1.5))
-        guard let tab = Self.find(NewTabView.self, in: chat.view) else { return }
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        if arguments.contains("-cycle") {
-            var lines: [String] = []
-            for start in [NewTab.Start.thread, .channel, .dm, .thread] {
-                tab.onStart?(start)
-                chat.view.layoutIfNeeded()
-                try? await Task.sleep(for: .seconds(0.4))
-                let ids = ["new-tab-thread", "new-tab-channel", "new-tab-dm"]
-                var parts = ids.compactMap { id in Self.find(id, in: tab).map { "\(id)=\(NSCoder.string(for: $0.convert($0.bounds, to: nil)))" } }
-                if let slot = Self.find("new-tab-find", in: tab)?.superview?.superview { parts.append("slot=\(NSCoder.string(for: slot.convert(slot.bounds, to: nil)))") }
-                parts.append("composer=\(NSCoder.string(for: chat.card.convert(chat.card.bounds, to: nil)))")
-                lines.append("\(start.rawValue): " + parts.joined(separator: " "))
-            }
-            lines.append("kinds: " + Set(session.home.allRows.compactMap(\.targetKind)).sorted().joined(separator: ",") + " spaces=\(session.snapshot.references.servesSpaces)")
-            try? lines.joined(separator: "\n").write(to: documents.appendingPathComponent("newtab-frames.txt"), atomically: true, encoding: .utf8)
-        }
-        // `-writing`: the composer takes the keyboard and gives it up, twice,
-        // so a recording shows Go to giving way and coming back.
-        if arguments.contains("-writing") {
-            for _ in 0..<2 {
-                chat.card.focus()
-                try? await Task.sleep(for: .seconds(2))
-                chat.view.endEditing(true)
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
-        if let words = value("-query", in: arguments) {
-            tab.field.text = words
-            tab.onQuery?(words)
-            try? await Task.sleep(for: .seconds(0.5))
-        }
-        if let row = value("-pick", in: arguments) {
-            let item = tab.items.first { item in
-                switch item {
-                case .create: return row == "create"
-                case .new: return row == "new"
-                case .target(.channel(let id, _)), .target(.dm(let id, _)): return id == row
-                case .target(.people(let ids, _)): return row == "person-" + ids.joined(separator: ",")
-                default: return false
-                }
-            }
-            if let item { tab.onPick?(item) }
-            try? await Task.sleep(for: .seconds(0.5))
-        }
-        if let words = value("-type", in: arguments) {
-            chat.card.setText(words, selection: NSRange(location: (words as NSString).length, length: 0))
-            chat.agentInputCardDidChangeText(chat.card)
-            try? await Task.sleep(for: .seconds(0.5))
-        }
-        if arguments.contains("-findfocus") {
-            tab.field.becomeFirstResponder()
-            try? await Task.sleep(for: .seconds(1))
-        }
-        // `-measure`: every card and the slot on screen, and the header's
-        // parts (the bar, its buttons), to `newtab-measure.txt`, with
-        // whether any of them meet.
-        if arguments.contains("-measure") {
-            try? await Task.sleep(for: .seconds(1.5))
-            guard let window = chat.view.window else { return }
-            func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: window) }
-            func shown(_ view: UIView) -> Bool {
-                var node: UIView? = view
-                while let current = node { if current.isHidden || current.alpha == 0 { return false }; node = current.superview }
-                return view.window != nil
-            }
-            var header: [(String, CGRect)] = [("bar", frame(navigation.navigationBar))]
-            for (index, item) in ((chat.navigationItem.rightBarButtonItems ?? []) + (chat.navigationItem.leftBarButtonItems ?? [])).enumerated() {
-                if let custom = item.customView, custom.window != nil { header.append(("item\(index)", frame(custom))) }
-            }
-            var parts: [(String, CGRect)] = []
-            for id in ["new-tab-thread", "new-tab-channel", "new-tab-dm", "new-tab-go-spaces", "new-tab-go-plugins", "new-tab-go-automations", "new-tab-find", "new-tab-list", "new-tab-target"] {
-                if let view = Self.find(id, in: tab), shown(view) { parts.append((id, frame(view))) }
-            }
-            let overlaps = parts.flatMap { part in header.filter { $0.1.intersects(part.1) }.map { "\(part.0)×\($0.0)" } }
-            let lines = header.map { "header \($0.0)=\(NSCoder.string(for: $0.1))" } + parts.map { "\($0.0)=\(NSCoder.string(for: $0.1))" }
-                + ["keyboard=\(chat.card.textView.isFirstResponder ? "composer" : tab.field.isFirstResponder ? "finder" : "down")", "overlaps=\(overlaps.isEmpty ? "none" : overlaps.joined(separator: ","))"]
-            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            try? lines.joined(separator: "\n").write(to: documents.appendingPathComponent("newtab-measure.txt"), atomically: true, encoding: .utf8)
-        }
-        if arguments.contains("-send") { tab.onSend?() }
-        if let place = value("-go", in: arguments), let go = NewTabView.Place.allCases.first(where: { "\($0)" == place }) { tab.onPlace?(go) }
-        if arguments.contains("-send") || arguments.contains("-go") {
-            try? await Task.sleep(for: .seconds(2))
-            let stack = navigation.viewControllers.map { String(describing: type(of: $0)) }.joined(separator: " > ")
-            try? stack.write(to: documents.appendingPathComponent("newtab-stack.txt"), atomically: true, encoding: .utf8)
-        }
-    }
-
     private static func find(_ identifier: String, in view: UIView) -> UIView? {
         if view.accessibilityIdentifier == identifier { return view }
         return view.subviews.lazy.compactMap { find(identifier, in: $0) }.first
@@ -1691,8 +1633,7 @@ final class ClusterHarness {
                 try? await Task.sleep(for: .seconds(2))
                 home.search.begin()
                 try? await Task.sleep(for: .seconds(1))
-                home.search.bar.searchTextField.text = ""
-                home.search.bar.searchTextField.insertText(query)
+                home.search.field.insertText(query)
             }
             // `-serverprojects -moveproject <id>`: that project up one in the Projects section, as its Move up does.
             if let id = value("-moveproject", in: arguments) {
@@ -1772,6 +1713,13 @@ final class ClusterHarness {
                 } else if let label = value("-holdrow", in: arguments) {
                     home.home.holdMenu(label: label)
                 }
+                if let item = value("-holdpick", in: arguments) {
+                    try? await Task.sleep(for: .seconds(1))
+                    ClusterSidebarFolders.pick(item, in: window)
+                }
+            case "folderedit":
+                try? await Task.sleep(for: .seconds(2))
+                await ClusterSidebarFolders.edit(value("-holdrow", in: arguments) ?? "", session: session, host: navigation, arguments: arguments)
             case "botpicker":
                 // Edit name and picture… for the helper bot.
                 try? await Task.sleep(for: .seconds(1))
@@ -1954,20 +1902,36 @@ final class ClusterHarness {
                 }
             case let open? where open.hasPrefix("channel:") || open == "createchannel":
                 await openMessaging(open, session: session, arguments: arguments) { navigation.setViewControllers([home] + $0, animated: false) }
+            case "newtab":
+                // The New Tab page; `-bottom` scrolls to its last row.
+                let page = NewTabViewController(session: session)
+                navigation.pushViewController(page, animated: false)
+                guard arguments.contains("-bottom") else { break }
+                try? await Task.sleep(for: .seconds(1))
+                guard let list = Self.find(UIScrollView.self, in: page.view) else { break }
+                list.setContentOffset(CGPoint(x: 0, y: max(-list.adjustedContentInset.top, list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height)), animated: false)
+            case "channelpicker", "dmpicker":
+                // Its Channel's or DM's picker, over it; `-query <words>` searches.
+                let picker = MessagingPickerViewController(session: session, kind: open == "channelpicker" ? .channel : .dm)
+                navigation.setViewControllers([home, NewTabViewController(session: session), picker], animated: false)
+                if let words = value("-query", in: arguments) {
+                    try? await Task.sleep(for: .seconds(1))
+                    picker.navigationItem.searchController?.searchBar.text = words
+                }
             case "newwork" where arguments.contains("-arttiming"):
                 // `-arttiming`: new work pushed from home, five times, each
                 // timed from the push to the frame every card's art is drawn.
                 await artTiming(session: session, navigation: navigation)
             case "newwork":
-                // `-newtab thread|channel|dm`: the New Tab page's Start, as this device remembers it.
-                if let start = value("-newtab", in: arguments).flatMap(NewTab.Start.init(rawValue:)) { NewTab.saveStart(start) }
+                // `-private`: Private picked, as in its bar.
                 // New work on a server whose bots its admin bot makes: a task, no Task | Bot.
                 let task = NewTask(client: session.client)
                 // `-draft <words>`: words kept from before wait in its composer.
                 if let words = value("-draft", in: arguments) {
                     await session.drafts.keep(task.agentId, Draft(text: words, updatedAt: Date().timeIntervalSince1970 * 1000, synced: true))
                 }
-                let chat = await NewWork.chat(session, task: task)
+                if arguments.contains("-private") { task.choice = .init(isPrivate: true) }
+                let chat = await NewWork.chat(session, task: task, keyboard: true)
                 // `-nokeyboard`: as it stands once the keyboard went down.
                 if arguments.contains("-nokeyboard") { chat.focusesOnOpen = false }
                 // `-push`: pushed from home as the app does, once home has settled.
@@ -1984,7 +1948,6 @@ final class ClusterHarness {
                         cards.onStart?(first)
                     }
                 }
-                await newTabSteps(chat: chat, session: session, navigation: navigation, arguments: arguments)
             case "instructions", "security":
                 let page = PolicyDocumentViewController(document: open == "security" ? .security : .instructions, session: session)
                 navigation.pushViewController(page, animated: false)

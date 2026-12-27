@@ -2322,7 +2322,6 @@ extension SimplifiedChineseText {
         Plural.chinese(count, other: "已选择 \(TextNumber.format(count, "zh-Hans")) 项")
     }
     public var native_attachMenu_preview: String { "预览" }
-    public var native_attachMenu_send: String { "发送" }
     public var native_attachMenu_confirmHint: String { "将它们添加到消息中" }
     public var native_attachMenu_cancelSelection: String { "取消选择？" }
     public var native_attachMenu_cancelSelectionYes: String { "是" }
@@ -4564,6 +4563,42 @@ extension SimplifiedChineseText {
     public var native_plugins_status_failed: String { "无法安装" }
     public var native_plugins_status_notConfigured: String { "需要设置" }
     public var native_plugins_status_methodUnavailable: String { "需要重新设置" }
+    public var native_policies_title: String { "策略" }
+    public var native_policies_loading: String { "正在加载策略…" }
+    public var native_policies_empty: String { "还没有策略" }
+    public var native_policies_failed: String { "无法加载策略" }
+    public var native_policies_forbidden: String { "你没有查看策略的权限" }
+    public var native_policies_unavailable: String { "此服务器没有策略" }
+    public var native_policies_hidden: String { "你无法查看此内容" }
+    public var native_policies_gone: String { "此策略已删除" }
+    public var native_policies_policy: String { "策略" }
+    public var native_policies_allow: String { "允许" }
+    public var native_policies_deny: String { "拒绝" }
+    public var native_policies_onUse: String { "使用时决定" }
+    public var native_policies_allowed: String { "允许" }
+    public var native_policies_denied: String { "拒绝" }
+    public var native_policies_off: String { "已关闭" }
+    public var native_policies_on: String { "已开启" }
+    public var native_policies_notYou: String { "不适用于你的智能体" }
+    public var native_policies_ignored: String { "服务器已忽略" }
+    public var native_policies_ignoredWhy: String { "忽略原因" }
+    public var native_policies_category: String { "类别" }
+    public var native_policies_state: String { "状态" }
+    public var native_policies_changed: String { "上次更改" }
+    public func native_policies_agentFor(name: String) -> String {
+        "\(name) 的智能体"
+    }
+    public var native_policies_anAgent: String { "智能体" }
+    public var native_policies_showJSON: String { "显示 JSON" }
+    public var native_policies_hideJSON: String { "隐藏 JSON" }
+    public var native_policies_copyJSON: String { "拷贝 JSON" }
+    public var native_policies_applying: String { "适用的策略" }
+    public var native_policies_noneApply: String { "没有适用的策略" }
+    public var native_policies_outcomes: String { "根据策略" }
+    public var native_policies_toolsUnavailable: String { "目前无法列出此插件的工具" }
+    public var native_policies_tools: String { "工具" }
+    public var native_policies_searchTools: String { "搜索工具" }
+    public var native_policies_noTools: String { "没有匹配的工具" }
     public var native_policyDocuments_title: String { "说明" }
     public var native_policyDocuments_title_2: String { "安全政策" }
     public var native_policyDocuments_about: String { "此服务器上的每个智能体都会遵循这些说明 (AGENTS.md)。" }
@@ -6465,11 +6500,9 @@ extension SimplifiedChineseText {
     public var native_sidebarArrangement_pinAsAvatar: String { "固定为大头像" }
     public var native_sidebarArrangement_separate: String { "分开标签页" }
     public var native_sidebarArrangement_addAvatars: String { "添加大号机器人头像" }
-    public var native_newTab_start: String { "开始" }
     public var native_newTab_thread: String { "对话" }
     public var native_newTab_channel: String { "频道" }
     public var native_newTab_dm: String { "私信" }
-    public var native_newTab_goTo: String { "前往" }
     public var native_newTab_spaces: String { "Spaces" }
     public var native_newTab_plugins: String { "Plugins" }
     public var native_newTab_automations: String { "Automations" }
@@ -6483,23 +6516,15 @@ extension SimplifiedChineseText {
     public var native_newTab_artifactsDetail: String { "文档、页面和文件" }
     public var native_newTab_activityDetail: String { "你的智能体在做什么" }
     public var native_newTab_findChannel: String { "查找频道或输入新名称…" }
-    public var native_newTab_newChannel: String { "+ 新建频道" }
+    public var native_newTab_newChannel: String { "新建频道" }
     public func native_newTab_createChannel(name: String) -> String {
         "创建 #\(name)"
     }
     public var native_newTab_findPerson: String { "查找人员…" }
-    public var native_newTab_newGroupDM: String { "+ 新建群组私信" }
+    public var native_newTab_newGroupDM: String { "新建群组私信" }
     public var native_newTab_recent: String { "最近" }
     public var native_newTab_people: String { "人员" }
-    public var native_newTab_inLabel: String { "位置：" }
-    public var native_newTab_toLabel: String { "发给：" }
-    public var native_newTab_createAndSend: String { "创建并发送" }
-    public var native_newTab_send: String { "发送" }
-    public var native_newTab_pickChannel: String { "选择频道" }
-    public var native_newTab_pickPeople: String { "选择对象" }
     public var native_newTab_notAvailable: String { "此服务器不提供" }
-    public var native_newTab_picturesInThreads: String { "图片暂时只能在对话中发送。请移除图片后再在此发送，或选择“对话”。" }
-    public var native_newTab_sendFailed: String { "无法发送" }
     public var native_widgets_title: String { "Widgets" }
     public var native_widgets_create: String { "创建 Widget" }
     public func native_widgets_createDetail(name: String) -> String {
@@ -6750,4 +6775,13 @@ extension SimplifiedChineseText {
     public func native_serverProjects_owner(name: String) -> String {
         "所有者：\(name)"
     }
+    public var native_sidebarArrangement_addToFolder: String { "添加到文件夹" }
+    public var native_sidebarArrangement_moveToFolder: String { "移到文件夹" }
+    public var native_sidebarArrangement_newFolder: String { "新建文件夹" }
+    public var native_sidebarArrangement_renameFolder: String { "重命名文件夹" }
+    public var native_sidebarArrangement_ungroup: String { "取消分组" }
+    public var native_sidebarArrangement_removeFromFolder: String { "从文件夹移除" }
+    public var native_sidebarArrangementRows_emptyFolder: String { "空文件夹" }
+    public var native_sidebarArrangementStore_notAList: String { "文件夹和拆分标签页只能固定在列表中，不能以图标固定。" }
+    public var native_sidebarArrangement_shareFolder: String { "共享…" }
 }

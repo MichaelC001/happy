@@ -2322,7 +2322,6 @@ extension SpanishText {
         Plural.spanish(count, one: "\(TextNumber.format(count, "es")) elemento seleccionado", many: "\(TextNumber.format(count, "es")) elementos seleccionados", other: "\(TextNumber.format(count, "es")) elementos seleccionados")
     }
     public var native_attachMenu_preview: String { "Vista previa" }
-    public var native_attachMenu_send: String { "Enviar" }
     public var native_attachMenu_confirmHint: String { "Los añade al mensaje" }
     public var native_attachMenu_cancelSelection: String { "¿Cancelar la selección?" }
     public var native_attachMenu_cancelSelectionYes: String { "Sí" }
@@ -4564,6 +4563,42 @@ extension SpanishText {
     public var native_plugins_status_failed: String { "No se pudo instalar" }
     public var native_plugins_status_notConfigured: String { "Requiere configuración" }
     public var native_plugins_status_methodUnavailable: String { "Requiere configurarse de nuevo" }
+    public var native_policies_title: String { "Políticas" }
+    public var native_policies_loading: String { "Cargando políticas…" }
+    public var native_policies_empty: String { "Aún no hay políticas" }
+    public var native_policies_failed: String { "No se pudieron cargar las políticas" }
+    public var native_policies_forbidden: String { "No tienes permiso para ver las políticas" }
+    public var native_policies_unavailable: String { "Este servidor no tiene políticas" }
+    public var native_policies_hidden: String { "Esto no está disponible para ti" }
+    public var native_policies_gone: String { "Esta política se eliminó" }
+    public var native_policies_policy: String { "Política" }
+    public var native_policies_allow: String { "Permite" }
+    public var native_policies_deny: String { "Deniega" }
+    public var native_policies_onUse: String { "Se decide al usarse" }
+    public var native_policies_allowed: String { "Permitido" }
+    public var native_policies_denied: String { "Denegado" }
+    public var native_policies_off: String { "Desactivada" }
+    public var native_policies_on: String { "Activada" }
+    public var native_policies_notYou: String { "No es para tus agentes" }
+    public var native_policies_ignored: String { "Ignoradas por el servidor" }
+    public var native_policies_ignoredWhy: String { "Por qué se ignora" }
+    public var native_policies_category: String { "Categoría" }
+    public var native_policies_state: String { "Estado" }
+    public var native_policies_changed: String { "Último cambio" }
+    public func native_policies_agentFor(name: String) -> String {
+        "Un agente en nombre de \(name)"
+    }
+    public var native_policies_anAgent: String { "Un agente" }
+    public var native_policies_showJSON: String { "Mostrar JSON" }
+    public var native_policies_hideJSON: String { "Ocultar JSON" }
+    public var native_policies_copyJSON: String { "Copiar JSON" }
+    public var native_policies_applying: String { "Políticas que se aplican" }
+    public var native_policies_noneApply: String { "No se aplica ninguna política" }
+    public var native_policies_outcomes: String { "Según las políticas" }
+    public var native_policies_toolsUnavailable: String { "Ahora mismo no se pueden mostrar las herramientas de este plugin" }
+    public var native_policies_tools: String { "Herramientas" }
+    public var native_policies_searchTools: String { "Buscar herramientas" }
+    public var native_policies_noTools: String { "Ninguna herramienta coincide" }
     public var native_policyDocuments_title: String { "Instrucciones" }
     public var native_policyDocuments_title_2: String { "Política de seguridad" }
     public var native_policyDocuments_about: String { "Todos los agentes de este servidor siguen estas instrucciones (AGENTS.md)." }
@@ -6465,11 +6500,9 @@ extension SpanishText {
     public var native_sidebarArrangement_pinAsAvatar: String { "Fijar como avatar grande" }
     public var native_sidebarArrangement_separate: String { "Separar pestañas" }
     public var native_sidebarArrangement_addAvatars: String { "Añadir avatares grandes de bots" }
-    public var native_newTab_start: String { "Empezar" }
     public var native_newTab_thread: String { "Hilo" }
     public var native_newTab_channel: String { "Canal" }
     public var native_newTab_dm: String { "MD" }
-    public var native_newTab_goTo: String { "Ir a" }
     public var native_newTab_spaces: String { "Spaces" }
     public var native_newTab_plugins: String { "Plugins" }
     public var native_newTab_automations: String { "Automations" }
@@ -6483,23 +6516,15 @@ extension SpanishText {
     public var native_newTab_artifactsDetail: String { "Documentos, páginas y archivos" }
     public var native_newTab_activityDetail: String { "Qué hacen tus agentes" }
     public var native_newTab_findChannel: String { "Busca un canal o escribe un nombre nuevo…" }
-    public var native_newTab_newChannel: String { "+ Canal nuevo" }
+    public var native_newTab_newChannel: String { "Canal nuevo" }
     public func native_newTab_createChannel(name: String) -> String {
         "Crear #\(name)"
     }
     public var native_newTab_findPerson: String { "Busca una persona…" }
-    public var native_newTab_newGroupDM: String { "+ MD de grupo nuevo" }
+    public var native_newTab_newGroupDM: String { "MD de grupo nuevo" }
     public var native_newTab_recent: String { "Recientes" }
     public var native_newTab_people: String { "Personas" }
-    public var native_newTab_inLabel: String { "En:" }
-    public var native_newTab_toLabel: String { "Para:" }
-    public var native_newTab_createAndSend: String { "Crear y enviar" }
-    public var native_newTab_send: String { "Enviar" }
-    public var native_newTab_pickChannel: String { "Elige un canal" }
-    public var native_newTab_pickPeople: String { "Elige a alguien" }
     public var native_newTab_notAvailable: String { "No disponible en este servidor" }
-    public var native_newTab_picturesInThreads: String { "Por ahora, las imágenes van en un hilo. Quítalas para enviar aquí o elige Hilo." }
-    public var native_newTab_sendFailed: String { "No se pudo enviar" }
     public var native_widgets_title: String { "Widgets" }
     public var native_widgets_create: String { "Crear un widget" }
     public func native_widgets_createDetail(name: String) -> String {
@@ -6750,4 +6775,13 @@ extension SpanishText {
     public func native_serverProjects_owner(name: String) -> String {
         "Propietario: \(name)"
     }
+    public var native_sidebarArrangement_addToFolder: String { "Añadir a carpeta" }
+    public var native_sidebarArrangement_moveToFolder: String { "Mover a carpeta" }
+    public var native_sidebarArrangement_newFolder: String { "Nueva carpeta" }
+    public var native_sidebarArrangement_renameFolder: String { "Cambiar nombre de la carpeta" }
+    public var native_sidebarArrangement_ungroup: String { "Desagrupar" }
+    public var native_sidebarArrangement_removeFromFolder: String { "Quitar de la carpeta" }
+    public var native_sidebarArrangementRows_emptyFolder: String { "Carpeta vacía" }
+    public var native_sidebarArrangementStore_notAList: String { "Las carpetas y las pestañas divididas solo se pueden fijar en una lista, no como iconos." }
+    public var native_sidebarArrangement_shareFolder: String { "Compartir…" }
 }

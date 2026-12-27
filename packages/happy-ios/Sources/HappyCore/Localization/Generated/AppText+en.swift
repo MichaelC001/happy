@@ -2322,7 +2322,6 @@ extension EnglishText {
         Plural.english(count, one: "\(TextNumber.format(count, "en")) selected", other: "\(TextNumber.format(count, "en")) selected")
     }
     public var native_attachMenu_preview: String { "Preview" }
-    public var native_attachMenu_send: String { "Send" }
     public var native_attachMenu_confirmHint: String { "Adds them to the message" }
     public var native_attachMenu_cancelSelection: String { "Cancel selection?" }
     public var native_attachMenu_cancelSelectionYes: String { "Yes" }
@@ -4564,6 +4563,42 @@ extension EnglishText {
     public var native_plugins_status_failed: String { "Couldn’t install" }
     public var native_plugins_status_notConfigured: String { "Needs setup" }
     public var native_plugins_status_methodUnavailable: String { "Needs setup again" }
+    public var native_policies_title: String { "Policies" }
+    public var native_policies_loading: String { "Loading policies…" }
+    public var native_policies_empty: String { "No policies yet" }
+    public var native_policies_failed: String { "Couldn’t load policies" }
+    public var native_policies_forbidden: String { "You don’t have permission to see policies" }
+    public var native_policies_unavailable: String { "This server has no policies" }
+    public var native_policies_hidden: String { "This isn’t available to you" }
+    public var native_policies_gone: String { "This policy was deleted" }
+    public var native_policies_policy: String { "Policy" }
+    public var native_policies_allow: String { "Allow" }
+    public var native_policies_deny: String { "Deny" }
+    public var native_policies_onUse: String { "Decided when used" }
+    public var native_policies_allowed: String { "Allowed" }
+    public var native_policies_denied: String { "Denied" }
+    public var native_policies_off: String { "Off" }
+    public var native_policies_on: String { "On" }
+    public var native_policies_notYou: String { "Not for your agents" }
+    public var native_policies_ignored: String { "Ignored by the server" }
+    public var native_policies_ignoredWhy: String { "Why it’s ignored" }
+    public var native_policies_category: String { "Category" }
+    public var native_policies_state: String { "State" }
+    public var native_policies_changed: String { "Last changed" }
+    public func native_policies_agentFor(name: String) -> String {
+        "An agent for \(name)"
+    }
+    public var native_policies_anAgent: String { "An agent" }
+    public var native_policies_showJSON: String { "Show JSON" }
+    public var native_policies_hideJSON: String { "Hide JSON" }
+    public var native_policies_copyJSON: String { "Copy JSON" }
+    public var native_policies_applying: String { "Policies that apply" }
+    public var native_policies_noneApply: String { "No policies apply" }
+    public var native_policies_outcomes: String { "According to policies" }
+    public var native_policies_toolsUnavailable: String { "This plugin’s tools can’t be listed right now" }
+    public var native_policies_tools: String { "Tools" }
+    public var native_policies_searchTools: String { "Search tools" }
+    public var native_policies_noTools: String { "No tools match" }
     public var native_policyDocuments_title: String { "Instructions" }
     public var native_policyDocuments_title_2: String { "Security Policy" }
     public var native_policyDocuments_about: String { "Every agent on this server follows these instructions (AGENTS.md)." }
@@ -6465,11 +6500,9 @@ extension EnglishText {
     public var native_sidebarArrangement_pinAsAvatar: String { "Pin as large avatar" }
     public var native_sidebarArrangement_separate: String { "Separate tabs" }
     public var native_sidebarArrangement_addAvatars: String { "Add large bot avatars" }
-    public var native_newTab_start: String { "Start" }
     public var native_newTab_thread: String { "Thread" }
     public var native_newTab_channel: String { "Channel" }
     public var native_newTab_dm: String { "DM" }
-    public var native_newTab_goTo: String { "Go to" }
     public var native_newTab_spaces: String { "Spaces" }
     public var native_newTab_plugins: String { "Plugins" }
     public var native_newTab_automations: String { "Automations" }
@@ -6483,23 +6516,15 @@ extension EnglishText {
     public var native_newTab_artifactsDetail: String { "Docs, pages and files" }
     public var native_newTab_activityDetail: String { "What your agents are doing" }
     public var native_newTab_findChannel: String { "Find a channel or type a new name…" }
-    public var native_newTab_newChannel: String { "+ New channel" }
+    public var native_newTab_newChannel: String { "New channel" }
     public func native_newTab_createChannel(name: String) -> String {
         "Create #\(name)"
     }
     public var native_newTab_findPerson: String { "Find a person…" }
-    public var native_newTab_newGroupDM: String { "+ New group DM" }
+    public var native_newTab_newGroupDM: String { "New group DM" }
     public var native_newTab_recent: String { "Recent" }
     public var native_newTab_people: String { "People" }
-    public var native_newTab_inLabel: String { "In:" }
-    public var native_newTab_toLabel: String { "To:" }
-    public var native_newTab_createAndSend: String { "Create & send" }
-    public var native_newTab_send: String { "Send" }
-    public var native_newTab_pickChannel: String { "Pick a channel" }
-    public var native_newTab_pickPeople: String { "Pick someone" }
     public var native_newTab_notAvailable: String { "Not available on this server" }
-    public var native_newTab_picturesInThreads: String { "Pictures go in a thread for now. Remove them to send here, or pick Thread." }
-    public var native_newTab_sendFailed: String { "Couldn’t send" }
     public var native_widgets_title: String { "Widgets" }
     public var native_widgets_create: String { "Create a widget" }
     public func native_widgets_createDetail(name: String) -> String {
@@ -6750,4 +6775,13 @@ extension EnglishText {
     public func native_serverProjects_owner(name: String) -> String {
         "Owned by \(name)"
     }
+    public var native_sidebarArrangement_addToFolder: String { "Add to folder" }
+    public var native_sidebarArrangement_moveToFolder: String { "Move to folder" }
+    public var native_sidebarArrangement_newFolder: String { "New folder" }
+    public var native_sidebarArrangement_renameFolder: String { "Rename folder" }
+    public var native_sidebarArrangement_ungroup: String { "Ungroup" }
+    public var native_sidebarArrangement_removeFromFolder: String { "Remove from folder" }
+    public var native_sidebarArrangementRows_emptyFolder: String { "Empty folder" }
+    public var native_sidebarArrangementStore_notAList: String { "Folders and split tabs can only be pinned in a list, not as icons." }
+    public var native_sidebarArrangement_shareFolder: String { "Share…" }
 }

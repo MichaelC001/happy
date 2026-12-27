@@ -2322,7 +2322,6 @@ extension RussianText {
         Plural.russian(count, one: "Выбрано: \(TextNumber.format(count, "ru"))", few: "Выбрано: \(TextNumber.format(count, "ru"))", many: "Выбрано: \(TextNumber.format(count, "ru"))", other: "Выбрано: \(TextNumber.format(count, "ru"))")
     }
     public var native_attachMenu_preview: String { "Просмотр" }
-    public var native_attachMenu_send: String { "Отправить" }
     public var native_attachMenu_confirmHint: String { "Добавляет их в сообщение" }
     public var native_attachMenu_cancelSelection: String { "Отменить выбор?" }
     public var native_attachMenu_cancelSelectionYes: String { "Да" }
@@ -4564,6 +4563,42 @@ extension RussianText {
     public var native_plugins_status_failed: String { "Не удалось установить" }
     public var native_plugins_status_notConfigured: String { "Нужна настройка" }
     public var native_plugins_status_methodUnavailable: String { "Нужна повторная настройка" }
+    public var native_policies_title: String { "Политики" }
+    public var native_policies_loading: String { "Загрузка политик…" }
+    public var native_policies_empty: String { "Политик пока нет" }
+    public var native_policies_failed: String { "Не удалось загрузить политики" }
+    public var native_policies_forbidden: String { "У вас нет разрешения просматривать политики" }
+    public var native_policies_unavailable: String { "На этом сервере нет политик" }
+    public var native_policies_hidden: String { "Вам это недоступно" }
+    public var native_policies_gone: String { "Эта политика удалена" }
+    public var native_policies_policy: String { "Политика" }
+    public var native_policies_allow: String { "Разрешает" }
+    public var native_policies_deny: String { "Запрещает" }
+    public var native_policies_onUse: String { "Решается при использовании" }
+    public var native_policies_allowed: String { "Разрешено" }
+    public var native_policies_denied: String { "Запрещено" }
+    public var native_policies_off: String { "Выключена" }
+    public var native_policies_on: String { "Включена" }
+    public var native_policies_notYou: String { "Не для ваших агентов" }
+    public var native_policies_ignored: String { "Сервер их не учитывает" }
+    public var native_policies_ignoredWhy: String { "Почему не учитывается" }
+    public var native_policies_category: String { "Категория" }
+    public var native_policies_state: String { "Состояние" }
+    public var native_policies_changed: String { "Последнее изменение" }
+    public func native_policies_agentFor(name: String) -> String {
+        "Агент по поручению: \(name)"
+    }
+    public var native_policies_anAgent: String { "Агент" }
+    public var native_policies_showJSON: String { "Показать JSON" }
+    public var native_policies_hideJSON: String { "Скрыть JSON" }
+    public var native_policies_copyJSON: String { "Скопировать JSON" }
+    public var native_policies_applying: String { "Применяемые политики" }
+    public var native_policies_noneApply: String { "Никакие политики не применяются" }
+    public var native_policies_outcomes: String { "Согласно политикам" }
+    public var native_policies_toolsUnavailable: String { "Сейчас не удаётся получить список инструментов этого плагина" }
+    public var native_policies_tools: String { "Инструменты" }
+    public var native_policies_searchTools: String { "Поиск инструментов" }
+    public var native_policies_noTools: String { "Нет подходящих инструментов" }
     public var native_policyDocuments_title: String { "Инструкции" }
     public var native_policyDocuments_title_2: String { "Политика безопасности" }
     public var native_policyDocuments_about: String { "Все агенты на этом сервере следуют этим инструкциям (AGENTS.md)." }
@@ -6465,11 +6500,9 @@ extension RussianText {
     public var native_sidebarArrangement_pinAsAvatar: String { "Закрепить как большой аватар" }
     public var native_sidebarArrangement_separate: String { "Разделить вкладки" }
     public var native_sidebarArrangement_addAvatars: String { "Добавить большие аватары ботов" }
-    public var native_newTab_start: String { "Начать" }
     public var native_newTab_thread: String { "Ветка" }
     public var native_newTab_channel: String { "Канал" }
     public var native_newTab_dm: String { "ЛС" }
-    public var native_newTab_goTo: String { "Перейти" }
     public var native_newTab_spaces: String { "Spaces" }
     public var native_newTab_plugins: String { "Плагины" }
     public var native_newTab_automations: String { "Automations" }
@@ -6483,23 +6516,15 @@ extension RussianText {
     public var native_newTab_artifactsDetail: String { "Документы, страницы и файлы" }
     public var native_newTab_activityDetail: String { "Что делают ваши агенты" }
     public var native_newTab_findChannel: String { "Найдите канал или введите новое название…" }
-    public var native_newTab_newChannel: String { "+ Новый канал" }
+    public var native_newTab_newChannel: String { "Новый канал" }
     public func native_newTab_createChannel(name: String) -> String {
         "Создать #\(name)"
     }
     public var native_newTab_findPerson: String { "Найдите человека…" }
-    public var native_newTab_newGroupDM: String { "+ Новый групповой чат" }
+    public var native_newTab_newGroupDM: String { "Новый групповой чат" }
     public var native_newTab_recent: String { "Недавние" }
     public var native_newTab_people: String { "Люди" }
-    public var native_newTab_inLabel: String { "В:" }
-    public var native_newTab_toLabel: String { "Кому:" }
-    public var native_newTab_createAndSend: String { "Создать и отправить" }
-    public var native_newTab_send: String { "Отправить" }
-    public var native_newTab_pickChannel: String { "Выберите канал" }
-    public var native_newTab_pickPeople: String { "Выберите, кому" }
     public var native_newTab_notAvailable: String { "Недоступно на этом сервере" }
-    public var native_newTab_picturesInThreads: String { "Картинки пока можно отправлять только в ветке. Удалите их, чтобы отправить сюда, или выберите «Ветка»." }
-    public var native_newTab_sendFailed: String { "Не удалось отправить" }
     public var native_widgets_title: String { "Виджеты" }
     public var native_widgets_create: String { "Создать виджет" }
     public func native_widgets_createDetail(name: String) -> String {
@@ -6750,4 +6775,13 @@ extension RussianText {
     public func native_serverProjects_owner(name: String) -> String {
         "Владелец: \(name)"
     }
+    public var native_sidebarArrangement_addToFolder: String { "Добавить в папку" }
+    public var native_sidebarArrangement_moveToFolder: String { "Переместить в папку" }
+    public var native_sidebarArrangement_newFolder: String { "Новая папка" }
+    public var native_sidebarArrangement_renameFolder: String { "Переименовать папку" }
+    public var native_sidebarArrangement_ungroup: String { "Разгруппировать" }
+    public var native_sidebarArrangement_removeFromFolder: String { "Убрать из папки" }
+    public var native_sidebarArrangementRows_emptyFolder: String { "Пустая папка" }
+    public var native_sidebarArrangementStore_notAList: String { "Папки и разделённые вкладки можно закрепить только в списке, не значками." }
+    public var native_sidebarArrangement_shareFolder: String { "Поделиться…" }
 }

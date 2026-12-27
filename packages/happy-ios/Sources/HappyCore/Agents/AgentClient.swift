@@ -444,6 +444,12 @@ public final class AgentClient: Sendable {
 
     // MARK: Surfaces
 
+    /// Renames a Surface (`PATCH /v0/surfaces/:id` `{name}`), for everyone;
+    /// `surface.updated` follows.
+    public func renameSurface(_ surfaceId: String, name: String, mutationId: String = ClientID.make()) async throws {
+        _ = try await send("PATCH", "/v0/surfaces/\(Self.escape(surfaceId))", json: .object(["name": .string(name), "mutationId": .string(mutationId)]))
+    }
+
     /// Puts a Surface in the reader's sidebar, at its end; one already there stays where it is.
     public func joinSurface(_ surfaceId: String, mutationId: String = ClientID.make()) async throws {
         _ = try await send("POST", "/v0/surfaces/\(Self.escape(surfaceId))/join", json: .object(["mutationId": .string(mutationId)]))
@@ -777,16 +783,17 @@ public final class AgentClient: Sendable {
     /// Message images are returned whole. Attachments and tool media also support ranges.
     public func media(_ agentId: String, item: Media, range: ClosedRange<Int>? = nil) async throws -> HTTP1Response {
         if let blob = item.imageBlob {
-            return try await send("GET", "/v0/agents/\(Self.escape(agentId))/messages/\(Self.escape(item.toolCallId))/images/\(Self.escape(blob))", category: .file)
+            return try await send("GET", "/v0/agents/\(Self.escape(agentId))/messages/\(Self.escape(item.toolCallId))/images/\(Self.escape(blob))", category: .picture)
         }
-        if let id = item.attachment { return try await attachment(agentId, id: id, range: range) }
-        return try await media(agentId, toolCallId: item.toolCallId, index: item.index, range: range)
+        let category: RequestCategory = item.isVisual && !item.isVideo ? .picture : .file
+        if let id = item.attachment { return try await attachment(agentId, id: id, range: range, category: category) }
+        return try await media(agentId, toolCallId: item.toolCallId, index: item.index, range: range, category: category)
     }
 
     /// A media item's bytes, whole or one range of them.
-    public func media(_ agentId: String, toolCallId: String, index: Int, range: ClosedRange<Int>? = nil) async throws -> HTTP1Response {
+    public func media(_ agentId: String, toolCallId: String, index: Int, range: ClosedRange<Int>? = nil, category: RequestCategory = .file) async throws -> HTTP1Response {
         let headers = range.map { ["Range": "bytes=\($0.lowerBound)-\($0.upperBound)"] } ?? [:]
-        return try await send("GET", "/v0/agents/\(Self.escape(agentId))/tool-calls/\(Self.escape(toolCallId))/media/\(index)", headers: headers, category: .file)
+        return try await send("GET", "/v0/agents/\(Self.escape(agentId))/tool-calls/\(Self.escape(toolCallId))/media/\(index)", headers: headers, category: category)
     }
 
     // MARK: Sidebar proposals
@@ -912,7 +919,7 @@ public final class AgentClient: Sendable {
     /// A daemon-relative image such as a bot's avatar.
     public func image(_ path: String) async throws -> Data {
         guard path.hasPrefix("/v0/") else { throw AgentClientError.invalidResponse }
-        return try await send("GET", path, category: .file).body
+        return try await send("GET", path, category: .picture).body
     }
 
     // MARK: Events

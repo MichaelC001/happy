@@ -2322,7 +2322,6 @@ extension TraditionalChineseText {
         Plural.chinese(count, other: "已選取 \(TextNumber.format(count, "zh-Hant")) 項")
     }
     public var native_attachMenu_preview: String { "預覽" }
-    public var native_attachMenu_send: String { "傳送" }
     public var native_attachMenu_confirmHint: String { "加入訊息" }
     public var native_attachMenu_cancelSelection: String { "取消選取？" }
     public var native_attachMenu_cancelSelectionYes: String { "是" }
@@ -4564,6 +4563,42 @@ extension TraditionalChineseText {
     public var native_plugins_status_failed: String { "無法安裝" }
     public var native_plugins_status_notConfigured: String { "需要設定" }
     public var native_plugins_status_methodUnavailable: String { "需要重新設定" }
+    public var native_policies_title: String { "原則" }
+    public var native_policies_loading: String { "正在載入原則…" }
+    public var native_policies_empty: String { "還沒有原則" }
+    public var native_policies_failed: String { "無法載入原則" }
+    public var native_policies_forbidden: String { "你沒有檢視原則的權限" }
+    public var native_policies_unavailable: String { "此伺服器沒有原則" }
+    public var native_policies_hidden: String { "你無法檢視此內容" }
+    public var native_policies_gone: String { "此原則已刪除" }
+    public var native_policies_policy: String { "原則" }
+    public var native_policies_allow: String { "允許" }
+    public var native_policies_deny: String { "拒絕" }
+    public var native_policies_onUse: String { "使用時決定" }
+    public var native_policies_allowed: String { "允許" }
+    public var native_policies_denied: String { "拒絕" }
+    public var native_policies_off: String { "已關閉" }
+    public var native_policies_on: String { "已開啟" }
+    public var native_policies_notYou: String { "不適用於你的代理" }
+    public var native_policies_ignored: String { "伺服器已忽略" }
+    public var native_policies_ignoredWhy: String { "忽略原因" }
+    public var native_policies_category: String { "類別" }
+    public var native_policies_state: String { "狀態" }
+    public var native_policies_changed: String { "上次變更" }
+    public func native_policies_agentFor(name: String) -> String {
+        "\(name) 的代理"
+    }
+    public var native_policies_anAgent: String { "代理" }
+    public var native_policies_showJSON: String { "顯示 JSON" }
+    public var native_policies_hideJSON: String { "隱藏 JSON" }
+    public var native_policies_copyJSON: String { "拷貝 JSON" }
+    public var native_policies_applying: String { "適用的原則" }
+    public var native_policies_noneApply: String { "沒有適用的原則" }
+    public var native_policies_outcomes: String { "根據原則" }
+    public var native_policies_toolsUnavailable: String { "目前無法列出此外掛程式的工具" }
+    public var native_policies_tools: String { "工具" }
+    public var native_policies_searchTools: String { "搜尋工具" }
+    public var native_policies_noTools: String { "沒有符合的工具" }
     public var native_policyDocuments_title: String { "指示" }
     public var native_policyDocuments_title_2: String { "安全政策" }
     public var native_policyDocuments_about: String { "此伺服器上的每個代理都會遵循這些指示（AGENTS.md）。" }
@@ -6465,11 +6500,9 @@ extension TraditionalChineseText {
     public var native_sidebarArrangement_pinAsAvatar: String { "釘選為大頭像" }
     public var native_sidebarArrangement_separate: String { "分開分頁" }
     public var native_sidebarArrangement_addAvatars: String { "新增機器人大頭像" }
-    public var native_newTab_start: String { "開始" }
     public var native_newTab_thread: String { "對話" }
     public var native_newTab_channel: String { "頻道" }
     public var native_newTab_dm: String { "私訊" }
-    public var native_newTab_goTo: String { "前往" }
     public var native_newTab_spaces: String { "Spaces" }
     public var native_newTab_plugins: String { "Plugins" }
     public var native_newTab_automations: String { "Automations" }
@@ -6483,23 +6516,15 @@ extension TraditionalChineseText {
     public var native_newTab_artifactsDetail: String { "文件、頁面和檔案" }
     public var native_newTab_activityDetail: String { "你的代理在做什麼" }
     public var native_newTab_findChannel: String { "尋找頻道或輸入新名稱…" }
-    public var native_newTab_newChannel: String { "+ 新增頻道" }
+    public var native_newTab_newChannel: String { "新增頻道" }
     public func native_newTab_createChannel(name: String) -> String {
         "建立 #\(name)"
     }
     public var native_newTab_findPerson: String { "尋找人員…" }
-    public var native_newTab_newGroupDM: String { "+ 新增群組私訊" }
+    public var native_newTab_newGroupDM: String { "新增群組私訊" }
     public var native_newTab_recent: String { "最近" }
     public var native_newTab_people: String { "成員" }
-    public var native_newTab_inLabel: String { "位置：" }
-    public var native_newTab_toLabel: String { "傳給：" }
-    public var native_newTab_createAndSend: String { "建立並傳送" }
-    public var native_newTab_send: String { "傳送" }
-    public var native_newTab_pickChannel: String { "選擇頻道" }
-    public var native_newTab_pickPeople: String { "選擇對象" }
     public var native_newTab_notAvailable: String { "此伺服器不提供" }
-    public var native_newTab_picturesInThreads: String { "圖片目前只能在對話中傳送。請移除圖片後再傳送到這裡，或選擇「對話」。" }
-    public var native_newTab_sendFailed: String { "無法傳送" }
     public var native_widgets_title: String { "Widgets" }
     public var native_widgets_create: String { "建立 Widget" }
     public func native_widgets_createDetail(name: String) -> String {
@@ -6750,4 +6775,13 @@ extension TraditionalChineseText {
     public func native_serverProjects_owner(name: String) -> String {
         "擁有者：\(name)"
     }
+    public var native_sidebarArrangement_addToFolder: String { "加入資料夾" }
+    public var native_sidebarArrangement_moveToFolder: String { "移到資料夾" }
+    public var native_sidebarArrangement_newFolder: String { "新增資料夾" }
+    public var native_sidebarArrangement_renameFolder: String { "重新命名資料夾" }
+    public var native_sidebarArrangement_ungroup: String { "取消群組" }
+    public var native_sidebarArrangement_removeFromFolder: String { "從資料夾移除" }
+    public var native_sidebarArrangementRows_emptyFolder: String { "空資料夾" }
+    public var native_sidebarArrangementStore_notAList: String { "資料夾和分割分頁只能釘選在清單中，不能以圖示釘選。" }
+    public var native_sidebarArrangement_shareFolder: String { "共享…" }
 }

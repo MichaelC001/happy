@@ -2322,7 +2322,6 @@ extension CatalanText {
         Plural.catalan(count, one: "\(TextNumber.format(count, "ca")) seleccionat", many: "\(TextNumber.format(count, "ca")) seleccionats", other: "\(TextNumber.format(count, "ca")) seleccionats")
     }
     public var native_attachMenu_preview: String { "Previsualització" }
-    public var native_attachMenu_send: String { "Envia" }
     public var native_attachMenu_confirmHint: String { "Els afegeix al missatge" }
     public var native_attachMenu_cancelSelection: String { "Vols cancel·lar la selecció?" }
     public var native_attachMenu_cancelSelectionYes: String { "Sí" }
@@ -4564,6 +4563,42 @@ extension CatalanText {
     public var native_plugins_status_failed: String { "No s’ha pogut instal·lar" }
     public var native_plugins_status_notConfigured: String { "Cal configurar-lo" }
     public var native_plugins_status_methodUnavailable: String { "Cal tornar-lo a configurar" }
+    public var native_policies_title: String { "Polítiques" }
+    public var native_policies_loading: String { "S’estan carregant les polítiques…" }
+    public var native_policies_empty: String { "Encara no hi ha polítiques" }
+    public var native_policies_failed: String { "No s’han pogut carregar les polítiques" }
+    public var native_policies_forbidden: String { "No tens permís per veure les polítiques" }
+    public var native_policies_unavailable: String { "Aquest servidor no té polítiques" }
+    public var native_policies_hidden: String { "Això no està disponible per a tu" }
+    public var native_policies_gone: String { "Aquesta política s’ha suprimit" }
+    public var native_policies_policy: String { "Política" }
+    public var native_policies_allow: String { "Permet" }
+    public var native_policies_deny: String { "Denega" }
+    public var native_policies_onUse: String { "Es decideix en usar-se" }
+    public var native_policies_allowed: String { "Permès" }
+    public var native_policies_denied: String { "Denegat" }
+    public var native_policies_off: String { "Desactivada" }
+    public var native_policies_on: String { "Activada" }
+    public var native_policies_notYou: String { "No és per als teus agents" }
+    public var native_policies_ignored: String { "Ignorades pel servidor" }
+    public var native_policies_ignoredWhy: String { "Per què s’ignora" }
+    public var native_policies_category: String { "Categoria" }
+    public var native_policies_state: String { "Estat" }
+    public var native_policies_changed: String { "Darrer canvi" }
+    public func native_policies_agentFor(name: String) -> String {
+        "Un agent en nom de \(name)"
+    }
+    public var native_policies_anAgent: String { "Un agent" }
+    public var native_policies_showJSON: String { "Mostra el JSON" }
+    public var native_policies_hideJSON: String { "Amaga el JSON" }
+    public var native_policies_copyJSON: String { "Copia el JSON" }
+    public var native_policies_applying: String { "Polítiques que s’apliquen" }
+    public var native_policies_noneApply: String { "No s’aplica cap política" }
+    public var native_policies_outcomes: String { "Segons les polítiques" }
+    public var native_policies_toolsUnavailable: String { "Ara mateix no es poden llistar les eines d’aquest connector" }
+    public var native_policies_tools: String { "Eines" }
+    public var native_policies_searchTools: String { "Cerca eines" }
+    public var native_policies_noTools: String { "Cap eina coincideix" }
     public var native_policyDocuments_title: String { "Instruccions" }
     public var native_policyDocuments_title_2: String { "Política de seguretat" }
     public var native_policyDocuments_about: String { "Tots els agents d’aquest servidor segueixen aquestes instruccions (AGENTS.md)." }
@@ -6465,11 +6500,9 @@ extension CatalanText {
     public var native_sidebarArrangement_pinAsAvatar: String { "Fixa com a avatar gran" }
     public var native_sidebarArrangement_separate: String { "Separa les pestanyes" }
     public var native_sidebarArrangement_addAvatars: String { "Afegeix avatars grans de bots" }
-    public var native_newTab_start: String { "Comença" }
     public var native_newTab_thread: String { "Fil" }
     public var native_newTab_channel: String { "Canal" }
     public var native_newTab_dm: String { "MD" }
-    public var native_newTab_goTo: String { "Ves a" }
     public var native_newTab_spaces: String { "Espais" }
     public var native_newTab_plugins: String { "Plugins" }
     public var native_newTab_automations: String { "Automatitzacions" }
@@ -6483,23 +6516,15 @@ extension CatalanText {
     public var native_newTab_artifactsDetail: String { "Documents, pàgines i fitxers" }
     public var native_newTab_activityDetail: String { "Què fan els teus agents" }
     public var native_newTab_findChannel: String { "Cerca un canal o escriu un nom nou…" }
-    public var native_newTab_newChannel: String { "+ Canal nou" }
+    public var native_newTab_newChannel: String { "Canal nou" }
     public func native_newTab_createChannel(name: String) -> String {
         "Crea #\(name)"
     }
     public var native_newTab_findPerson: String { "Cerca una persona…" }
-    public var native_newTab_newGroupDM: String { "+ MD de grup nou" }
+    public var native_newTab_newGroupDM: String { "MD de grup nou" }
     public var native_newTab_recent: String { "Recents" }
     public var native_newTab_people: String { "Persones" }
-    public var native_newTab_inLabel: String { "A:" }
-    public var native_newTab_toLabel: String { "Per a:" }
-    public var native_newTab_createAndSend: String { "Crea i envia" }
-    public var native_newTab_send: String { "Envia" }
-    public var native_newTab_pickChannel: String { "Tria un canal" }
-    public var native_newTab_pickPeople: String { "Tria algú" }
     public var native_newTab_notAvailable: String { "No disponible en aquest servidor" }
-    public var native_newTab_picturesInThreads: String { "De moment, les imatges van en un fil. Treu-les per enviar aquí o tria Fil." }
-    public var native_newTab_sendFailed: String { "No s’ha pogut enviar" }
     public var native_widgets_title: String { "Ginys" }
     public var native_widgets_create: String { "Crea un giny" }
     public func native_widgets_createDetail(name: String) -> String {
@@ -6750,4 +6775,13 @@ extension CatalanText {
     public func native_serverProjects_owner(name: String) -> String {
         "Propietari: \(name)"
     }
+    public var native_sidebarArrangement_addToFolder: String { "Afegeix a la carpeta" }
+    public var native_sidebarArrangement_moveToFolder: String { "Mou a la carpeta" }
+    public var native_sidebarArrangement_newFolder: String { "Carpeta nova" }
+    public var native_sidebarArrangement_renameFolder: String { "Canvia el nom de la carpeta" }
+    public var native_sidebarArrangement_ungroup: String { "Desagrupa" }
+    public var native_sidebarArrangement_removeFromFolder: String { "Treu de la carpeta" }
+    public var native_sidebarArrangementRows_emptyFolder: String { "Carpeta buida" }
+    public var native_sidebarArrangementStore_notAList: String { "Les carpetes i les pestanyes dividides només es poden fixar en una llista, no com a icones." }
+    public var native_sidebarArrangement_shareFolder: String { "Comparteix…" }
 }

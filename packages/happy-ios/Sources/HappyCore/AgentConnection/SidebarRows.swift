@@ -28,8 +28,8 @@ public enum SidebarRows {
     /// `serverProjects`: a Happy Cloud server's projects (`ServerProject`),
     /// in the person's order, nil where its flag is off: each a tab only the
     /// server's sidebar layout draws, as its `project:<id>` item
-    /// (`SidebarArrangementRows`), and all of them in a Projects section of
-    /// their own as well (Steve, 2026-12-25: "just in case").
+    /// (`SidebarArrangementRows`), and all of them in a Projects section,
+    /// which only the old list draws (Steve, 2026-12-26) and search reads.
     public static func make(_ desktop: DesktopSnapshot, settings: [String: JSONValue], users: [String: TeamUser] = [:], feed: FeedRow? = nil, openedSpaces: [SpaceApp.Opened] = [], plugins: Bool = false, pipelines: Bool = false,
                             automations: Bool = false, widgets: Bool = false, handbook: Bool = false, memory: Bool = false, files: Bool = false, messaging: [Row] = [], brought: [String: Double] = [:], shares: [Shares.Entry] = [],
                             serverProjects: [ServerProject]? = nil) -> [Row] {
@@ -223,7 +223,7 @@ public enum SidebarRows {
         }
         // The server's projects, each a tab (`project:<id>`) the sidebar
         // layout places and the old list leaves out (`Drawer.home`), then
-        // their own section, which both draw; apart from Happy Agent's below.
+        // their own section, the old list's alone; apart from Happy Agent's below.
         rows += (serverProjects ?? []).map { $0.row() }
         rows += ServerProject.section(serverProjects ?? [], title: L.native_sidebarRows_projects)
         if !DesktopSettingKeys.projectsHidden(settings) {
@@ -258,6 +258,11 @@ public enum SidebarRows {
         case .automaton(let automatonId):
             row = Row(id: id, nodeId: id, kind: .space, label: share.title.isEmpty ? L.native_sidebarRows_automaton : share.title, mark: .glyph(Rows.automatonGlyph), agentId: share.agentId, targetKind: "automaton")
             row.targetId = automatonId
+        case .folder(let folderId):
+            // Never listed here (`Shares.Entry.opens`): the new sidebar draws its own row.
+            row = Row(id: id, nodeId: id, kind: .space, label: share.title.isEmpty ? SidebarArrangement.folderName : share.title, mark: .glyph("folder-outline"),
+                      targetKind: SidebarArrangementRows.folderKind)
+            row.targetId = folderId
         }
         row.isNew = share.new
         row.share = share
@@ -416,6 +421,11 @@ public enum SidebarRows {
                           agentId: agent.id, workspaceId: agent.workspaceId, targetKind: "task")
             row.targetId = task.id
             row.activityTime = agent.activityAt
+            // What its detail's Edit starts from.
+            row.canEdit = task.canEdit
+            row.ownIcon = task.avatar?.isOwn == true
+            row.customIconColor = task.avatar?.isCustomIcon == true ? task.avatar?.iconColor : nil
+            row.avatarPick = task.avatar?.pick
             return row
         }
     }

@@ -682,11 +682,27 @@ class AgentSession internal constructor(
     private val sidebarSplitsAvailability = keptCapability(SIDEBAR_SPLITS_AVAILABLE)
     val sidebarSplitsAvailable: StateFlow<Boolean> get() = sidebarSplitsAvailability.available
 
+    /** Whether the server keeps tab folders in the sidebar: bootstrap health's `capabilities.sidebarFolders`. */
+    private val sidebarFoldersAvailability = keptCapability(SIDEBAR_FOLDERS_AVAILABLE)
+    val sidebarFoldersAvailable: StateFlow<Boolean> get() = sidebarFoldersAvailability.available
+
+    /** Whether a tab folder is shared with people (`POST /v0/shares`): bootstrap health's `capabilities.sidebarFolderShares`. */
+    private val sidebarFolderSharesAvailability = keptCapability(SIDEBAR_FOLDER_SHARES_AVAILABLE)
+    val sidebarFolderSharesAvailable: StateFlow<Boolean> get() = sidebarFolderSharesAvailability.available
+
+    /** Whether a tab folder wears a picture of its own: bootstrap health's `capabilities.sidebarFolderAvatars`. */
+    private val sidebarFolderAvatarsAvailability = keptCapability(SIDEBAR_FOLDER_AVATARS_AVAILABLE)
+    val sidebarFolderAvatarsAvailable: StateFlow<Boolean> get() = sidebarFolderAvatarsAvailability.available
+
     /** The person's new sidebar, its spaces, pins and recents, followed while health says `sidebarLayout`; kept on the phone. */
     val sidebarLayout = com.slopus.happy.sidebar.SidebarLayoutStore(
         { method, path, body -> client.decode<JsonObject>(method, path, body) }, events, scope,
         kept = { withContext(Dispatchers.IO) { cachedResource(com.slopus.happy.sidebar.SidebarLayoutStore.RESOURCE) } },
         keep = { value -> withContext(Dispatchers.IO) { keepResource(com.slopus.happy.sidebar.SidebarLayoutStore.RESOURCE, value) } },
+        avatar = { folderId, change ->
+            checkSessionAllowed()
+            AgentClient.json.parseToJsonElement(EntityAvatarChange.send(client, com.slopus.happy.sidebar.SidebarFolder.avatarPath(folderId), change).text) as? JsonObject ?: JsonObject(emptyMap())
+        },
     )
 
     /** Whether the server keeps widgets: bootstrap health's `capabilities.widgets`. */
@@ -738,9 +754,12 @@ class AgentSession internal constructor(
         keep = { value -> keepFlag(STICKERS_TO_SEND, value) },
     )
 
+    /** The one order this connection's pictures are read in: avatars, icons, stickers, documents' and chats'. */
+    val pictureQueue = com.slopus.happy.media.PictureQueue.reading(cloud = client.cloud)
+
     /** Stickers' pictures by digest, read once and drawn by every chat of the connection. */
     val stickerArt = com.slopus.happy.stickers.StickerArt(
-        com.slopus.happy.stickers.StickerImages(cacheFile?.let { File(it.parentFile, it.nameWithoutExtension + ".stickers") }) { path -> client.send("GET", path, category = RequestCategory.File).body },
+        com.slopus.happy.stickers.StickerImages(cacheFile?.let { File(it.parentFile, it.nameWithoutExtension + ".stickers") }, pictureQueue) { path -> client.send("GET", path, category = RequestCategory.Picture).body },
     )
 
     /** Hide subtasks as the person set it, on any device: on unless set off (§11), and off where the server doesn't keep it. */
@@ -1494,7 +1513,10 @@ class AgentSession internal constructor(
     /** What this server's agents may do in the app; null where nothing is offered (a session apart from the app). */
     val clientTools: ClientTools? = clientToolsProcess?.let { ClientTools(scope, AgentClientToolsBackend(client), it, connectionId) }
 
-    val pictures = AgentPictures(connectionId, cacheFile?.let { File(it.parentFile, it.nameWithoutExtension + ".pictures") }) { path -> client.send("GET", path, category = RequestCategory.File).body }
+    val pictures = AgentPictures(
+        connectionId, cacheFile?.let { File(it.parentFile, it.nameWithoutExtension + ".pictures") }, pictureQueue,
+        fetchFile = { path -> client.send("GET", path, category = RequestCategory.File).body },
+    ) { path -> client.send("GET", path, category = RequestCategory.Picture).body }
 
     /** The installation this connection is to, as health last named it. */
     internal fun instanceId(): String? = connections.accounts.value.firstOrNull { it.id == connectionId }?.instanceId
@@ -1582,6 +1604,19 @@ class AgentSession internal constructor(
     suspend fun rename(kind: String, id: String, title: String): Intent =
         intents.enqueue(Intent.RENAME, id, buildJsonObject { put("kind", kind); put("title", title) })
 
+    /** [rename], tried at once: null once taken or on its way, else the server's refusal, empty where it gave no words. */
+    suspend fun renameNow(kind: String, id: String, title: String): String? =
+        (intents.enqueueAndAttempt(Intent.RENAME, id, buildJsonObject { put("kind", kind); put("title", title) }).verdict as? IntentOutbox.Verdict.Refused)?.reason
+
+    /**
+     * Names a Surface (a vault: `PATCH /v0/surfaces/:id`), tried at once: every screen wears the name when the
+     * server has taken it, and a refusal (`content.write`, the vault's `manage` policy, the Policy vault) throws.
+     */
+    suspend fun renameSurface(id: String, name: String) {
+        renameSurfaceAt(AgentClient.escape(id), name, AgentClient.newId())
+        catalogLock.withLock { catalogState.update { it.withName("surface", id, name) } }
+    }
+
     /** After a snapshot: the reads past its first page (§3.3). */
     private suspend fun completeSnapshot(bootstrap: WireDesktopBootstrap) {
         if (bootstrap.conversationReadsComplete != false) return
@@ -1666,7 +1701,7 @@ class AgentSession internal constructor(
                     val title = (intent.value["title"] as? JsonPrimitive)?.contentOrNull ?: return
                     when (intent.of) {
                         "bot" -> renameAt("/v0/bots/$id", "bot", title, intent.id)
-                        "surface" -> renameAt("/v0/surfaces/$id", "surface", title, intent.id)
+                        "surface" -> renameSurfaceAt(id, title, intent.id)
                         else -> renameAt("/v0/tasks/$id", "task", title, intent.id)
                     }
                 }
@@ -1723,6 +1758,12 @@ class AgentSession internal constructor(
                 if (e.status != 409 || attempt == 1) throw e
             }
         }
+    }
+
+    /** Happy Cloud reads no Surface on its own and takes its name without a version; a computer's is renamed as a bot is. */
+    private suspend fun renameSurfaceAt(id: String, name: String, mutationId: String) {
+        if (client.cloud) client.send("PATCH", "/v0/surfaces/$id", buildJsonObject { put("name", name); put("mutationId", mutationId) })
+        else renameAt("/v0/surfaces/$id", "surface", name, mutationId)
     }
 
     private suspend fun versionOf(path: String, key: String): String {
@@ -2101,6 +2142,7 @@ class AgentSession internal constructor(
         messaging?.clearAttachmentDrafts()
         withContext(kotlinx.coroutines.NonCancellable) { kotlinx.coroutines.withTimeoutOrNull(2_000) { calls?.closeLeaving() } }
         scope.cancel()
+        pictureQueue.close()
         withContext(kotlinx.coroutines.NonCancellable) {
             media?.stop()
             linkLock.withLock { route?.second?.close(); route = null }
@@ -2237,6 +2279,9 @@ class AgentSession internal constructor(
         hideSubtasksAvailability.noteHealth(capabilities?.get("hideSubtasksSetting") == JsonPrimitive(true))
         sidebarLayoutAvailability.noteHealth(capabilities?.get("sidebarLayout") == JsonPrimitive(true))
         sidebarSplitsAvailability.noteHealth(capabilities?.get("sidebarSplits") == JsonPrimitive(true))
+        sidebarFoldersAvailability.noteHealth(capabilities?.get("sidebarFolders") == JsonPrimitive(true))
+        sidebarFolderSharesAvailability.noteHealth(capabilities?.get("sidebarFolderShares") == JsonPrimitive(true))
+        sidebarFolderAvatarsAvailability.noteHealth(capabilities?.get("sidebarFolderAvatars") == JsonPrimitive(true))
         homeCardsAvailability.noteHealth(capabilities?.get("homeCards") == JsonPrimitive(true))
         stickersAvailability.noteHealth(capabilities?.get("stickers") == JsonPrimitive(true))
         widgetsAvailability.noteHealth(capabilities?.get(com.slopus.happy.widgets.WidgetStore.CAPABILITY) == JsonPrimitive(true))
@@ -2773,6 +2818,9 @@ class AgentSession internal constructor(
         const val HIDE_SUBTASKS_AVAILABLE = "hide-subtasks-available"
         const val SIDEBAR_LAYOUT_AVAILABLE = "sidebar-layout-available"
         const val SIDEBAR_SPLITS_AVAILABLE = "sidebar-splits-available"
+        const val SIDEBAR_FOLDERS_AVAILABLE = "sidebar-folders-available"
+        const val SIDEBAR_FOLDER_SHARES_AVAILABLE = "sidebar-folder-shares-available"
+        const val SIDEBAR_FOLDER_AVATARS_AVAILABLE = "sidebar-folder-avatars-available"
         const val WIDGETS_AVAILABLE = "widgets-available"
         const val HANDBOOK_AVAILABLE = "handbook-available"
         const val VAULTS_AVAILABLE = "vaults-available"

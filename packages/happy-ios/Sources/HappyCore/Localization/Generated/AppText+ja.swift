@@ -2322,7 +2322,6 @@ extension JapaneseText {
         Plural.japanese(count, other: "\(TextNumber.format(count, "ja")) 件選択中")
     }
     public var native_attachMenu_preview: String { "プレビュー" }
-    public var native_attachMenu_send: String { "送信" }
     public var native_attachMenu_confirmHint: String { "メッセージに追加します" }
     public var native_attachMenu_cancelSelection: String { "選択をキャンセルしますか？" }
     public var native_attachMenu_cancelSelectionYes: String { "はい" }
@@ -4564,6 +4563,42 @@ extension JapaneseText {
     public var native_plugins_status_failed: String { "インストールできませんでした" }
     public var native_plugins_status_notConfigured: String { "設定が必要" }
     public var native_plugins_status_methodUnavailable: String { "再設定が必要" }
+    public var native_policies_title: String { "ポリシー" }
+    public var native_policies_loading: String { "ポリシーを読み込み中…" }
+    public var native_policies_empty: String { "ポリシーはまだありません" }
+    public var native_policies_failed: String { "ポリシーを読み込めませんでした" }
+    public var native_policies_forbidden: String { "ポリシーを表示する権限がありません" }
+    public var native_policies_unavailable: String { "このサーバーにはポリシーがありません" }
+    public var native_policies_hidden: String { "これは利用できません" }
+    public var native_policies_gone: String { "このポリシーは削除されました" }
+    public var native_policies_policy: String { "ポリシー" }
+    public var native_policies_allow: String { "許可" }
+    public var native_policies_deny: String { "拒否" }
+    public var native_policies_onUse: String { "使用時に判定" }
+    public var native_policies_allowed: String { "許可" }
+    public var native_policies_denied: String { "拒否" }
+    public var native_policies_off: String { "オフ" }
+    public var native_policies_on: String { "オン" }
+    public var native_policies_notYou: String { "あなたのエージェントは対象外" }
+    public var native_policies_ignored: String { "サーバーが無視しているもの" }
+    public var native_policies_ignoredWhy: String { "無視される理由" }
+    public var native_policies_category: String { "カテゴリ" }
+    public var native_policies_state: String { "状態" }
+    public var native_policies_changed: String { "最終変更" }
+    public func native_policies_agentFor(name: String) -> String {
+        "\(name)のエージェント"
+    }
+    public var native_policies_anAgent: String { "エージェント" }
+    public var native_policies_showJSON: String { "JSONを表示" }
+    public var native_policies_hideJSON: String { "JSONを隠す" }
+    public var native_policies_copyJSON: String { "JSONをコピー" }
+    public var native_policies_applying: String { "適用されるポリシー" }
+    public var native_policies_noneApply: String { "適用されるポリシーはありません" }
+    public var native_policies_outcomes: String { "ポリシーによる判定" }
+    public var native_policies_toolsUnavailable: String { "現在、このプラグインのツールを一覧表示できません" }
+    public var native_policies_tools: String { "ツール" }
+    public var native_policies_searchTools: String { "ツールを検索" }
+    public var native_policies_noTools: String { "一致するツールはありません" }
     public var native_policyDocuments_title: String { "指示" }
     public var native_policyDocuments_title_2: String { "セキュリティポリシー" }
     public var native_policyDocuments_about: String { "このサーバーのすべてのエージェントは、この指示（AGENTS.md）に従います。" }
@@ -6465,11 +6500,9 @@ extension JapaneseText {
     public var native_sidebarArrangement_pinAsAvatar: String { "大きいアバターとしてピン留め" }
     public var native_sidebarArrangement_separate: String { "タブの分割を解除" }
     public var native_sidebarArrangement_addAvatars: String { "大きいボットアバターを追加" }
-    public var native_newTab_start: String { "開始" }
     public var native_newTab_thread: String { "スレッド" }
     public var native_newTab_channel: String { "チャンネル" }
     public var native_newTab_dm: String { "DM" }
-    public var native_newTab_goTo: String { "移動" }
     public var native_newTab_spaces: String { "Spaces" }
     public var native_newTab_plugins: String { "Plugins" }
     public var native_newTab_automations: String { "Automations" }
@@ -6483,23 +6516,15 @@ extension JapaneseText {
     public var native_newTab_artifactsDetail: String { "ドキュメント、ページ、ファイル" }
     public var native_newTab_activityDetail: String { "エージェントの動き" }
     public var native_newTab_findChannel: String { "チャンネルを検索、または新しい名前を入力…" }
-    public var native_newTab_newChannel: String { "+ 新しいチャンネル" }
+    public var native_newTab_newChannel: String { "新しいチャンネル" }
     public func native_newTab_createChannel(name: String) -> String {
         "#\(name) を作成"
     }
     public var native_newTab_findPerson: String { "人を検索…" }
-    public var native_newTab_newGroupDM: String { "+ 新しいグループDM" }
+    public var native_newTab_newGroupDM: String { "新しいグループDM" }
     public var native_newTab_recent: String { "最近" }
     public var native_newTab_people: String { "メンバー" }
-    public var native_newTab_inLabel: String { "場所:" }
-    public var native_newTab_toLabel: String { "宛先:" }
-    public var native_newTab_createAndSend: String { "作成して送信" }
-    public var native_newTab_send: String { "送信" }
-    public var native_newTab_pickChannel: String { "チャンネルを選択" }
-    public var native_newTab_pickPeople: String { "相手を選択" }
     public var native_newTab_notAvailable: String { "このサーバーでは利用できません" }
-    public var native_newTab_picturesInThreads: String { "画像は今のところスレッドで送れます。ここで送るには画像を外すか、スレッドを選んでください。" }
-    public var native_newTab_sendFailed: String { "送信できませんでした" }
     public var native_widgets_title: String { "Widgets" }
     public var native_widgets_create: String { "Widget を作成" }
     public func native_widgets_createDetail(name: String) -> String {
@@ -6750,4 +6775,13 @@ extension JapaneseText {
     public func native_serverProjects_owner(name: String) -> String {
         "オーナー: \(name)"
     }
+    public var native_sidebarArrangement_addToFolder: String { "フォルダに追加" }
+    public var native_sidebarArrangement_moveToFolder: String { "フォルダへ移動" }
+    public var native_sidebarArrangement_newFolder: String { "新規フォルダ" }
+    public var native_sidebarArrangement_renameFolder: String { "フォルダ名を変更" }
+    public var native_sidebarArrangement_ungroup: String { "グループ解除" }
+    public var native_sidebarArrangement_removeFromFolder: String { "フォルダから外す" }
+    public var native_sidebarArrangementRows_emptyFolder: String { "空のフォルダ" }
+    public var native_sidebarArrangementStore_notAList: String { "フォルダと分割タブはアイコンではなく、リストにのみピン留めできます。" }
+    public var native_sidebarArrangement_shareFolder: String { "共有…" }
 }

@@ -2322,7 +2322,6 @@ extension ItalianText {
         Plural.italian(count, one: "\(TextNumber.format(count, "it")) selezionato", many: "\(TextNumber.format(count, "it")) selezionati", other: "\(TextNumber.format(count, "it")) selezionati")
     }
     public var native_attachMenu_preview: String { "Anteprima" }
-    public var native_attachMenu_send: String { "Invia" }
     public var native_attachMenu_confirmHint: String { "Li aggiunge al messaggio" }
     public var native_attachMenu_cancelSelection: String { "Annullare la selezione?" }
     public var native_attachMenu_cancelSelectionYes: String { "Sì" }
@@ -4564,6 +4563,42 @@ extension ItalianText {
     public var native_plugins_status_failed: String { "Installazione non riuscita" }
     public var native_plugins_status_notConfigured: String { "Da configurare" }
     public var native_plugins_status_methodUnavailable: String { "Da configurare di nuovo" }
+    public var native_policies_title: String { "Criteri" }
+    public var native_policies_loading: String { "Caricamento dei criteri…" }
+    public var native_policies_empty: String { "Ancora nessun criterio" }
+    public var native_policies_failed: String { "Impossibile caricare i criteri" }
+    public var native_policies_forbidden: String { "Non hai il permesso di vedere i criteri" }
+    public var native_policies_unavailable: String { "Questo server non ha criteri" }
+    public var native_policies_hidden: String { "Non è disponibile per te" }
+    public var native_policies_gone: String { "Questo criterio è stato eliminato" }
+    public var native_policies_policy: String { "Criterio" }
+    public var native_policies_allow: String { "Consente" }
+    public var native_policies_deny: String { "Nega" }
+    public var native_policies_onUse: String { "Deciso all’uso" }
+    public var native_policies_allowed: String { "Consentito" }
+    public var native_policies_denied: String { "Negato" }
+    public var native_policies_off: String { "Disattivato" }
+    public var native_policies_on: String { "Attivo" }
+    public var native_policies_notYou: String { "Non per i tuoi agenti" }
+    public var native_policies_ignored: String { "Ignorati dal server" }
+    public var native_policies_ignoredWhy: String { "Perché è ignorato" }
+    public var native_policies_category: String { "Categoria" }
+    public var native_policies_state: String { "Stato" }
+    public var native_policies_changed: String { "Ultima modifica" }
+    public func native_policies_agentFor(name: String) -> String {
+        "Un agente per conto di \(name)"
+    }
+    public var native_policies_anAgent: String { "Un agente" }
+    public var native_policies_showJSON: String { "Mostra JSON" }
+    public var native_policies_hideJSON: String { "Nascondi JSON" }
+    public var native_policies_copyJSON: String { "Copia JSON" }
+    public var native_policies_applying: String { "Criteri applicati" }
+    public var native_policies_noneApply: String { "Nessun criterio applicato" }
+    public var native_policies_outcomes: String { "In base ai criteri" }
+    public var native_policies_toolsUnavailable: String { "Al momento non è possibile elencare gli strumenti di questo plugin" }
+    public var native_policies_tools: String { "Strumenti" }
+    public var native_policies_searchTools: String { "Cerca strumenti" }
+    public var native_policies_noTools: String { "Nessuno strumento corrisponde" }
     public var native_policyDocuments_title: String { "Istruzioni" }
     public var native_policyDocuments_title_2: String { "Policy di sicurezza" }
     public var native_policyDocuments_about: String { "Ogni agente su questo server segue queste istruzioni (AGENTS.md)." }
@@ -6465,11 +6500,9 @@ extension ItalianText {
     public var native_sidebarArrangement_pinAsAvatar: String { "Fissa come avatar grande" }
     public var native_sidebarArrangement_separate: String { "Separa schede" }
     public var native_sidebarArrangement_addAvatars: String { "Aggiungi avatar grandi dei bot" }
-    public var native_newTab_start: String { "Inizia" }
     public var native_newTab_thread: String { "Thread" }
     public var native_newTab_channel: String { "Canale" }
     public var native_newTab_dm: String { "DM" }
-    public var native_newTab_goTo: String { "Vai a" }
     public var native_newTab_spaces: String { "Spaces" }
     public var native_newTab_plugins: String { "Plugins" }
     public var native_newTab_automations: String { "Automations" }
@@ -6483,23 +6516,15 @@ extension ItalianText {
     public var native_newTab_artifactsDetail: String { "Documenti, pagine e file" }
     public var native_newTab_activityDetail: String { "Cosa fanno i tuoi agenti" }
     public var native_newTab_findChannel: String { "Cerca un canale o scrivi un nuovo nome…" }
-    public var native_newTab_newChannel: String { "+ Nuovo canale" }
+    public var native_newTab_newChannel: String { "Nuovo canale" }
     public func native_newTab_createChannel(name: String) -> String {
         "Crea #\(name)"
     }
     public var native_newTab_findPerson: String { "Cerca una persona…" }
-    public var native_newTab_newGroupDM: String { "+ Nuovo DM di gruppo" }
+    public var native_newTab_newGroupDM: String { "Nuovo DM di gruppo" }
     public var native_newTab_recent: String { "Recenti" }
     public var native_newTab_people: String { "Persone" }
-    public var native_newTab_inLabel: String { "In:" }
-    public var native_newTab_toLabel: String { "A:" }
-    public var native_newTab_createAndSend: String { "Crea e invia" }
-    public var native_newTab_send: String { "Invia" }
-    public var native_newTab_pickChannel: String { "Scegli un canale" }
-    public var native_newTab_pickPeople: String { "Scegli qualcuno" }
     public var native_newTab_notAvailable: String { "Non disponibile su questo server" }
-    public var native_newTab_picturesInThreads: String { "Per ora le immagini vanno in un thread. Rimuovile per inviare qui, oppure scegli Thread." }
-    public var native_newTab_sendFailed: String { "Invio non riuscito" }
     public var native_widgets_title: String { "Widgets" }
     public var native_widgets_create: String { "Crea un widget" }
     public func native_widgets_createDetail(name: String) -> String {
@@ -6750,4 +6775,13 @@ extension ItalianText {
     public func native_serverProjects_owner(name: String) -> String {
         "Proprietario: \(name)"
     }
+    public var native_sidebarArrangement_addToFolder: String { "Aggiungi a cartella" }
+    public var native_sidebarArrangement_moveToFolder: String { "Sposta in cartella" }
+    public var native_sidebarArrangement_newFolder: String { "Nuova cartella" }
+    public var native_sidebarArrangement_renameFolder: String { "Rinomina cartella" }
+    public var native_sidebarArrangement_ungroup: String { "Separa" }
+    public var native_sidebarArrangement_removeFromFolder: String { "Rimuovi dalla cartella" }
+    public var native_sidebarArrangementRows_emptyFolder: String { "Cartella vuota" }
+    public var native_sidebarArrangementStore_notAList: String { "Cartelle e schede divise si possono fissare solo in un elenco, non come icone." }
+    public var native_sidebarArrangement_shareFolder: String { "Condividi…" }
 }

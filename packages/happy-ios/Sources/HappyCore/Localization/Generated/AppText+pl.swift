@@ -2322,7 +2322,6 @@ extension PolishText {
         Plural.polish(count, one: "Wybrano \(TextNumber.format(count, "pl"))", few: "Wybrano \(TextNumber.format(count, "pl"))", many: "Wybrano \(TextNumber.format(count, "pl"))", other: "Wybrano \(TextNumber.format(count, "pl"))")
     }
     public var native_attachMenu_preview: String { "Podgląd" }
-    public var native_attachMenu_send: String { "Wyślij" }
     public var native_attachMenu_confirmHint: String { "Dodaje je do wiadomości" }
     public var native_attachMenu_cancelSelection: String { "Anulować zaznaczenie?" }
     public var native_attachMenu_cancelSelectionYes: String { "Tak" }
@@ -4564,6 +4563,42 @@ extension PolishText {
     public var native_plugins_status_failed: String { "Nie udało się zainstalować" }
     public var native_plugins_status_notConfigured: String { "Wymaga konfiguracji" }
     public var native_plugins_status_methodUnavailable: String { "Wymaga ponownej konfiguracji" }
+    public var native_policies_title: String { "Zasady" }
+    public var native_policies_loading: String { "Wczytywanie zasad…" }
+    public var native_policies_empty: String { "Nie ma jeszcze zasad" }
+    public var native_policies_failed: String { "Nie udało się wczytać zasad" }
+    public var native_policies_forbidden: String { "Nie masz uprawnień do wyświetlania zasad" }
+    public var native_policies_unavailable: String { "Ten serwer nie ma zasad" }
+    public var native_policies_hidden: String { "To nie jest dla Ciebie dostępne" }
+    public var native_policies_gone: String { "Ta zasada została usunięta" }
+    public var native_policies_policy: String { "Zasada" }
+    public var native_policies_allow: String { "Zezwala" }
+    public var native_policies_deny: String { "Zabrania" }
+    public var native_policies_onUse: String { "Decyzja przy użyciu" }
+    public var native_policies_allowed: String { "Dozwolone" }
+    public var native_policies_denied: String { "Zabronione" }
+    public var native_policies_off: String { "Wyłączona" }
+    public var native_policies_on: String { "Włączona" }
+    public var native_policies_notYou: String { "Nie dla Twoich agentów" }
+    public var native_policies_ignored: String { "Pomijane przez serwer" }
+    public var native_policies_ignoredWhy: String { "Dlaczego jest pomijana" }
+    public var native_policies_category: String { "Kategoria" }
+    public var native_policies_state: String { "Stan" }
+    public var native_policies_changed: String { "Ostatnia zmiana" }
+    public func native_policies_agentFor(name: String) -> String {
+        "Agent w imieniu: \(name)"
+    }
+    public var native_policies_anAgent: String { "Agent" }
+    public var native_policies_showJSON: String { "Pokaż JSON" }
+    public var native_policies_hideJSON: String { "Ukryj JSON" }
+    public var native_policies_copyJSON: String { "Kopiuj JSON" }
+    public var native_policies_applying: String { "Obowiązujące zasady" }
+    public var native_policies_noneApply: String { "Żadne zasady nie obowiązują" }
+    public var native_policies_outcomes: String { "Według zasad" }
+    public var native_policies_toolsUnavailable: String { "Nie można teraz wyświetlić listy narzędzi tej wtyczki" }
+    public var native_policies_tools: String { "Narzędzia" }
+    public var native_policies_searchTools: String { "Szukaj narzędzi" }
+    public var native_policies_noTools: String { "Brak pasujących narzędzi" }
     public var native_policyDocuments_title: String { "Instrukcje" }
     public var native_policyDocuments_title_2: String { "Polityka bezpieczeństwa" }
     public var native_policyDocuments_about: String { "Każdy agent na tym serwerze stosuje te instrukcje (AGENTS.md)." }
@@ -6465,11 +6500,9 @@ extension PolishText {
     public var native_sidebarArrangement_pinAsAvatar: String { "Przypnij jako duży awatar" }
     public var native_sidebarArrangement_separate: String { "Rozdziel karty" }
     public var native_sidebarArrangement_addAvatars: String { "Dodaj duże awatary botów" }
-    public var native_newTab_start: String { "Zacznij" }
     public var native_newTab_thread: String { "Wątek" }
     public var native_newTab_channel: String { "Kanał" }
     public var native_newTab_dm: String { "DM" }
-    public var native_newTab_goTo: String { "Przejdź do" }
     public var native_newTab_spaces: String { "Spaces" }
     public var native_newTab_plugins: String { "Plugins" }
     public var native_newTab_automations: String { "Automations" }
@@ -6483,23 +6516,15 @@ extension PolishText {
     public var native_newTab_artifactsDetail: String { "Dokumenty, strony i pliki" }
     public var native_newTab_activityDetail: String { "Co robią Twoi agenci" }
     public var native_newTab_findChannel: String { "Znajdź kanał lub wpisz nową nazwę…" }
-    public var native_newTab_newChannel: String { "+ Nowy kanał" }
+    public var native_newTab_newChannel: String { "Nowy kanał" }
     public func native_newTab_createChannel(name: String) -> String {
         "Utwórz #\(name)"
     }
     public var native_newTab_findPerson: String { "Znajdź osobę…" }
-    public var native_newTab_newGroupDM: String { "+ Nowa grupowa wiadomość" }
+    public var native_newTab_newGroupDM: String { "Nowa grupowa wiadomość" }
     public var native_newTab_recent: String { "Ostatnie" }
     public var native_newTab_people: String { "Osoby" }
-    public var native_newTab_inLabel: String { "W:" }
-    public var native_newTab_toLabel: String { "Do:" }
-    public var native_newTab_createAndSend: String { "Utwórz i wyślij" }
-    public var native_newTab_send: String { "Wyślij" }
-    public var native_newTab_pickChannel: String { "Wybierz kanał" }
-    public var native_newTab_pickPeople: String { "Wybierz odbiorcę" }
     public var native_newTab_notAvailable: String { "Niedostępne na tym serwerze" }
-    public var native_newTab_picturesInThreads: String { "Obrazy na razie trafiają do wątku. Usuń je, aby wysłać tutaj, lub wybierz Wątek." }
-    public var native_newTab_sendFailed: String { "Nie udało się wysłać" }
     public var native_widgets_title: String { "Widgets" }
     public var native_widgets_create: String { "Utwórz widżet" }
     public func native_widgets_createDetail(name: String) -> String {
@@ -6750,4 +6775,13 @@ extension PolishText {
     public func native_serverProjects_owner(name: String) -> String {
         "Właściciel: \(name)"
     }
+    public var native_sidebarArrangement_addToFolder: String { "Dodaj do folderu" }
+    public var native_sidebarArrangement_moveToFolder: String { "Przenieś do folderu" }
+    public var native_sidebarArrangement_newFolder: String { "Nowy folder" }
+    public var native_sidebarArrangement_renameFolder: String { "Zmień nazwę folderu" }
+    public var native_sidebarArrangement_ungroup: String { "Rozgrupuj" }
+    public var native_sidebarArrangement_removeFromFolder: String { "Usuń z folderu" }
+    public var native_sidebarArrangementRows_emptyFolder: String { "Pusty folder" }
+    public var native_sidebarArrangementStore_notAList: String { "Foldery i podzielone karty można przypiąć tylko na liście, nie jako ikony." }
+    public var native_sidebarArrangement_shareFolder: String { "Udostępnij…" }
 }

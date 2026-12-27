@@ -110,6 +110,8 @@ import com.slopus.happy.ui.components.profileStartedText
 import com.slopus.happy.ui.components.avatar.PlaceholderAvatar
 import com.slopus.happy.ui.components.barInsetTop
 import com.slopus.happy.ui.components.hairline
+import com.slopus.happy.ui.components.picturePlace
+import com.slopus.happy.ui.components.rememberPicturePlace
 import com.slopus.happy.ui.components.rememberReduceMotion
 import com.slopus.happy.ui.components.rememberThumbHash
 import com.slopus.happy.ui.connection.shownTitle
@@ -125,6 +127,7 @@ import com.slopus.happy.ui.layout.LocalWindowLayout
 import com.slopus.happy.ui.layout.contentMaxWidth
 import com.slopus.happy.ui.theme.HappyTheme
 import com.slopus.happy.ui.theme.happyTextStyle
+import kotlinx.coroutines.withContext
 
 object AgentPageTags {
     const val SCREEN = "agentPage.screen"
@@ -132,6 +135,8 @@ object AgentPageTags {
     const val SCROLL = "agentPage.scroll"
     const val ERROR = "agentPage.error"
     const val COPY_LINK = "agentPage.copyLink"
+    /** Edit in the bar: its name and picture. */
+    const val EDIT = "agentPage.edit"
     const val MARK = ProfileHeaderTags.AVATAR
     const val NAME = ProfileHeaderTags.NAME
     const val SUBTITLE = ProfileHeaderTags.SUBTITLE
@@ -245,6 +250,10 @@ data class AgentPageState(
     val awaitingAnswer: Boolean = false,
     /** Home's row for it: its mark. */
     val row: AgentFeedRow.Conversation? = null,
+    /** Its own icon where home lists no row for it: an automation, a task the person isn't in. */
+    val icon: com.slopus.happy.agent.EntityIcon? = null,
+    /** Whether its Edit (its name and picture) is the person's: greyed where not; null for what has neither, which offers none. */
+    val editable: Boolean? = null,
     val family: List<AgentFamily.Member> = emptyList(),
     val mode: Mode? = null,
     /** The model's and provider's names from the computer's catalog, when it has been read. */
@@ -308,6 +317,8 @@ class AgentPageActions(
     val link: String? = null,
     /** What the bar's Share shares: the agent, with what it is. */
     val share: com.slopus.happy.ui.shares.Shareable? = null,
+    /** Opens the picker on its name and picture, where [AgentPageState.editable] isn't null. */
+    val onEdit: () -> Unit = {},
     /** The bot's settings ([com.slopus.happy.ui.bots.BotSettingsRoute]), where [AgentPageState.botSettings]. */
     val onOpenBotSettings: () -> Unit = {},
     /** The conversation's read receipts switched on or off ([AgentPageState.receipts]). */
@@ -322,7 +333,7 @@ class AgentPageActions(
  * An agent's page, opened from its chat's title or menu: iOS's
  * conversation detail (`SessionDetailViewController`, laid out by
  * `SessionDetailLayout`) in this app's glass and cards. Under the standard
- * glass bar, whose title fades in as the large name scrolls under it, the
+ * glass bar, with Edit (a bot's, task's or automation's name and picture), whose title fades in as the large name scrolls under it, the
  * list scrolls on: the agent's mark (its picture, Happy's, or the
  * placeholder its ID picks, moving with Animated Avatars), its name, and
  * its kind with what it is doing ("Task · Working"); where it sits in
@@ -355,6 +366,9 @@ fun AgentPageScreen(state: AgentPageState, actions: AgentPageActions, now: Long 
                 onBack = actions.onBack,
                 titleAlpha = { ((scroll.value - nameTop) / nameHeight).coerceIn(0f, 1f) },
             ) {
+                state.editable?.let { editable ->
+                    BarIconButton(Ionicon.CreateOutline, stringResource(R.string.entity_icon_edit), actions.onEdit, Modifier.testTag(AgentPageTags.EDIT), enabled = editable)
+                }
                 actions.share?.let { com.slopus.happy.ui.shares.ShareButton(it.copy(title = name ?: it.title)) }
                 actions.link?.let { link ->
                     val context = LocalContext.current
@@ -435,6 +449,7 @@ private fun Hero(state: AgentPageState, name: String?) {
     ProfileHeader(name, listOfNotNull(kind, creator, doing).joinToString(" · ")) {
         val row = state.row
         if (row != null) ConversationMark(row, ProfileHeaderSpec.mark, AgentPageSpec.markRadius)
+        else if (state.icon != null) com.slopus.happy.ui.connection.EntityIconMark(state.icon, ProfileHeaderSpec.mark, AgentPageSpec.markRadius)
         else PlaceholderAvatar(state.agentId, ProfileHeaderSpec.mark, shape = RoundedCornerShape(AgentPageSpec.markRadius))
     }
 }
@@ -717,10 +732,11 @@ private fun BoxScope.PresentedCell(ref: MediaRef, key: String, store: Conversati
             // Read again once it is here, where it waited for a tap.
             val kept = store.kept
             val here = kept?.phase(ref)?.isComplete == true
+            val place = rememberPicturePlace()
             val bytes by produceState<ByteArray?>(null, ref.key, here) {
                 if (value != null) return@produceState
                 value = try {
-                    store.bytes(ref)
+                    withContext(place) { store.bytes(ref) }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -732,7 +748,7 @@ private fun BoxScope.PresentedCell(ref: MediaRef, key: String, store: Conversati
                 contentDescription = null,
                 cacheKey = key,
                 placeholder = rememberThumbHash(item.thumbhash),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().then(if (bytes == null) Modifier.picturePlace(place) else Modifier),
             )
             if (kept != null) DownloadStatus(ref, kept, video = false)
         }

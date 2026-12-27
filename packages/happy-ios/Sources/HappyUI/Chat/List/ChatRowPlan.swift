@@ -43,6 +43,8 @@ final class ChatRowPlan: @unchecked Sendable {
     /// The words a person can select once the message is lifted, and the
     /// whole message as Copy copies it; nil where there are none.
     let selection: ChatSelectable?
+    /// Its bubble holds the message's reactions: none go under it.
+    let holdsReactions: Bool
     /// A strip in it runs to the screen's edges, past the row's sides
     /// (`ScreenStrip`).
     let crossesScreen: Bool
@@ -50,7 +52,7 @@ final class ChatRowPlan: @unchecked Sendable {
     /// A table's strip, inside its row's `.scroller`.
     static let tableId = "table"
 
-    init(id: String, size: CGSize, items: [ChatDrawItem], hits: [ChatHit] = [], alpha: CGFloat = 1, accessibilityLabel: String? = nil, proposals: [(artifactId: String, layout: SidebarProposalLayout, frame: CGRect)] = [], toggles: String? = nil, flight: ChatRowFlight? = nil, mine: Bool = false, fromAnotherPerson: Bool = false, revealable: Bool = false, selection: ChatSelectable? = nil) {
+    init(id: String, size: CGSize, items: [ChatDrawItem], hits: [ChatHit] = [], alpha: CGFloat = 1, accessibilityLabel: String? = nil, proposals: [(artifactId: String, layout: SidebarProposalLayout, frame: CGRect)] = [], toggles: String? = nil, flight: ChatRowFlight? = nil, mine: Bool = false, fromAnotherPerson: Bool = false, revealable: Bool = false, selection: ChatSelectable? = nil, holdsReactions: Bool = false) {
         self.id = id
         self.size = size
         self.items = items
@@ -64,6 +66,7 @@ final class ChatRowPlan: @unchecked Sendable {
         self.fromAnotherPerson = fromAnotherPerson
         self.revealable = revealable
         self.selection = selection
+        self.holdsReactions = holdsReactions
         crossesScreen = items.contains { item in
             if case .scroller(_, let frame, _, false) = item { ScreenStrip.crosses(frame, rowWidth: size.width) } else { false }
         }
@@ -109,6 +112,21 @@ private final class ChatRevealMapBox: @unchecked Sendable {
 }
 
 extension ChatRowPlan {
+    /// What a hold on the message takes, or its bubble or blocks as they are sent.
+    private var heldFrame: CGRect? {
+        hits.first { if case .copyMenu = $0.action { $0.hold } else { false } }?.frame ?? flight?.bubble.frame
+    }
+
+    /// Where the message is in its row: its words, or the pictures or files
+    /// it is alone, not its author's face.
+    var messageFrame: CGRect {
+        if let frame = selection?.frame ?? heldFrame, !frame.isNull { return frame }
+        let marks = items.reduce(CGRect.null) { frame, item in
+            if case .face = item { frame } else { frame.union(item.markFrame) }
+        }
+        return marks.isNull ? CGRect(origin: .zero, size: size) : marks
+    }
+
     /// What lifts when a picture, recording or file at `held` is held: the
     /// whole message, as its words lift it, with every tile of it.
     func lifting(held: CGRect) -> ChatSelectable {
@@ -119,8 +137,7 @@ extension ChatRowPlan {
             selection.frame = selection.frame.union(tiles)
             return selection
         }
-        let bubble = hits.first { if case .copyMenu = $0.action { $0.hold } else { false } }?.frame ?? flight?.bubble.frame ?? .null
-        return .wordless(bubble.union(tiles))
+        return .wordless((heldFrame ?? .null).union(tiles))
     }
 }
 
