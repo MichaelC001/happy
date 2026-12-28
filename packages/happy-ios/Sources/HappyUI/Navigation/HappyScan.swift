@@ -145,9 +145,26 @@ enum HappyScan {
             return .happyLink
         }
         let route = route(text, intent: intent, context: context)
+        if WelcomeEntry.holdIfRequired(text, route: route, on: controller, context: context) { return .signingIn }
         // External links ask before the coordinator clears any presentations.
         if start != .openedLink {
             guard await OnboardingScan.allows(OnboardingScan.destination(route, start: start), from: controller, context: context) else { return .ended }
+        }
+        // An external link or a code from the neutral welcome can hand
+        // an account to a device. Neither has a setup choice to confirm.
+        if start == .openedLink || (controller as? StartViewController)?.role == .connect {
+            switch route {
+            case .connectComputer, .confirmConnectComputer, .connectComputerSwitching, .newAccountForComputer, .linkDevice:
+                let terminal = if case .linkDevice = route { false } else { true }
+                guard await Alerts.confirm(
+                    terminal ? Strings.Modals.authenticateTerminal : Strings.SettingsAccount.linkNewDevice,
+                    confirmation(for: route, context: context),
+                    confirmTitle: Strings.Common.continueAction,
+                    on: controller
+                ) else { return .ended }
+            case .connectAgent, .phonePairing, .approveSignIn, .signInToServer, .problem:
+                break
+            }
         }
         // Neither the input (even a malformed fragment) nor the route is safe to log.
         switch route {
@@ -209,6 +226,8 @@ enum HappyScan {
     /// a computer's code goes to, when one here takes it; nil otherwise.
     static func confirmation(for route: ScanRoute, context: AppContext) -> String? {
         switch route {
+        case .newAccountForComputer:
+            Strings.OnboardingScanSwitch.prompt(.newCLI).message
         case .connectComputer, .confirmConnectComputer, .connectComputerSwitching:
             context.account.accountForComputer.map { Strings.TerminalLink.connectTo($0.shownName) }
         default:

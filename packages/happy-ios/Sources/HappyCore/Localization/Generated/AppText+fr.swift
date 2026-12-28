@@ -507,6 +507,7 @@ extension FrenchText {
         "Impossible de démarrer la tâche. \(reason) Votre texte et vos pièces jointes sont toujours là."
     }
     public var newWork_taskNote: String { "Une tâche est un travail, petit ou grand. Elle peut s’étendre à plusieurs projets et confier des parties à des sous-tâches." }
+    public var onboarding_continueWithoutAccount: String { "Continuer sans compte" }
     public var onboarding_createAccount: String { "Créer un compte" }
     public var onboarding_drawerEmpty: String { "Rien pour l’instant. Votre activité, vos plugins et plus encore apparaîtront ici une fois la prise en main terminée." }
     public var onboarding_getHelp: String { "Obtenir de l’aide" }
@@ -557,15 +558,18 @@ extension FrenchText {
     public var onboarding_restoreTitle: String { "Restaurer le compte" }
     public var onboarding_restoreUseKey: String { "Utiliser plutôt une clé secrète" }
     public var onboarding_scanButton: String { "Scanner le code QR" }
+    public var onboarding_scanHint: String { "Téléchargez Happy Desktop sur happy.engineering et choisissez « Associer l’app mobile »." }
     public var onboarding_scanStep: String { "Scannez le code QR" }
     public var onboarding_secretKeyBody: String { "Collez votre clé secrète. Elle se trouve dans Happy › Paramètres › Compte sur votre autre appareil." }
     public var onboarding_secretKeyTitle: String { "Clé secrète" }
+    public var onboarding_setUpServer: String { "Configurer un serveur" }
     public var onboarding_settingsServer: String { "Serveur" }
     public var onboarding_settingsServerDefault: String { "Par défaut" }
     public var onboarding_settingsTitle: String { "Paramètres" }
     public var onboarding_terminalComment: String { "# Vous préférez le terminal ?" }
     public var onboarding_terminalInstall: String { "npm install -g happy" }
     public var onboarding_terminalRun: String { "happy" }
+    public var onboarding_welcomeEmailBody: String { "Vous recevrez un code par e-mail pour continuer." }
     public var profile_details: String { "Détails" }
     public var profile_firstName: String { "Prénom" }
     public var profile_lastName: String { "Nom" }
@@ -6325,6 +6329,12 @@ extension FrenchText {
     public func native_happyReferences_unavailableKind(kind: String) -> String {
         "un élément indisponible : \(kind)"
     }
+    public var native_search_scopeEverything: String { "Tout" }
+    public var native_search_scopeChannels: String { "Canaux" }
+    public var native_search_scopePeople: String { "Personnes" }
+    public var native_search_scopeAgents: String { "Agents" }
+    public var native_search_scopeArtifacts: String { "Artefacts" }
+    public var native_search_scopes: String { "Rechercher dans" }
     public func native_search_notJoined(kind: String) -> String {
         "\(kind) · pas rejoint"
     }
@@ -6624,7 +6634,6 @@ extension FrenchText {
     public var native_files_empty: String { "Aucun coffre pour l’instant" }
     public var native_files_emptyDetail: String { "Les coffres où votre équipe conserve ses fichiers apparaissent ici." }
     public var native_files_readOnly: String { "Lecture seule" }
-    public var native_files_policy: String { "Politiques" }
     public var native_newTab_handbookDetail: String { "Découvrez comment on travaille ici" }
     public var native_newTab_memoryDetail: String { "Voyez ce que votre équipe a retenu" }
     public var native_newTab_filesDetail: String { "Parcourez les coffres de votre équipe" }
@@ -6775,6 +6784,43 @@ extension FrenchText {
     public func native_serverProjects_owner(name: String) -> String {
         "Propriétaire : \(name)"
     }
+    public var native_serverDocuments_untitledDocument: String { "Document sans titre" }
+    public var native_serverDocuments_untitledList: String { "Liste sans titre" }
+    public var native_serverDocuments_document: String { "Document" }
+    public var native_serverDocuments_todoList: String { "Liste de to-do" }
+    public var native_serverDocuments_newDocument: String { "Nouveau document" }
+    public var native_serverDocuments_newTodoList: String { "Nouvelle liste de to-do" }
+    public var native_serverDocuments_viewOnly: String { "Lecture seule" }
+    public var native_serverDocuments_title: String { "Titre" }
+    public var native_serverDocuments_changePicture: String { "Changer l’image" }
+    public var native_serverDocuments_rename: String { "Renommer" }
+    public var native_serverDocuments_renameFailed: String { "Impossible de renommer" }
+    public var native_serverDocuments_createFailed: String { "Création impossible" }
+    public var native_serverDocuments_lost: String { "Plus disponible" }
+    public var native_serverDocuments_lostBody: String { "Il a été supprimé ou vous n’y avez plus accès." }
+    public func native_serverDocuments_unsaved(title: String) -> String {
+        "Les modifications de « \(title) » n’ont pas été enregistrées"
+    }
+    public var native_serverDocuments_unsavedBody: String { "Vous ne pouvez plus le modifier. Copiez votre texte pour le garder." }
+    public var native_serverDocuments_copyText: String { "Copier le texte" }
+    public var native_serverDocuments_discard: String { "Abandonner" }
+    public var native_serverDocuments_chat: String { "Demander à l’agent" }
+    public var native_serverDocuments_documentDetail: String { "Écrire une page à plusieurs" }
+    public var native_serverDocuments_todoListDetail: String { "Cocher des tâches à plusieurs" }
+    public var native_serverDocuments_openSidebar: String { "Ouvrir la barre latérale" }
+    public var native_serverDocuments_closeSidebar: String { "Fermer la barre latérale" }
+    public var native_serverDocuments_chatDocument: String { "Posez une question sur ce document ou faites-le modifier." }
+    public var native_serverDocuments_chatList: String { "Posez une question sur cette liste ou faites-la modifier." }
+    public var native_serverDocuments_chatDocumentRead: String { "Posez toute question sur ce document." }
+    public var native_serverDocuments_chatListRead: String { "Posez toute question sur cette liste." }
+    public var native_serverDocuments_askSummarize: String { "Résume ce document" }
+    public var native_serverDocuments_askKeyPoints: String { "Quelles questions restent ouvertes ici ?" }
+    public var native_serverDocuments_askProofread: String { "Corrige l’orthographe et la grammaire" }
+    public var native_serverDocuments_askContinue: String { "Continue à écrire à partir de la fin" }
+    public var native_serverDocuments_askFirst: String { "Que faut-il faire en premier ?" }
+    public var native_serverDocuments_askLeft: String { "Résume ce qui reste" }
+    public var native_serverDocuments_askSplit: String { "Découpe le plus gros to-do en étapes" }
+    public var native_serverDocuments_askGroup: String { "Regroupe les to-do sous des titres" }
     public var native_sidebarArrangement_addToFolder: String { "Ajouter au dossier" }
     public var native_sidebarArrangement_moveToFolder: String { "Déplacer vers un dossier" }
     public var native_sidebarArrangement_newFolder: String { "Nouveau dossier" }

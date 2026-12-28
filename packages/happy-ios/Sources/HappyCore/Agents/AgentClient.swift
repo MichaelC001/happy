@@ -30,6 +30,12 @@ public final class AgentClient: Sendable {
     /// A team server signed in to: refused, it wants signing in again,
     /// not pairing.
     public let signsIn: Bool
+    /// A Happy Cloud server (`HappyCloud.isCloud`), whose vaults are
+    /// `/v0/vaults`; false for a Happy Agent daemon, one signed in to
+    /// included, whose vaults are Surfaces.
+    public let cluster: Bool
+    /// The vaults it listed last.
+    let listedVaults = ListedVaults()
     let eventLiveness: EventLiveness
     /// A server signed in to (Happy Cloud, a team server) has no projects
     /// or workspaces (happy-cluster 879dff0ad): nothing under `/v0/projects`
@@ -64,7 +70,7 @@ public final class AgentClient: Sendable {
     /// (`ClientIdTransport`): the app's own clients have it, the share
     /// extension, which registers none, doesn't. `device` reads this
     /// device's id, for a message sent before its environment is told.
-    init(transport: any AgentTransport, token: String, signsIn: Bool = false, eventLiveness: EventLiveness = .standard, clientId: String? = nil,
+    init(transport: any AgentTransport, token: String, signsIn: Bool = false, cluster: Bool = false, eventLiveness: EventLiveness = .standard, clientId: String? = nil,
          device: (@Sendable () -> String?)? = nil) {
         self.eventLiveness = eventLiveness
         let servedHealth = ServedHealth()
@@ -73,6 +79,7 @@ public final class AgentClient: Sendable {
         self.transport = clientId.map { ClientIdTransport(base: transport, clientId: $0, health: servedHealth) } ?? transport
         self.token = token
         self.signsIn = signsIn
+        self.cluster = cluster
     }
 
     public func close() async { await transport.close() }
@@ -254,9 +261,17 @@ public final class AgentClient: Sendable {
     /// `selfDestructAfterMs` deletes it that long after it is made
     /// (`capabilities.privateTasks`).
     public func createTask(_ identity: Identity, mutationId: String, name: String? = nil, draft: Bool = false, isPrivate: Bool = false, selfDestructAfterMs: Double? = nil) async throws -> String {
+        try await makeTask(identity, mutationId: mutationId, name: name, draft: draft, isPrivate: isPrivate, selfDestructAfterMs: selfDestructAfterMs).agentId
+    }
+
+    /// `createTask`, with content of `about`'s kind from the start
+    /// (`ServerDocument`); the task and its conversation as the computer
+    /// answers them, which for a draft may be an empty one it already had.
+    func makeTask(_ identity: Identity, mutationId: String, name: String? = nil, draft: Bool = false, isPrivate: Bool = false, selfDestructAfterMs: Double? = nil, about: ServerDocument.Kind? = nil) async throws -> (taskId: String, agentId: String) {
         var body = creation(identity, mutationId: mutationId, name: name)
         if case .object(var fields) = body {
             if draft { fields["draft"] = .bool(true) }
+            if let about { fields["about"] = .object(["kind": .string(about.wire)]) }
             if isPrivate {
                 fields["private"] = .bool(true)
                 if let selfDestructAfterMs { fields["selfDestructAfterMs"] = .number(selfDestructAfterMs) }
@@ -265,7 +280,23 @@ public final class AgentClient: Sendable {
         }
         let answer = try await decode(JSONValue.self, "POST", "/v0/tasks", json: body)
         guard let agentId = answer["task"]?["agent"]?["id"]?.stringValue else { throw AgentClientError.invalidResponse }
-        return agentId
+        return (answer["task"]?["id"]?.stringValue ?? identity.taskId, agentId)
+    }
+
+    /// Makes a document or todo list: a task with content, unnamed, which
+    /// the server names once there is something to name it from. Where it
+    /// keeps drafts it is one, its creator's alone until its first title,
+    /// content or message. The same names again answer the same one; its
+    /// own answer stands over the names given.
+    public func makeDocument(_ kind: ServerDocument.Kind, _ identity: Identity, mutationId: String) async throws -> (taskId: String, ref: ServerDocument.Ref) {
+        let made = try await makeTask(identity, mutationId: mutationId, draft: await servesTaskDrafts(), about: kind)
+        return (made.taskId, .init(kind, made.agentId))
+    }
+
+    /// Whether the server has documents and todo lists on for this account,
+    /// and which kinds it makes.
+    public func serverDocumentsOffer() async throws -> ServerDocument.Offer {
+        ServerDocument.Offer(config: try await decode(JSONValue.self, "GET", "/v0/config"))
     }
 
     /// Makes a bot (`POST /v0/bots`) under the names this phone gives it,
@@ -443,6 +474,8 @@ public final class AgentClient: Sendable {
     }
 
     // MARK: Surfaces
+
+    // A Happy Agent daemon's only: a cluster has none (`VaultCatalog`).
 
     /// Renames a Surface (`PATCH /v0/surfaces/:id` `{name}`), for everyone;
     /// `surface.updated` follows.
@@ -1026,8 +1059,9 @@ extension AgentConnections {
     /// A client for a paired device, sharing nothing with its identity refresh.
     public func agentClient(for accountID: String, startup: StartupLink? = nil) -> AgentClient? {
         guard let credential = credential(for: accountID) else { return nil }
+        let cluster = HappyCloud.isCloud(server(for: accountID))
         let client = AgentClient(transport: transport(credential, for: accountID, startup: startup), token: credential.deviceToken, signsIn: credential.signIn != nil,
-                                 eventLiveness: HappyCloud.isCloud(server(for: accountID)) ? .cloud : .standard, clientId: ClientToolsStore.processClientId,
+                                 cluster: cluster, eventLiveness: cluster ? .cloud : .standard, clientId: ClientToolsStore.processClientId,
                                  device: environment?.deviceId)
         client.pushClears.listen { [weak self] agentId, notificationIds in
             Task { @MainActor in self?.pushesCleared(on: accountID, agentId: agentId, notificationIds: notificationIds) }

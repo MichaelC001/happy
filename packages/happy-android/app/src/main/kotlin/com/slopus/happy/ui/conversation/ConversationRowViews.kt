@@ -363,7 +363,8 @@ private fun RowBody(row: ConversationRow, bubble: BubblePalette, actions: Conver
             run.sticker && row is ConversationRow.Media -> StickerRun(row, bubble, actions, content, run)
             run.card -> AgentCardLane(run, content) { RowContent(row, bubble, actions, Modifier) }
             run.attachments -> AttachmentRun(row, bubble, actions, content, run)
-            run.work -> WorkBubble(run, content, hugs = !(row is ConversationRow.Section && row.live)) { RowContent(row, bubble, actions, Modifier) }
+            // A running call's clock stands at the bubble's far right.
+            run.work -> WorkBubble(run, content, hugs = !(row is ConversationRow.Section && row.live || row is ConversationRow.Tool && row.tool.running && row.tool.startedAt != null)) { RowContent(row, bubble, actions, Modifier) }
             else -> CardBubble(run, content, reactions) { RowContent(row, bubble, actions, Modifier) }
         }
     }
@@ -694,7 +695,7 @@ private fun UserRow(row: ConversationRow.User, own: BubblePalette, actions: Conv
     val colors = HappyTheme.colors
     val agent = person?.agent
     val embeds = row.embeds?.takeUnless { person?.deleted == true }
-    // A bubble between people is a share of the column wide: this row tells the typesetter the column ([ProseKind.reportsColumn]).
+    // A bubble between people is as wide as its words: this row tells the typesetter the column ([ProseKind.reportsColumn]).
     val typesetter = Typesetter.of(LocalContext.current)
     val geometry = rememberProseGeometry(typesetter)
     val density = LocalDensity.current
@@ -711,7 +712,7 @@ private fun UserRow(row: ConversationRow.User, own: BubblePalette, actions: Conv
             endsRun = it.endsGroup,
             own = it.own,
             named = it.named,
-            maxWidth = PeerSpec.bubbleWidth(geometry.column, geometry.density),
+            maxWidth = PeerSpec.bubbleWidth(geometry.column, geometry.density, it.faced),
             edited = it.edited,
             deleted = it.deleted,
             withAi = it.withAi,

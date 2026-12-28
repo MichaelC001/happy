@@ -507,6 +507,7 @@ extension KoreanText {
         "작업을 시작하지 못했습니다. \(reason) 입력한 텍스트와 첨부 파일은 그대로 남아 있습니다."
     }
     public var newWork_taskNote: String { "작업은 크든 작든 하나의 일 단위입니다. 여러 프로젝트에 걸칠 수 있고 일부를 하위 작업에 맡길 수 있습니다." }
+    public var onboarding_continueWithoutAccount: String { "계정 없이 계속하기" }
     public var onboarding_createAccount: String { "계정 만들기" }
     public var onboarding_drawerEmpty: String { "아직 아무것도 없습니다. 온보딩을 마치면 활동, 플러그인 등이 여기에 표시됩니다." }
     public var onboarding_getHelp: String { "도움 받기" }
@@ -557,15 +558,18 @@ extension KoreanText {
     public var onboarding_restoreTitle: String { "계정 복원" }
     public var onboarding_restoreUseKey: String { "대신 비밀 키 사용" }
     public var onboarding_scanButton: String { "QR 코드 스캔" }
+    public var onboarding_scanHint: String { "happy.engineering에서 Happy Desktop을 다운로드하고 ‘모바일 앱 연결’을 선택하세요." }
     public var onboarding_scanStep: String { "QR 코드 스캔" }
     public var onboarding_secretKeyBody: String { "비밀 키를 붙여넣으세요. 다른 기기의 Happy › 설정 › 계정에서 확인할 수 있습니다." }
     public var onboarding_secretKeyTitle: String { "비밀 키" }
+    public var onboarding_setUpServer: String { "서버 설정" }
     public var onboarding_settingsServer: String { "서버" }
     public var onboarding_settingsServerDefault: String { "기본값" }
     public var onboarding_settingsTitle: String { "설정" }
     public var onboarding_terminalComment: String { "# 터미널이 더 편한가요?" }
     public var onboarding_terminalInstall: String { "npm install -g happy" }
     public var onboarding_terminalRun: String { "happy" }
+    public var onboarding_welcomeEmailBody: String { "이메일로 인증 코드를 보내 드릴게요." }
     public var profile_details: String { "세부 정보" }
     public var profile_firstName: String { "이름" }
     public var profile_lastName: String { "성" }
@@ -6325,6 +6329,12 @@ extension KoreanText {
     public func native_happyReferences_unavailableKind(kind: String) -> String {
         "사용할 수 없는 \(kind)"
     }
+    public var native_search_scopeEverything: String { "전체" }
+    public var native_search_scopeChannels: String { "채널" }
+    public var native_search_scopePeople: String { "사람" }
+    public var native_search_scopeAgents: String { "에이전트" }
+    public var native_search_scopeArtifacts: String { "아티팩트" }
+    public var native_search_scopes: String { "검색 범위" }
     public func native_search_notJoined(kind: String) -> String {
         "\(kind) · 참여하지 않음"
     }
@@ -6624,7 +6634,6 @@ extension KoreanText {
     public var native_files_empty: String { "아직 볼트가 없습니다" }
     public var native_files_emptyDetail: String { "팀이 파일을 보관하는 볼트가 여기에 표시됩니다." }
     public var native_files_readOnly: String { "읽기 전용" }
-    public var native_files_policy: String { "정책" }
     public var native_newTab_handbookDetail: String { "여기서 일하는 방식 읽기" }
     public var native_newTab_memoryDetail: String { "팀이 기억하는 것 보기" }
     public var native_newTab_filesDetail: String { "팀의 볼트 둘러보기" }
@@ -6775,6 +6784,43 @@ extension KoreanText {
     public func native_serverProjects_owner(name: String) -> String {
         "소유자: \(name)"
     }
+    public var native_serverDocuments_untitledDocument: String { "제목 없는 문서" }
+    public var native_serverDocuments_untitledList: String { "제목 없는 목록" }
+    public var native_serverDocuments_document: String { "문서" }
+    public var native_serverDocuments_todoList: String { "할 일 목록" }
+    public var native_serverDocuments_newDocument: String { "새 문서" }
+    public var native_serverDocuments_newTodoList: String { "새 할 일 목록" }
+    public var native_serverDocuments_viewOnly: String { "보기 전용" }
+    public var native_serverDocuments_title: String { "제목" }
+    public var native_serverDocuments_changePicture: String { "사진 변경" }
+    public var native_serverDocuments_rename: String { "이름 변경" }
+    public var native_serverDocuments_renameFailed: String { "이름을 변경할 수 없음" }
+    public var native_serverDocuments_createFailed: String { "만들 수 없음" }
+    public var native_serverDocuments_lost: String { "더 이상 사용할 수 없음" }
+    public var native_serverDocuments_lostBody: String { "삭제되었거나 더 이상 접근할 수 없습니다." }
+    public func native_serverDocuments_unsaved(title: String) -> String {
+        "“\(title)”의 변경 사항이 저장되지 않음"
+    }
+    public var native_serverDocuments_unsavedBody: String { "더 이상 편집할 수 없습니다. 작성한 내용을 보관하려면 복사하세요." }
+    public var native_serverDocuments_copyText: String { "텍스트 복사" }
+    public var native_serverDocuments_discard: String { "버리기" }
+    public var native_serverDocuments_chat: String { "에이전트에게 묻기" }
+    public var native_serverDocuments_documentDetail: String { "함께 페이지 작성하기" }
+    public var native_serverDocuments_todoListDetail: String { "함께 할 일 완료하기" }
+    public var native_serverDocuments_openSidebar: String { "사이드바 열기" }
+    public var native_serverDocuments_closeSidebar: String { "사이드바 닫기" }
+    public var native_serverDocuments_chatDocument: String { "이 문서에 대해 묻거나 수정을 요청하세요." }
+    public var native_serverDocuments_chatList: String { "이 목록에 대해 묻거나 수정을 요청하세요." }
+    public var native_serverDocuments_chatDocumentRead: String { "이 문서에 대해 무엇이든 물어보세요." }
+    public var native_serverDocuments_chatListRead: String { "이 목록에 대해 무엇이든 물어보세요." }
+    public var native_serverDocuments_askSummarize: String { "이 문서를 요약해 줘" }
+    public var native_serverDocuments_askKeyPoints: String { "아직 해결되지 않은 질문은 뭐야?" }
+    public var native_serverDocuments_askProofread: String { "맞춤법과 문법을 고쳐 줘" }
+    public var native_serverDocuments_askContinue: String { "끝에서부터 이어서 써 줘" }
+    public var native_serverDocuments_askFirst: String { "무엇부터 해야 할까?" }
+    public var native_serverDocuments_askLeft: String { "남은 일을 요약해 줘" }
+    public var native_serverDocuments_askSplit: String { "가장 큰 할 일을 단계로 나눠 줘" }
+    public var native_serverDocuments_askGroup: String { "할 일을 제목별로 묶어 줘" }
     public var native_sidebarArrangement_addToFolder: String { "폴더에 추가" }
     public var native_sidebarArrangement_moveToFolder: String { "폴더로 이동" }
     public var native_sidebarArrangement_newFolder: String { "새 폴더" }

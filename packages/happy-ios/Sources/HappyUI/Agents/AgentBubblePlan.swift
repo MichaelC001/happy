@@ -142,12 +142,12 @@ extension ChatPlanner {
     private static func bubble(_ item: ChatItem, key: Key, words: Bool, fills: Bool, foot: CGFloat, plan: (Key) -> ChatRowPlan) -> ChatRowPlan {
         guard key.bubbles else { return plan(key) }
         var inside = key
-        inside.width = QuietBubbleLayout.rowWidth(width: key.width, maxContentWidth: key.maxContentWidth, faces: key.faces)
+        inside.width = QuietBubbleLayout.rowWidth(width: key.width, maxContentWidth: key.maxContentWidth, faces: key.faces, words: words)
         inside.maxContentWidth = .greatestFiniteMagnitude
         let row = plan(inside)
         guard row.size.height > 0 else { return ChatRowPlan(id: row.id, size: CGSize(width: key.width, height: 0), items: []) }
         let margins = MessageLayout.runMargins(continues: item.continues, endsRun: item.endsRun)
-        let layout = QuietBubbleLayout(width: key.width, maxContentWidth: key.maxContentWidth, faces: key.faces, showsFace: item.closesAgent, right: fills ? nil : row.items.map(\.right).max(), height: row.size.height, foot: foot,
+        let layout = QuietBubbleLayout(width: key.width, maxContentWidth: key.maxContentWidth, faces: key.faces, words: words, showsFace: item.closesAgent, right: fills ? nil : row.items.map(\.right).max(), height: row.size.height, foot: foot,
                                        top: margins.top, bottom: margins.bottom)
         let corners = MessageLayout.Corners.run(own: false, opens: !item.continues, closes: item.endsRun)
         let radius = MessageLayout.Metrics.messagingRadius
@@ -293,6 +293,7 @@ extension ChatDrawItem {
         case .shimmer(let text, let frame): .shimmer(text, frame: at(frame))
         case .sheen(let layout, let frame, let run): .sheen(layout, frame: at(frame), run: run)
         case .elapsed(let since, let frame, let text): .elapsed(since: since, frame: at(frame), text: text)
+        case .clock(let clock, let frame): .clock(clock, frame: at(frame))
         case .diff(let plan, let frame, let toolId, let chunk, let radius, let corners): .diff(plan, frame: at(frame), toolId: toolId, chunk: chunk, radius: radius, corners: corners)
         case .diffHeader(let plan, let path, let frame): .diffHeader(plan, path: path, frame: at(frame))
         case .scroller(let plan, let frame, let radius, let vertical): .scroller(plan, frame: at(frame), radius: radius, vertical: vertical)

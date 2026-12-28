@@ -507,6 +507,7 @@ extension TraditionalChineseText {
         "無法啟動任務。\(reason)你的文字和附件仍保留在這裡。"
     }
     public var newWork_taskNote: String { "任務是一項工作，可大可小。它可以跨多個專案，並把部分工作交給子任務。" }
+    public var onboarding_continueWithoutAccount: String { "不使用帳號繼續" }
     public var onboarding_createAccount: String { "建立帳戶" }
     public var onboarding_drawerEmpty: String { "這裡暫時還沒有內容。完成新手引導後，你的動態、外掛程式等將顯示在這裡。" }
     public var onboarding_getHelp: String { "取得協助" }
@@ -557,15 +558,18 @@ extension TraditionalChineseText {
     public var onboarding_restoreTitle: String { "恢復帳戶" }
     public var onboarding_restoreUseKey: String { "改用金鑰" }
     public var onboarding_scanButton: String { "掃描 QR 碼" }
+    public var onboarding_scanHint: String { "從 happy.engineering 下載 Happy Desktop，選擇「連結手機 App」。" }
     public var onboarding_scanStep: String { "掃描 QR 碼" }
     public var onboarding_secretKeyBody: String { "貼上你的金鑰。它位於另一部裝置的 Happy › 設定 › 帳戶 中。" }
     public var onboarding_secretKeyTitle: String { "金鑰" }
+    public var onboarding_setUpServer: String { "設定伺服器" }
     public var onboarding_settingsServer: String { "伺服器" }
     public var onboarding_settingsServerDefault: String { "預設" }
     public var onboarding_settingsTitle: String { "設定" }
     public var onboarding_terminalComment: String { "# 偏好使用終端機？" }
     public var onboarding_terminalInstall: String { "npm install -g happy" }
     public var onboarding_terminalRun: String { "happy" }
+    public var onboarding_welcomeEmailBody: String { "我們會傳送驗證碼到你的電子信箱，輸入後即可繼續。" }
     public var profile_details: String { "詳情" }
     public var profile_firstName: String { "名" }
     public var profile_lastName: String { "姓" }
@@ -6325,6 +6329,12 @@ extension TraditionalChineseText {
     public func native_happyReferences_unavailableKind(kind: String) -> String {
         "無法使用的\(kind)"
     }
+    public var native_search_scopeEverything: String { "全部" }
+    public var native_search_scopeChannels: String { "頻道" }
+    public var native_search_scopePeople: String { "成員" }
+    public var native_search_scopeAgents: String { "智慧體" }
+    public var native_search_scopeArtifacts: String { "製品" }
+    public var native_search_scopes: String { "搜尋範圍" }
     public func native_search_notJoined(kind: String) -> String {
         "\(kind) · 未加入"
     }
@@ -6624,7 +6634,6 @@ extension TraditionalChineseText {
     public var native_files_empty: String { "還沒有保管庫" }
     public var native_files_emptyDetail: String { "團隊存放檔案的保管庫會顯示在這裡。" }
     public var native_files_readOnly: String { "唯讀" }
-    public var native_files_policy: String { "政策" }
     public var native_newTab_handbookDetail: String { "了解這裡的工作方式" }
     public var native_newTab_memoryDetail: String { "查看團隊記住的內容" }
     public var native_newTab_filesDetail: String { "瀏覽團隊的保管庫" }
@@ -6775,6 +6784,43 @@ extension TraditionalChineseText {
     public func native_serverProjects_owner(name: String) -> String {
         "擁有者：\(name)"
     }
+    public var native_serverDocuments_untitledDocument: String { "未命名文件" }
+    public var native_serverDocuments_untitledList: String { "未命名清單" }
+    public var native_serverDocuments_document: String { "文件" }
+    public var native_serverDocuments_todoList: String { "待辦清單" }
+    public var native_serverDocuments_newDocument: String { "新增文件" }
+    public var native_serverDocuments_newTodoList: String { "新增待辦清單" }
+    public var native_serverDocuments_viewOnly: String { "僅供檢視" }
+    public var native_serverDocuments_title: String { "標題" }
+    public var native_serverDocuments_changePicture: String { "更換圖片" }
+    public var native_serverDocuments_rename: String { "重新命名" }
+    public var native_serverDocuments_renameFailed: String { "無法重新命名" }
+    public var native_serverDocuments_createFailed: String { "無法建立" }
+    public var native_serverDocuments_lost: String { "已無法使用" }
+    public var native_serverDocuments_lostBody: String { "它已被刪除，或您不再有存取權。" }
+    public func native_serverDocuments_unsaved(title: String) -> String {
+        "對「\(title)」的變更未儲存"
+    }
+    public var native_serverDocuments_unsavedBody: String { "您無法再編輯它。請複製您寫的內容以便保留。" }
+    public var native_serverDocuments_copyText: String { "複製文字" }
+    public var native_serverDocuments_discard: String { "捨棄" }
+    public var native_serverDocuments_chat: String { "詢問代理" }
+    public var native_serverDocuments_documentDetail: String { "一起撰寫頁面" }
+    public var native_serverDocuments_todoListDetail: String { "一起完成待辦事項" }
+    public var native_serverDocuments_openSidebar: String { "打開側邊欄" }
+    public var native_serverDocuments_closeSidebar: String { "關閉側邊欄" }
+    public var native_serverDocuments_chatDocument: String { "詢問這份文件的問題，或請代理幫您修改。" }
+    public var native_serverDocuments_chatList: String { "詢問這份清單的問題，或請代理幫您修改。" }
+    public var native_serverDocuments_chatDocumentRead: String { "詢問這份文件的任何問題。" }
+    public var native_serverDocuments_chatListRead: String { "詢問這份清單的任何問題。" }
+    public var native_serverDocuments_askSummarize: String { "總結這份文件" }
+    public var native_serverDocuments_askKeyPoints: String { "這裡還有哪些未解決的問題？" }
+    public var native_serverDocuments_askProofread: String { "修正拼字和文法" }
+    public var native_serverDocuments_askContinue: String { "從結尾處繼續寫" }
+    public var native_serverDocuments_askFirst: String { "應該先做什麼？" }
+    public var native_serverDocuments_askLeft: String { "總結還剩哪些" }
+    public var native_serverDocuments_askSplit: String { "把最大的待辦拆成幾步" }
+    public var native_serverDocuments_askGroup: String { "把待辦依標題分組" }
     public var native_sidebarArrangement_addToFolder: String { "加入資料夾" }
     public var native_sidebarArrangement_moveToFolder: String { "移到資料夾" }
     public var native_sidebarArrangement_newFolder: String { "新增資料夾" }

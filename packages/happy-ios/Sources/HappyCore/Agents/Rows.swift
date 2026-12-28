@@ -139,8 +139,11 @@ public struct Row: Equatable, Sendable, Identifiable {
     public var agentId: String?
     public var workspaceId: String?
     public var spaceId: String?
-    /// `task`, `bot`, `surface` or `agent` for a space's row.
+    /// `task`, `bot`, `vault`, `surface` or `agent` for a space's row.
     public var targetKind: String?
+    /// A Happy Agent's Surface or a cluster's vault: a row with a screen of
+    /// its own (`surfaceType`), not a conversation.
+    public var isSurface: Bool { targetKind == "surface" || targetKind == "vault" }
     /// New work nobody named yet, which "Close new work" may close.
     public var isUntouchedSeedling: Bool
     /// The task or bot the row stands for, and whether the person may archive
@@ -212,6 +215,10 @@ public struct Row: Equatable, Sendable, Identifiable {
     /// The label is a placeholder, not a name: a draft task with none yet
     /// says "New Tab", in italic and muted, until it has one.
     public var isPlaceholder = false
+    /// The document or todo list the task is (`ServerDocument`): it opens
+    /// that, with its conversation beside it. Nil for a plain task, one of a
+    /// kind this app doesn't know among them.
+    public var about: ServerDocument.Ref?
     /// A private task, its owner's alone for good (`private`).
     public var isPrivate = false
     /// A private task's self-destruct time (ms); nil for no timer.
@@ -503,17 +510,16 @@ public enum Rows {
         switch space.target.kind {
         case "surface":
             let surface = places.surface(space.target.id)
-            return .glyph(surfaceGlyph(surface?.type, access: surface?.access, policyVault: surface?.policyVault))
+            return .glyph(surfaceGlyph(surface?.type, access: surface?.access))
         case "task", "bot", "agent": return .placeholder(seed: space.target.id)
         default: return .glyph("agents")
         }
     }
 
     /// The glyph desktop's Create menu gives each kind of Surface; a vault
-    /// the person's role may not open, or the server's Policy vault, wears
-    /// a lock. The mark says nothing about whether its documents can be edited.
-    public static func surfaceGlyph(_ type: String?, access: String? = nil, policyVault: Bool? = nil) -> String {
-        if type == "vault", access == VaultAccess.Level.none.rawValue || policyVault == true { return lockGlyph }
+    /// the person's role may not open wears a lock.
+    public static func surfaceGlyph(_ type: String?, access: String? = nil) -> String {
+        if type == "vault", access == VaultAccess.Level.none.rawValue { return lockGlyph }
         return switch type {
         case "todo": "tasks"
         case "calendar": "calendar"

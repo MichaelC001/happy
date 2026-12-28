@@ -112,9 +112,9 @@ final class AgentChatBubbleTests: XCTestCase {
         XCTAssertEqual(faces(wide), ["a", "b"])
         XCTAssertEqual(starts(wide), [48])
         XCTAssertEqual(faces(narrow), [])
-        XCTAssertEqual(starts(narrow), [20])
+        XCTAssertEqual(starts(narrow), [12])
         XCTAssertEqual(faces(other), [])
-        XCTAssertEqual(starts(other), [20])
+        XCTAssertEqual(starts(other), [12])
         // Work that comes under a bubble already drawn takes the face from it.
         var key = ChatPlanner.Key(width: 393, maxContentWidth: ContentWidth.maxWidth, environment: nil)
         key.bubbles = true
@@ -294,7 +294,9 @@ final class AgentChatBubbleTests: XCTestCase {
         XCTAssertFalse(plans[1].items.contains { if case .text = $0 { true } else { false } }, "no time")
         let alone = try XCTUnwrap(embed(plans[1])), held = try XCTUnwrap(embed(plans[3]))
         XCTAssertEqual(alone.minX, MessageLayout.Metrics.plainEdge, accuracy: 0.01)
-        XCTAssertEqual(alone.maxX, bubbles(plans[3])[0].frame.maxX, accuracy: 0.01)
+        // It ends on the composer's other edge, past where a bubble of words stops.
+        XCTAssertEqual(alone.maxX, 393 - MessageLayout.Metrics.faceInset, accuracy: 0.01)
+        XCTAssertEqual(bubbles(plans[3])[0].frame.maxX, 393 - MessageLayout.Metrics.messagingOpposite, accuracy: 0.01)
         XCTAssertGreaterThan(held.minX, alone.minX)
     }
 

@@ -112,6 +112,8 @@ import com.slopus.happy.ui.conversation.openConversation
 import com.slopus.happy.ui.session.SessionInfoRoute
 import com.slopus.happy.ui.start.InstallDesktop
 import com.slopus.happy.ui.start.InstallDesktopRoute
+import com.slopus.happy.ui.start.ServerSetup
+import com.slopus.happy.ui.start.ServerSetupRoute
 import com.slopus.happy.ui.start.Start
 import com.slopus.happy.ui.start.UnlockAccount
 import com.slopus.happy.ui.start.UnlockAccountRoute
@@ -208,7 +210,7 @@ fun HappyApp(
                   serverLabel = rememberCustomServerLabel(graph),
               )
               add.scanSwitch = com.slopus.happy.ui.connect.rememberScanSwitch(graph, nav)
-              // Connect (the account menu's, Settings' Add): the first screen, Happy Cloud or Self Hosted.
+              // Connect (the account menu's, Settings' Add): the same scanner entrance as first launch.
               val connect = com.slopus.happy.ui.connection.rememberConnect(nav)
               // The account menu's waitlist row: that server's waitlist page over home, with its ✕.
               val openWaitlist: (String) -> Unit = remember(nav) { { id -> nav.navigate(com.slopus.happy.ui.connection.CloudWaitlistRoute(id, closes = true)) { launchSingleTop = true } } }
@@ -278,13 +280,13 @@ fun HappyApp(
                                     }
                                     if (!navigated) nav.openMessage(account.id, link)
                                 },
-                                onOpenVaultItem = { surfaceId, itemId, folder, name ->
-                                    // The vault opens on the item and takes its place in the list, as desktop's `onVaultItemOpen` opens it.
-                                    graph.agentSessions.session(account.id)?.let { session -> if (session.surfaces.value.loaded) session.joinSurface(surfaceId) }
+                                onOpenVaultItem = { vaultId, itemId, folder, name ->
+                                    // On a local daemon the vault, a Surface, takes its place in the list, as desktop's `onVaultItemOpen` does.
+                                    graph.agentSessions.session(account.id)?.let { session -> if (!session.client.cloud && session.surfaces.value.loaded) session.joinSurface(vaultId) }
                                     go.open(null) {
                                         nav.navigate(
-                                            if (folder) com.slopus.happy.ui.vaults.VaultFolderRoute(account.id, surfaceId, itemId, name)
-                                            else com.slopus.happy.ui.vaults.VaultFileRoute(account.id, surfaceId, itemId, name = com.slopus.happy.vaults.VaultNames.shown(name)),
+                                            if (folder) com.slopus.happy.ui.vaults.VaultFolderRoute(account.id, vaultId, itemId, name)
+                                            else com.slopus.happy.ui.vaults.VaultFileRoute(account.id, vaultId, itemId, name = graph.agentSessions.session(account.id)?.vaults?.routes?.shown(name) ?: name),
                                         )
                                     }
                                 },
@@ -344,6 +346,8 @@ fun HappyApp(
                     com.slopus.happy.ui.pipelines.PipelinesOffEffect(graph, nav, agent)
                     // Every page that can be a sidebar item is visited as it opens, whichever way it was opened.
                     com.slopus.happy.ui.connection.SidebarVisitsEffect(nav, agent?.let { graph.agentSessions.session(it) })
+                    // What shows a document or todo list the person can no longer read closes, and what wasn't saved is said.
+                    com.slopus.happy.ui.content.ContentEffects(nav, agent?.let { graph.agentSessions.session(it) })
                     val start: Any = if (open == OpenAccount.None) StartRoute else HomeRoute
                     val motion = com.slopus.happy.ui.gates.coveredMotion(rememberNavMotion(), onboarding)
                     RetainedNavHost(nav, start, motion, modifier = Modifier.backdrop(nav)) {
@@ -358,6 +362,7 @@ fun HappyApp(
                             if (unlock != null) UnlockFailed(graph, nav, add, unlock, unlocking) else Start(graph, nav, add)
                         }
                         page<UnlockAccountRoute> { entry -> UnlockAccount(graph, nav, entry.toRoute<UnlockAccountRoute>().id) }
+                        page<ServerSetupRoute> { ServerSetup(graph, nav, add) }
                         page<InstallDesktopRoute> { InstallDesktop(graph, nav, add) }
                         page<com.slopus.happy.ui.connection.ConnectRoute> { com.slopus.happy.ui.connection.Connect(graph, nav, add) }
                         // Home itself, or with home in the tablet's sidebar the empty main panel.
@@ -392,6 +397,9 @@ fun HappyApp(
                 DeepLinkEffect(
                     nav, signedIn = signedIn, onOpenSession = { id -> nav.navigate(SessionRoute(id)) }, openConnection = agent, onHappyLink = happyLinks::take,
                     cloudInvites = graph.cloudAccount != null,
+                    requiredAccount = graph.cloudAccount?.takeIf {
+                        graph.welcomeVariant == com.slopus.happy.analytics.WelcomeVariant.AuthRequired
+                    },
                     onCloudServers = graph.cloudAccount?.let { account -> { nav.openCloudServers(account) } },
                     onCloudServer = { name -> nav.openNamedCloudServer(graph, name) },
                     // A terminal link while no Happy account is open: the one it goes to opens, as from home's account menu.
@@ -407,12 +415,13 @@ fun HappyApp(
     } } } }
 }
 
-/** Where one of an agent connection's home places opens, as home's own rows open it; a Surface opens through `openSurface`. */
+/** Where one of an agent connection's home places opens, as home's own rows open it; a local daemon's Surface opens through `openSurface`. */
 private fun agentPlaceRoute(connectionId: String, row: AgentFeedRow): Any? = when (row) {
     is AgentFeedRow.Feed -> AgentFeedRoute(connectionId)
     is AgentFeedRow.Inbox -> com.slopus.happy.ui.inbox.InboxRoute(connectionId)
     AgentFeedRow.Artifacts -> AgentArtifactsRoute(connectionId)
     is AgentFeedRow.OpenSpace -> com.slopus.happy.ui.spaces.SpaceRoute(connectionId, row.id, row.preview)
+    is AgentFeedRow.Vault -> com.slopus.happy.ui.vaults.VaultRoute(connectionId, row.id, row.name)
     AgentFeedRow.Plugins -> com.slopus.happy.ui.plugins.PluginsRoute(connectionId)
     AgentFeedRow.Pipelines -> com.slopus.happy.ui.pipelines.PipelinesRoute(connectionId)
     AgentFeedRow.Automations -> com.slopus.happy.ui.automations.AutomationsRoute(connectionId)

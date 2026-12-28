@@ -507,6 +507,7 @@ extension JapaneseText {
         "タスクを開始できませんでした。\(reason)テキストと添付ファイルはそのまま残っています。"
     }
     public var newWork_taskNote: String { "タスクは大小を問わない、ひとつの作業です。複数のプロジェクトにまたがって作業し、一部をサブタスクに任せることもできます。" }
+    public var onboarding_continueWithoutAccount: String { "アカウントなしで続ける" }
     public var onboarding_createAccount: String { "アカウントを作成" }
     public var onboarding_drawerEmpty: String { "まだ何もありません。オンボーディングを完了すると、アクティビティやプラグインなどがここに表示されます。" }
     public var onboarding_getHelp: String { "ヘルプ" }
@@ -557,15 +558,18 @@ extension JapaneseText {
     public var onboarding_restoreTitle: String { "アカウントを復元" }
     public var onboarding_restoreUseKey: String { "代わりにシークレットキーを使う" }
     public var onboarding_scanButton: String { "QR コードをスキャン" }
+    public var onboarding_scanHint: String { "happy.engineering から Happy Desktop を入手し、「モバイルアプリをリンク」を選びます。" }
     public var onboarding_scanStep: String { "QR コードをスキャン" }
     public var onboarding_secretKeyBody: String { "シークレットキーを貼り付けてください。もう一台のデバイスの Happy › 設定 › アカウント にあります。" }
     public var onboarding_secretKeyTitle: String { "シークレットキー" }
+    public var onboarding_setUpServer: String { "サーバーを設定" }
     public var onboarding_settingsServer: String { "サーバー" }
     public var onboarding_settingsServerDefault: String { "デフォルト" }
     public var onboarding_settingsTitle: String { "設定" }
     public var onboarding_terminalComment: String { "# ターミナル派の方は" }
     public var onboarding_terminalInstall: String { "npm install -g happy" }
     public var onboarding_terminalRun: String { "happy" }
+    public var onboarding_welcomeEmailBody: String { "続行に必要なコードをメールでお送りします。" }
     public var profile_details: String { "詳細" }
     public var profile_firstName: String { "名" }
     public var profile_lastName: String { "姓" }
@@ -6325,6 +6329,12 @@ extension JapaneseText {
     public func native_happyReferences_unavailableKind(kind: String) -> String {
         "利用できない\(kind)"
     }
+    public var native_search_scopeEverything: String { "すべて" }
+    public var native_search_scopeChannels: String { "チャンネル" }
+    public var native_search_scopePeople: String { "メンバー" }
+    public var native_search_scopeAgents: String { "エージェント" }
+    public var native_search_scopeArtifacts: String { "アーティファクト" }
+    public var native_search_scopes: String { "検索対象" }
     public func native_search_notJoined(kind: String) -> String {
         "\(kind) · 未参加"
     }
@@ -6624,7 +6634,6 @@ extension JapaneseText {
     public var native_files_empty: String { "ボールトはまだありません" }
     public var native_files_emptyDetail: String { "チームがファイルを保管しているボールトがここに表示されます。" }
     public var native_files_readOnly: String { "読み取り専用" }
-    public var native_files_policy: String { "ポリシー" }
     public var native_newTab_handbookDetail: String { "ここでの仕事の進め方を読む" }
     public var native_newTab_memoryDetail: String { "チームが覚えていることを見る" }
     public var native_newTab_filesDetail: String { "チームのボールトを見る" }
@@ -6775,6 +6784,43 @@ extension JapaneseText {
     public func native_serverProjects_owner(name: String) -> String {
         "オーナー: \(name)"
     }
+    public var native_serverDocuments_untitledDocument: String { "無題のドキュメント" }
+    public var native_serverDocuments_untitledList: String { "無題のリスト" }
+    public var native_serverDocuments_document: String { "ドキュメント" }
+    public var native_serverDocuments_todoList: String { "ToDo リスト" }
+    public var native_serverDocuments_newDocument: String { "新規ドキュメント" }
+    public var native_serverDocuments_newTodoList: String { "新規 ToDo リスト" }
+    public var native_serverDocuments_viewOnly: String { "閲覧のみ" }
+    public var native_serverDocuments_title: String { "タイトル" }
+    public var native_serverDocuments_changePicture: String { "画像を変更" }
+    public var native_serverDocuments_rename: String { "名前を変更" }
+    public var native_serverDocuments_renameFailed: String { "名前を変更できませんでした" }
+    public var native_serverDocuments_createFailed: String { "作成できませんでした" }
+    public var native_serverDocuments_lost: String { "利用できなくなりました" }
+    public var native_serverDocuments_lostBody: String { "削除されたか、アクセスできなくなりました。" }
+    public func native_serverDocuments_unsaved(title: String) -> String {
+        "「\(title)」への変更は保存されませんでした"
+    }
+    public var native_serverDocuments_unsavedBody: String { "もう編集できません。書いた内容を残すにはコピーしてください。" }
+    public var native_serverDocuments_copyText: String { "テキストをコピー" }
+    public var native_serverDocuments_discard: String { "破棄" }
+    public var native_serverDocuments_chat: String { "エージェントに聞く" }
+    public var native_serverDocuments_documentDetail: String { "みんなで1つのページを書く" }
+    public var native_serverDocuments_todoListDetail: String { "みんなでタスクを片付ける" }
+    public var native_serverDocuments_openSidebar: String { "サイドバーを開く" }
+    public var native_serverDocuments_closeSidebar: String { "サイドバーを閉じる" }
+    public var native_serverDocuments_chatDocument: String { "このドキュメントについて質問したり、変更を頼んだりできます。" }
+    public var native_serverDocuments_chatList: String { "このリストについて質問したり、変更を頼んだりできます。" }
+    public var native_serverDocuments_chatDocumentRead: String { "このドキュメントについて何でも質問できます。" }
+    public var native_serverDocuments_chatListRead: String { "このリストについて何でも質問できます。" }
+    public var native_serverDocuments_askSummarize: String { "このドキュメントを要約して" }
+    public var native_serverDocuments_askKeyPoints: String { "まだ答えの出ていない点は？" }
+    public var native_serverDocuments_askProofread: String { "誤字と文法を直して" }
+    public var native_serverDocuments_askContinue: String { "最後から続きを書いて" }
+    public var native_serverDocuments_askFirst: String { "最初に何をすべき？" }
+    public var native_serverDocuments_askLeft: String { "残っているものをまとめて" }
+    public var native_serverDocuments_askSplit: String { "一番大きな ToDo を手順に分けて" }
+    public var native_serverDocuments_askGroup: String { "ToDo を見出しごとにまとめて" }
     public var native_sidebarArrangement_addToFolder: String { "フォルダに追加" }
     public var native_sidebarArrangement_moveToFolder: String { "フォルダへ移動" }
     public var native_sidebarArrangement_newFolder: String { "新規フォルダ" }

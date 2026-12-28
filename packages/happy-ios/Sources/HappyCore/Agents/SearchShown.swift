@@ -21,6 +21,8 @@ extension Search {
         case vaultItem(surfaceId: String, itemId: String, folder: Bool, vaultName: String?)
         /// A message, its conversation opened on it.
         case message(agentId: String, messageId: String, title: String)
+        /// A message in a channel or DM, opened on it.
+        case channelMessage(channelId: String, messageId: String, title: String)
         /// A channel or DM; one the reader isn't in opens as its preview, to join.
         case channel(id: String, title: String)
         /// A Happy Cloud server's project (`ServerProject`), its screen.
@@ -52,6 +54,10 @@ extension Search {
         public var artifacts: [String: String]
         /// Conversations' titles as home shows them, by agent ID.
         public var conversations: [String: String]
+        /// The channels and DMs home lists, by ID: a message's is named by it.
+        public var channels: [String: Row]
+        /// The team's names, by user ID: who wrote a channel's message.
+        public var people: [String: String]
         public var timeZone: TimeZone
         public var locale: Locale
         /// The server answers `searchV2`: a Happy Cluster, whose
@@ -61,13 +67,23 @@ extension Search {
         /// The server has projects on (`ServerProject.featureFlag`): its
         /// `project` results are its projects, shown; off, they are passed over.
         public var serverProjects: Bool
+        /// The server has documents and todo lists on (`ServerDocument`): a
+        /// task that is one says so.
+        public var documents: Bool
 
-        public init(surfaces: [String: AgentWire.Surface] = [:], artifacts: [String: String] = [:], conversations: [String: String] = [:], timeZone: TimeZone = .current, locale: Locale = AppLocalization.locale,
-                    v2: Bool = false, serverProjects: Bool = false) {
+        /// A Happy Cluster's results: its vaults have no apps, so every file goes by its whole name.
+        public var cluster: Bool
+
+        public init(surfaces: [String: AgentWire.Surface] = [:], artifacts: [String: String] = [:], conversations: [String: String] = [:], channels: [String: Row] = [:], people: [String: String] = [:], timeZone: TimeZone = .current, locale: Locale = AppLocalization.locale,
+                    v2: Bool = false, serverProjects: Bool = false, cluster: Bool = false, documents: Bool = false) {
+            self.documents = documents
             self.serverProjects = serverProjects
+            self.cluster = cluster
             self.surfaces = surfaces
             self.artifacts = artifacts
             self.conversations = conversations
+            self.channels = channels
+            self.people = people
             self.timeZone = timeZone
             self.locale = locale
             self.v2 = v2
@@ -163,16 +179,18 @@ extension Search {
             let line = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             return line.isEmpty ? nil : line
         }
-        let surfaceName = result.surfaceId.flatMap { names.surfaces[$0]?.name }
+        let content = names.documents ? result.about?.document?.kind : nil
+        let surfaceName = result.vault.flatMap { names.surfaces[$0]?.name }
         var shown: Shown
         switch result.type {
         case "vault_file", "vault_folder":
             guard SurfaceKinds.shown("vault") else { return nil }
             let folder = result.type == "vault_folder"
-            guard let surfaceId = result.surfaceId, let itemId = folder ? result.folderId : result.fileId else { return nil }
-            let path = (result.path ?? "").split(separator: "/", omittingEmptySubsequences: false).map { VaultEntry.shownName(String($0)) }.joined(separator: "/")
-            shown = Shown(title: VaultEntry.shownName(result.name ?? ""), detail: joined([surfaceName, path]),
-                          glyph: folder ? "folder-outline" : result.kind == "artifact" ? "globe-outline" : "doc",
+            guard let surfaceId = result.vault, let itemId = folder ? result.folderId : result.fileId else { return nil }
+            let named = { (name: String) in names.cluster ? name : VaultEntry.shownName(name) }
+            let path = (result.path ?? "").split(separator: "/", omittingEmptySubsequences: false).map { named(String($0)) }.joined(separator: "/")
+            shown = Shown(title: named(result.name ?? ""), detail: joined([surfaceName, path]),
+                          glyph: folder ? "folder-outline" : result.kind == "artifact" && !names.cluster ? "globe-outline" : "doc",
                           opens: .vaultItem(surfaceId: surfaceId, itemId: itemId, folder: folder, vaultName: surfaceName))
             if !folder { shown.snippet = snippet(result) }
         case "document":
@@ -198,6 +216,14 @@ extension Search {
         case "message":
             // A message opens its conversation, where the conversation is
             // known; on a server with searchV2, on the message.
+            if result.agentId == nil, let channelId = result.channelId, let messageId = result.messageId {
+                let row = names.channels[channelId]
+                let title = row.map(MessagingRows.screenTitle)
+                let when = result.createdAt.map { day($0, time: false, timeZone: names.timeZone, locale: names.locale) }
+                shown = Shown(title: snippet(result) ?? "", detail: joined([title ?? L.native_searchShown_channel, result.authorUserId.flatMap { names.people[$0] }, when]),
+                              glyph: row?.isChannel == false ? "people-outline" : "hash", opens: .channelMessage(channelId: channelId, messageId: messageId, title: title ?? ""))
+                break
+            }
             guard let agentId = result.agentId, result.workspaceId != nil || names.v2 else { return nil }
             let conversation = names.conversations[agentId]
             let when = result.createdAt.map { day($0, time: false, timeZone: names.timeZone, locale: names.locale) }
@@ -218,20 +244,20 @@ extension Search {
             shown = Shown(title: title, detail: artifactTypeLabel(result.artifactType), glyph: artifactGlyph(result.artifactType),
                           opens: .artifact(id: artifactId, type: result.artifactType ?? "", title: title))
             shown.snippet = snippet(result)
-        case "surface":
-            guard let surfaceId = result.surfaceId else { return nil }
+        case "surface", "vault":
+            guard let surfaceId = result.vault else { return nil }
             let name = result.name ?? ""
             let surface = names.surfaces[surfaceId]
-            let type = surface?.type ?? result.surfaceType
+            let type = result.type == "vault" ? "vault" : surface?.type ?? result.surfaceType
             guard SurfaceKinds.shown(type) else { return nil }
-            shown = Shown(title: name, detail: surfaceTypeLabel(type), glyph: Rows.surfaceGlyph(type, access: surface?.access, policyVault: surface?.policyVault),
+            shown = Shown(title: name, detail: surfaceTypeLabel(type), glyph: Rows.surfaceGlyph(type, access: surface?.access),
                           opens: .surface(id: surfaceId, type: type ?? "", name: name))
         case "task":
             // Every task the reader may read: joined, left, archived, their drafts.
             guard let agentId = result.agentId else { return nil }
             let title = result.title ?? ""
             let state = result.archived == true ? L.native_searchShown_archived : result.draft == true ? L.native_searchShown_draft : result.joined == false ? L.native_searchShown_notJoined : nil
-            shown = Shown(title: title, detail: joined([L.native_searchShown_task, state]), glyph: "agents", opens: .conversation(agentId: agentId, title: title))
+            shown = Shown(title: ServerDocument.isUnnamed(title) ? content?.untitled ?? title : title, detail: joined([content?.label ?? L.native_searchShown_task, state]), glyph: content?.glyph ?? "agents", opens: .conversation(agentId: agentId, title: title))
         case "bot", "automaton":
             // One the reader has no conversation with has nowhere to open.
             guard let agentId = result.agentId else { return nil }
@@ -261,8 +287,8 @@ extension Search {
         case "agent":
             guard let agentId = result.agentId, result.archived != true, result.workspaceId != nil || names.v2 else { return nil }
             let title = result.title ?? ""
-            shown = Shown(title: title, detail: agentKindLabel(result.kind),
-                          glyph: result.kind == "task" || result.kind == "bot" ? "agents" : "chatbubbles-outline",
+            shown = Shown(title: ServerDocument.isUnnamed(title) ? content?.untitled ?? title : title, detail: content?.label ?? agentKindLabel(result.kind),
+                          glyph: content?.glyph ?? (result.kind == "task" || result.kind == "bot" ? "agents" : "chatbubbles-outline"),
                           opens: .conversation(agentId: agentId, title: title))
         default:
             return nil
@@ -281,10 +307,10 @@ extension Search {
     }
 
     /// What was found, as desktop's palette lists it (`foundRows`): the
-    /// phone's best `foundLimit`, fused with what the computer found that
-    /// the phone can open, at most `foundLimit` in all.
-    public static func found(local: [String], remote: [(key: String, rank: Int)]) -> [Placed] {
-        fuse(remote: remote, local: Array(local.prefix(foundLimit))).prefix(foundLimit).map { Placed(key: $0.key, local: $0.local, remote: $0.remote) }
+    /// phone's best `limit`, fused with what the computer found that
+    /// the phone can open, at most `limit` in all.
+    public static func found(local: [String], remote: [(key: String, rank: Int)], limit: Int = foundLimit) -> [Placed] {
+        fuse(remote: remote, local: Array(local.prefix(limit))).prefix(limit).map { Placed(key: $0.key, local: $0.local, remote: $0.remote) }
     }
 
     /// Where the found things stand among the quick actions and settings,

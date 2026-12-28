@@ -507,6 +507,7 @@ extension RussianText {
         "Не удалось запустить задачу. \(reason) Ваш текст и вложения на месте."
     }
     public var newWork_taskNote: String { "Задача — это одна работа, большая или маленькая. Она может охватывать несколько проектов и передавать части подзадачам." }
+    public var onboarding_continueWithoutAccount: String { "Продолжить без аккаунта" }
     public var onboarding_createAccount: String { "Создать аккаунт" }
     public var onboarding_drawerEmpty: String { "Пока здесь ничего нет. Ваша активность, плагины и многое другое появятся здесь, когда вы завершите настройку." }
     public var onboarding_getHelp: String { "Помощь" }
@@ -557,15 +558,18 @@ extension RussianText {
     public var onboarding_restoreTitle: String { "Восстановление аккаунта" }
     public var onboarding_restoreUseKey: String { "Использовать секретный ключ" }
     public var onboarding_scanButton: String { "Сканировать QR-код" }
+    public var onboarding_scanHint: String { "Скачайте Happy Desktop с сайта happy.engineering и выберите «Привязка телефона»." }
     public var onboarding_scanStep: String { "Отсканируйте QR-код" }
     public var onboarding_secretKeyBody: String { "Вставьте секретный ключ. Он есть в Happy › Настройки › Аккаунт на другом устройстве." }
     public var onboarding_secretKeyTitle: String { "Секретный ключ" }
+    public var onboarding_setUpServer: String { "Настроить сервер" }
     public var onboarding_settingsServer: String { "Сервер" }
     public var onboarding_settingsServerDefault: String { "По умолчанию" }
     public var onboarding_settingsTitle: String { "Настройки" }
     public var onboarding_terminalComment: String { "# Предпочитаете терминал?" }
     public var onboarding_terminalInstall: String { "npm install -g happy" }
     public var onboarding_terminalRun: String { "happy" }
+    public var onboarding_welcomeEmailBody: String { "Мы отправим вам на почту код для продолжения." }
     public var profile_details: String { "Детали" }
     public var profile_firstName: String { "Имя" }
     public var profile_lastName: String { "Фамилия" }
@@ -6325,6 +6329,12 @@ extension RussianText {
     public func native_happyReferences_unavailableKind(kind: String) -> String {
         "недоступный объект (\(kind))"
     }
+    public var native_search_scopeEverything: String { "Всё" }
+    public var native_search_scopeChannels: String { "Каналы" }
+    public var native_search_scopePeople: String { "Люди" }
+    public var native_search_scopeAgents: String { "Агенты" }
+    public var native_search_scopeArtifacts: String { "Артефакты" }
+    public var native_search_scopes: String { "Где искать" }
     public func native_search_notJoined(kind: String) -> String {
         "\(kind) · не подключено"
     }
@@ -6624,7 +6634,6 @@ extension RussianText {
     public var native_files_empty: String { "Хранилищ пока нет" }
     public var native_files_emptyDetail: String { "Здесь появляются хранилища, где ваша команда держит файлы." }
     public var native_files_readOnly: String { "Только чтение" }
-    public var native_files_policy: String { "Политики" }
     public var native_newTab_handbookDetail: String { "Узнайте, как здесь работают" }
     public var native_newTab_memoryDetail: String { "Посмотрите, что помнит команда" }
     public var native_newTab_filesDetail: String { "Просматривайте хранилища команды" }
@@ -6775,6 +6784,43 @@ extension RussianText {
     public func native_serverProjects_owner(name: String) -> String {
         "Владелец: \(name)"
     }
+    public var native_serverDocuments_untitledDocument: String { "Документ без названия" }
+    public var native_serverDocuments_untitledList: String { "Список без названия" }
+    public var native_serverDocuments_document: String { "Документ" }
+    public var native_serverDocuments_todoList: String { "Список дел" }
+    public var native_serverDocuments_newDocument: String { "Новый документ" }
+    public var native_serverDocuments_newTodoList: String { "Новый список дел" }
+    public var native_serverDocuments_viewOnly: String { "Только просмотр" }
+    public var native_serverDocuments_title: String { "Название" }
+    public var native_serverDocuments_changePicture: String { "Изменить картинку" }
+    public var native_serverDocuments_rename: String { "Переименовать" }
+    public var native_serverDocuments_renameFailed: String { "Не удалось переименовать" }
+    public var native_serverDocuments_createFailed: String { "Не удалось создать" }
+    public var native_serverDocuments_lost: String { "Больше недоступно" }
+    public var native_serverDocuments_lostBody: String { "Удалено, или у вас больше нет доступа." }
+    public func native_serverDocuments_unsaved(title: String) -> String {
+        "Изменения в «\(title)» не сохранены"
+    }
+    public var native_serverDocuments_unsavedBody: String { "Вы больше не можете это редактировать. Скопируйте написанное, чтобы не потерять." }
+    public var native_serverDocuments_copyText: String { "Скопировать текст" }
+    public var native_serverDocuments_discard: String { "Не сохранять" }
+    public var native_serverDocuments_chat: String { "Спросить агента" }
+    public var native_serverDocuments_documentDetail: String { "Писать страницу вместе" }
+    public var native_serverDocuments_todoListDetail: String { "Отмечать дела вместе" }
+    public var native_serverDocuments_openSidebar: String { "Открыть боковую панель" }
+    public var native_serverDocuments_closeSidebar: String { "Закрыть боковую панель" }
+    public var native_serverDocuments_chatDocument: String { "Спросите об этом документе или попросите что-то в нём изменить." }
+    public var native_serverDocuments_chatList: String { "Спросите об этом списке или попросите что-то в нём изменить." }
+    public var native_serverDocuments_chatDocumentRead: String { "Спросите что угодно об этом документе." }
+    public var native_serverDocuments_chatListRead: String { "Спросите что угодно об этом списке." }
+    public var native_serverDocuments_askSummarize: String { "Кратко перескажи документ" }
+    public var native_serverDocuments_askKeyPoints: String { "Какие вопросы здесь остались открытыми?" }
+    public var native_serverDocuments_askProofread: String { "Исправь орфографию и грамматику" }
+    public var native_serverDocuments_askContinue: String { "Продолжи текст с конца" }
+    public var native_serverDocuments_askFirst: String { "Что сделать в первую очередь?" }
+    public var native_serverDocuments_askLeft: String { "Кратко расскажи, что осталось" }
+    public var native_serverDocuments_askSplit: String { "Разбей самое большое дело на шаги" }
+    public var native_serverDocuments_askGroup: String { "Сгруппируй дела под заголовками" }
     public var native_sidebarArrangement_addToFolder: String { "Добавить в папку" }
     public var native_sidebarArrangement_moveToFolder: String { "Переместить в папку" }
     public var native_sidebarArrangement_newFolder: String { "Новая папка" }

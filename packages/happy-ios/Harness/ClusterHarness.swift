@@ -305,7 +305,7 @@ actor ClusterServer: AgentTransport {
         // With `-iconavatars`, #media (in its custom icon) stands in for #seven.
         let fourth = ProcessInfo.processInfo.arguments.contains("-iconavatars") ? "channel:jump" : "channel:seven"
         let pinned = icons ? ["channel:general", "channel:launch", "channel:humans", fourth, "bot:helper", "channel:olga"] : ["channel:general", "bot:helper", "channel:olga"]
-        let made = (ClusterServerProjects.served ? ["project:prjrelaunch"] : []) + (placesItems ? placedItems : [])
+        let made = (ClusterServerProjects.served ? ["project:prjrelaunch"] : []) + (ClusterServerDocuments.served ? ClusterServerDocuments.items : []) + (placesItems ? placedItems : [])
         // With projects, the server places `nav:projects` too, which the new sidebar draws nowhere.
         // `-folders`: the folders under #release, what they hold standing nowhere else.
         let folders = ClusterSidebarFolders.served ? ClusterSidebarFolders.items : []
@@ -329,7 +329,7 @@ actor ClusterServer: AgentTransport {
     /// usual kinds: an artifact, a helper's conversation, the Files vault,
     /// the Inbox and the Spaces catalog; and one artifact that can't be read.
     private static var placesItems: Bool { ProcessInfo.processInfo.arguments.contains("-placeditems") }
-    private static let placedItems = ["artifact:\(notesArtifact)", "agent:helper-venue", "surface:files", "nav:inbox", "nav:spaces", "artifact:gone"]
+    private static let placedItems = ["artifact:\(notesArtifact)", "agent:helper-venue", "vault:files", "nav:inbox", "nav:spaces", "artifact:gone"]
 
     /// The server takes replies and forwards (`-replies`).
     private nonisolated var servesReplies: Bool { ProcessInfo.processInfo.arguments.contains("-replies") }
@@ -763,7 +763,7 @@ actor ClusterServer: AgentTransport {
     """#
 
     /// The bootstrap for `-calls`: its health says the server offers calls.
-    static let callsBootstrap = String(bootstrap.dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"calls":true}}}"#
+    static let callsBootstrap = String(bootstrap.dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"vaultsApi":true,"vaultLinks":true,"calls":true}}}"#
 
     /// Bots as a server with bot kinds sends them (`-botkinds`): the Chief
     /// of Staff, every member's own and nobody's to edit, and two more, one
@@ -779,7 +779,7 @@ actor ClusterServer: AgentTransport {
          "projects":[],"workspaces":[],"bots":[\#(bots)],
          "tasks":[{"id":"t1","name":"Plan the launch","ownerUserId":"steve","status":"active","agent":{"id":"t1-agent","workspaceId":"w1","status":"idle"}}],
          "taskMemberships":[{"taskId":"t1"}],"surfaces":[],"feedUnread":2,
-         "health":{"ready":true,"capabilities":{"vaults":true,"feed":true,"plugins":\#(servesPlugins),"pipelines":\#(servesPipelines),"calls":\#(servesCalls),"forms":\#(servesAutomata),"spaces":\#(ProcessInfo.processInfo.arguments.contains("-spaces"))}}}
+         "health":{"ready":true,"capabilities":{"vaults":true,"vaultsApi":true,"vaultLinks":true,"feed":true,"plugins":\#(servesPlugins),"pipelines":\#(servesPipelines),"calls":\#(servesCalls),"forms":\#(servesAutomata),"spaces":\#(ProcessInfo.processInfo.arguments.contains("-spaces"))}}}
         """#
     }
 
@@ -982,7 +982,25 @@ actor ClusterServer: AgentTransport {
         func ok(_ text: String, status: Int = 200) -> HTTP1Response { HTTP1Response(status: status, headers: ["content-type": "application/json"], body: Data(text.utf8)) }
         func refuse(_ status: Int, _ code: String, _ error: String) -> HTTP1Response { ok(#"{"code":"\#(code)","error":"\#(error)"}"#, status: status) }
         let sent = body.flatMap { try? JSONValue.decode($0) }
+        if let answer = await ClusterServerDocuments.shared.answer(method, path, sent: sent) {
+            publish(answer.events)
+            if let losing = await ClusterServerDocuments.shared.losing(path) {
+                Task {
+                    try? await Task.sleep(for: .seconds(losing.seconds))
+                    self.publish(await losing.events())
+                }
+            }
+            // `-named <seconds>`: the server names it that long after it was made.
+            if method == "POST", path == "/v0/tasks", let wait = ClusterServerDocuments.value("-named").flatMap(Double.init) {
+                Task {
+                    try? await Task.sleep(for: .seconds(wait))
+                    if let id = await ClusterServerDocuments.shared.made() { self.publish(await ClusterServerDocuments.shared.name(id)) }
+                }
+            }
+            return answer.response
+        }
         if let answer = ClusterServerProjects.answer(method, path, sent: body.flatMap { try? JSONValue.decode($0) }) { return answer }
+        if let answer = await ClusterSearch.answer(method, path, sent: sent) { return answer }
         if ClusterShares.served, let answer = ClusterShares.answer(method, path) { return answer }
         if servesCalls, let answer = callsPreview(method, path) { return answer }
         if let answer = ClusterPresence.answer(method, path, sent: sent) { return answer }
@@ -1013,8 +1031,8 @@ actor ClusterServer: AgentTransport {
         if Self.placesItems, method == "GET", path == "/v0/agents/helper-venue" {
             return ok(#"{"agent":{"id":"helper-venue","title":"Find the venue","status":"idle","rootAgentId":"t1-agent","parentAgentId":"t1-agent"}}"#)
         }
-        if Self.placesItems, method == "GET", path == "/v0/surfaces/files" {
-            return ok(#"{"surface":{"id":"files","type":"vault","name":"Files","access":"write","defaultVault":true}}"#)
+        if Self.placesItems, method == "GET", path == "/v0/vaults/files" {
+            return ok(#"{"vault":{"id":"files","name":"Files","access":"write","defaultVault":true}}"#)
         }
         if Self.placesItems, method == "GET", path == "/v0/artifacts/gone" { return ok(#"{"code":"not_found","error":"Not found"}"#, status: 404) }
         // A visit: every space, so no `spaceId`; answered with the sidebar after it.
@@ -1103,7 +1121,7 @@ actor ClusterServer: AgentTransport {
             var bootstrap = botKinds ? botsBootstrap : servesCalls ? Self.callsBootstrap : Self.bootstrap
             // `-spaces`: a server with Spaces and Plugins, for the New Tab page's Go to.
             if ProcessInfo.processInfo.arguments.contains("-spaces"), !bootstrap.contains(#""capabilities":{"#) {
-                bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"spaces":true,"plugins":true,"privateTasks":true}}}"#
+                bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"vaultsApi":true,"vaultLinks":true,"spaces":true,"plugins":true,"privateTasks":true}}}"#
             }
             // One whose health is in its bootstrap already (`-botkinds`) says it makes private tasks there.
             else if ProcessInfo.processInfo.arguments.contains("-spaces") {
@@ -1114,6 +1132,12 @@ actor ClusterServer: AgentTransport {
                 bootstrap = bootstrap.replacingOccurrences(of: #""tasks":["#, with: #""tasks":[{"id":"d1","draft":true,"ownerUserId":"steve","status":"active","agent":{"id":"d1-agent","workspaceId":"wd","status":"idle"}},"#)
                     .replacingOccurrences(of: #""taskMemberships":["#, with: #""taskMemberships":[{"taskId":"d1"},"#)
             }
+            if ClusterServerDocuments.served {
+                if !bootstrap.contains(#""capabilities":{"#) {
+                    bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"vaultsApi":true,"vaultLinks":true,"privateTasks":true}}}"#
+                }
+                bootstrap = await ClusterServerDocuments.shared.added(to: bootstrap)
+            }
             // `-widgets`: the server keeps widgets, for the New Tab page's Go to.
             if ProcessInfo.processInfo.arguments.contains("-widgets") {
                 bootstrap = bootstrap.replacingOccurrences(of: #""capabilities":{"#, with: #""capabilities":{"widgets":true,"#)
@@ -1121,14 +1145,14 @@ actor ClusterServer: AgentTransport {
             // `-places`: the server keeps a handbook, for the Handbook page.
             if ClusterTeamPlaces.served {
                 if !bootstrap.contains(#""capabilities":{"#) {
-                    bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true}}}"#
+                    bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"vaultsApi":true,"vaultLinks":true}}}"#
                 }
                 bootstrap = bootstrap.replacingOccurrences(of: #""capabilities":{"#, with: #""capabilities":{"handbook":true,"#)
             }
             // `-replies`: the server takes replies and forwards.
             if servesReplies {
                 if !bootstrap.contains(#""capabilities":{"#) {
-                    bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true}}}"#
+                    bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"vaultsApi":true,"vaultLinks":true}}}"#
                 }
                 bootstrap = bootstrap.replacingOccurrences(of: #""capabilities":{"#, with: #""capabilities":{"channelReplies":true,"channelForwards":true,"# + (servesSidebar ? #""sidebarLayout":true,"# : "") + (servesAgentForwards ? #""agentForwards":true,"agentMessageForwards":true,"agentReplies":true,"# : ""))
                 if servesAgentForwards {
@@ -1142,27 +1166,28 @@ actor ClusterServer: AgentTransport {
             // `-entries`: the server searches, shares and keeps an inbox.
             if ClusterAutomata.servesEntries {
                 if !bootstrap.contains(#""capabilities":{"#) {
-                    bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true}}}"#
+                    bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"vaultsApi":true,"vaultLinks":true}}}"#
                 }
                 bootstrap = bootstrap.replacingOccurrences(of: #""capabilities":{"#, with: #""capabilities":{\#(ClusterAutomata.entryCapabilities),"#)
             }
             // `-looks`: its forms are taken, an ordinary agent's too.
             if ClusterAutomataLooks.served {
                 if !bootstrap.contains(#""capabilities":{"#) {
-                    bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true}}}"#
+                    bootstrap = String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"vaultsApi":true,"vaultLinks":true}}}"#
                 }
                 bootstrap = bootstrap.replacingOccurrences(of: #""capabilities":{"#, with: #""capabilities":{"forms":true,"#)
             }
             bootstrap = ClusterStickers.capable(bootstrap)
             bootstrap = ClusterPresence.capable(bootstrap)
             bootstrap = ClusterPins.capable(bootstrap)
+            bootstrap = ClusterSearch.capable(bootstrap)
             bootstrap = ClusterReactions.capable(bootstrap)
             bootstrap = ClusterEntityIcons.capable(bootstrap)
             bootstrap = ClusterSidebarFolders.capable(bootstrap)
             guard servesHomeCards else { return ok(bootstrap) }
             // Health says the server offers home cards, as one with them does.
             if bootstrap.contains(#""capabilities":{"#) { return ok(bootstrap.replacingOccurrences(of: #""capabilities":{"#, with: #""capabilities":{"homeCards":true,"#)) }
-            return ok(String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"homeCards":true}}}"#)
+            return ok(String(bootstrap.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + #","health":{"ready":true,"capabilities":{"vaults":true,"vaultsApi":true,"vaultLinks":true,"homeCards":true}}}"#)
         case ("GET", "/v0/bots/helper") where botKinds: return ok(helperJSON)
         case ("GET", let path) where botKinds && path.hasPrefix("/v0/feed?"): return ok(#"{"items":[],"unread":2,"hasMore":false}"#)
         case ("GET", "/v0/feed/clusters") where botKinds: return ok(#"{"clusters":[]}"#)
@@ -1174,11 +1199,12 @@ actor ClusterServer: AgentTransport {
             helperVersion += 1
             return ok(helperJSON)
         case ("GET", "/v0/health"):
-            let served = ["\"vaults\":true"] + (servesCalls ? ["\"calls\":true"] : []) + (botKinds ? ["\"feed\":true"] : []) + (servesPlugins ? ["\"plugins\":true"] : []) + (servesPipelines ? ["\"pipelines\":true"] : []) + (servesHomeCards ? ["\"homeCards\":true"] : []) + (servesAutomata ? ["\"forms\":true"] : [])
+            let served = ["\"vaults\":true,\"vaultsApi\":true"] + (servesCalls ? ["\"calls\":true"] : []) + (botKinds ? ["\"feed\":true"] : []) + (servesPlugins ? ["\"plugins\":true"] : []) + (servesPipelines ? ["\"pipelines\":true"] : []) + (servesHomeCards ? ["\"homeCards\":true"] : []) + (servesAutomata ? ["\"forms\":true"] : [])
                 + (ClusterAutomata.servesEntries ? [ClusterAutomata.entryCapabilities] : [])
                 + (ProcessInfo.processInfo.arguments.contains("-spaces") ? ["\"spaces\":true", "\"privateTasks\":true"] : [])
                 + (ClusterTeamPlaces.served ? ["\"handbook\":true"] : [])
-                + (ClusterServerProjects.served ? ["\"search\":true"] : [])
+                + (ClusterServerProjects.served || ClusterServerDocuments.served ? ["\"search\":true"] : [])
+                + (ClusterSearch.served ? ClusterSearch.capabilities : [])
                 + (servesReplies ? ["\"channelReplies\":true", "\"channelForwards\":true"] : [])
                 + (servesSidebar ? ["\"sidebarLayout\":true"] : []) + (ClusterSidebarFolders.served ? ClusterSidebarFolders.capabilities : []) + (servesAgentForwards ? ["\"agentForwards\":true", "\"agentMessageForwards\":true", "\"agentReplies\":true"] : [])
                 + (ClusterStickers.offered ? ["\"stickers\":true"] : [])
@@ -1262,12 +1288,12 @@ actor ClusterServer: AgentTransport {
             var granted = manager ? #""content.write","bots.manage","mcp.manage","config.manage","providers.manage","providers.own"\#(production ? "" : #","policy.edit""#)"# : #""content.write","providers.own""#
             if servesMessaging { granted += #","messaging.channels.create""# }
             return ok(#"{"role":"\#(manager ? "owner" : "member")","granted":[\#(granted)],"permissions":[\#(catalog)]}"#)
-        case ("GET", "/v0/surfaces"):
+        case ("GET", "/v0/vaults"):
             // A Files vault; beside it the flagged Policy vault while it is
             // kept (`-policyvault`) and as deployed before (`-production`).
-            let policy = policyVault || production ? #",{"id":"policy","type":"vault","name":"Policy","access":"read","policyVault":true}"# : ""
-            if ClusterTeamPlaces.served { return ok(#"{"surfaces":[{"id":"files","type":"vault","name":"Files","access":"write","defaultVault":true}\#(ClusterTeamPlaces.surfaces)]}"#) }
-            return ok(#"{"surfaces":[{"id":"files","type":"vault","name":"Files","access":"write","defaultVault":true}\#(policy)]}"#)
+            let policy = policyVault || production ? #",{"id":"policy","name":"Policy","access":"read","policyVault":true}"# : ""
+            if ClusterTeamPlaces.served { return ok(#"{"vaults":[{"id":"files","name":"Files","access":"write","defaultVault":true}\#(ClusterTeamPlaces.vaults)]}"#) }
+            return ok(#"{"vaults":[{"id":"files","name":"Files","access":"write","defaultVault":true}\#(policy)]}"#)
         case ("GET", "/v0/config/instructions") where !production: return ok(Self.document("instructions", instructions))
         case ("GET", "/v0/config/security") where !production: return ok(Self.document("policy", security))
         case ("PUT", "/v0/config/instructions") where !production, ("PUT", "/v0/config/security") where !production:
@@ -1356,13 +1382,31 @@ actor ClusterServer: AgentTransport {
         return refuse(404, "not_found", "Not here.")
     }
 
+    /// What happens to documents while they are open: `-accessto read|none <seconds>`, `-becomes <kind> <seconds>` and `-named <seconds>`.
+    private func changeDocuments() {
+        func after(_ seconds: String?, _ events: @escaping @Sendable () async -> [(type: String, payload: String)]) {
+            guard let seconds = seconds.flatMap(Double.init) else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                self.publish(await events())
+            }
+        }
+        typealias Documents = ClusterServerDocuments
+        if let to = Documents.value("-accessto"), let ref = Documents.value("-open").flatMap(ServerDocument.Ref.init) {
+            after(Documents.value("-accessto", 2)) { await Documents.shared.change(ref.id, to: to) }
+        }
+        if let kind = Documents.value("-becomes") { after(Documents.value("-becomes", 2)) { await Documents.shared.become(kind) } }
+    }
+
     func stream(path: String, credential: String, headers: [String: String]) async throws -> HTTP1Stream {
         // `-calls` opens the stream too: whether calls are offered is read at its hello.
         // So does `-agentforwards`: without one a chat's header soon says the network blocks Happy.
-        guard livePipelines || servesCalls || servesAgentForwards || ClusterAutomataLooks.served || ClusterStickers.switches != nil || ClusterShares.served else { throw URLError(.notConnectedToInternet) }
+        guard livePipelines || servesCalls || servesAgentForwards || ClusterAutomataLooks.served || ClusterStickers.switches != nil || ClusterShares.served || ClusterServerDocuments.served else { throw URLError(.notConnectedToInternet) }
         let (body, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
         streams.append(continuation)
-        continuation.yield(Data("event: hello\ndata: {\"cursor\":\"cursor-1\",\"resumed\":true}\n\n".utf8))
+        let named = ClusterServerDocuments.served ? #","streamId":"s1""# : ""
+        continuation.yield(Data("event: hello\ndata: {\"cursor\":\"cursor-1\",\"resumed\":true\(named)}\n\n".utf8))
+        if ClusterServerDocuments.served, streams.count == 1 { changeDocuments() }
         if let seconds = ClusterStickers.switches, streams.count == 1 {
             Task {
                 while !Task.isCancelled {
@@ -1599,6 +1643,7 @@ final class ClusterHarness {
                         // `-shares -open share:<screen>`: Share anything's screens, every chat's draft kept.
                         await ClusterShares.seed(session)
                         shell.setStack([home] + ClusterShares.open(String(open.dropFirst("share:".count)), session: session), animated: false)
+                    } else if ClusterServerDocuments.served, await ClusterServerDocuments.open(open, session: session, home: home, window: window, show: { shell.setStack([home, $0], animated: false) }) {
                     } else if open == "forwardtask" {
                         shell.setStack([home, ChatViewController(session: session, agentId: "t1-agent", title: "Plan the launch", spaceId: nil, intro: nil)], animated: false)
                     } else if open == "chat" {
@@ -1628,12 +1673,16 @@ final class ClusterHarness {
             if let steps = value("-steps", in: arguments) { await walk(steps, home: home, window: window, arguments: arguments) }
             // `-online`: the link as a live one, so titles say what they say then, not "Connecting…".
             if arguments.contains("-online") { session.link.want(.online) }
-            // `-serverprojects -find <query>`: typed into home's search, as a person types it.
+            // `-find <query>` (`-serverprojects` or `-search`): typed into home's search, as a person types it; `-scope`: what it looks for.
             if let query = value("-find", in: arguments) {
                 try? await Task.sleep(for: .seconds(2))
                 home.search.begin()
                 try? await Task.sleep(for: .seconds(1))
-                home.search.field.insertText(query)
+                if query != "-" { home.search.field.insertText(query) }
+                if let scope = value("-scope", in: arguments) {
+                    try? await Task.sleep(for: .seconds(1))
+                    ClusterSearch.pick(scope, in: window)
+                }
             }
             // `-serverprojects -moveproject <id>`: that project up one in the Projects section, as its Move up does.
             if let id = value("-moveproject", in: arguments) {
@@ -1686,6 +1735,9 @@ final class ClusterHarness {
                     try? await Task.sleep(for: .seconds(2))
                     project.edit()
                 }
+            case let open? where ClusterServerDocuments.served:
+                try? await Task.sleep(for: .seconds(1))
+                _ = await ClusterServerDocuments.open(open, session: session, home: home, window: window) { navigation.pushViewController($0, animated: false) }
             case "drawer":
                 // The phone's drawer open over home, its places listed.
                 PhoneDrawer.of(navigation)?.open(animated: false)
@@ -2014,6 +2066,9 @@ final class ClusterHarness {
         if alone {
             say("start")
             await pause()
+            let shell = window.rootViewController as? ShellViewController
+            (shell?.phone.topViewController as? StartViewController)?.setUpServer()
+            await pause(1)
             (find("start-toggle-cloud", in: window) as? UIControl)?.sendActions(for: .touchUpInside)
             await pause(1)
             say("sign up")

@@ -44,6 +44,14 @@ rewritten) are `SplitRule`, `MainPanelLayout` and `SplitStack` in
   area (`MainPanelPlaceholderLayout`), never a stretched home. It plays
   once each time the panel empties and holds its last frame; a tap plays
   it again.
+- **A screen that changes stacks isn't closed.** It hears that it
+  disappeared as a closed one does, so what lets go of what it follows in
+  `viewDidDisappear` asks `ScreenMoves.closes`.
+- **A document's conversation is beside it** (`ServerDocumentPage`), in a
+  sidebar at the trailing edge, where the panel has room for both
+  (`SidePanelLayout`); narrower, as on every phone, it is pushed over the
+  document. It moves between the two as the window changes, its keyboard
+  and unsent message with it.
 - **The selection follows the main panel.** Whenever its root changes the
   shell tells home (`MainPanelFollowing`), which selects that row: the row
   it was opened from, else the row of that conversation or session. On a
@@ -67,7 +75,8 @@ search at the head of a computer's list, opening over the header
   Typing does what the phone's does (`HomeViewController.beginSearch`,
   `search(_:)`, `endSearch`). While it is open the field stays at its rest
   with Cancel beside it, and home's list fades from under the results,
-  which have no ground of their own on the sidebar's glass. Happy CLI's
+  which have no ground of their own on the sidebar's glass. What it looks
+  for (`HomeSearchScopes`) is a row under the field, as on the phone. Happy CLI's
   home has no search, on the phone or here.
 - **Settings and compose are a bar at the sidebar's foot**
   (`SidebarBottomBar`, `SidebarBottomBarLayout`): settings in a glass
